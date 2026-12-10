@@ -1267,3 +1267,6 @@ body {
     bottom: var(--bez-y);
   }
 }
+
+/* Tim, 2026-12-10: no Prepare badge or line in the goal card: only the goal and BEGIN. */
+#phase { display: none !important; }
