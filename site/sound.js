@@ -1078,9 +1078,9 @@ export class Sound {
 
   /**
    * A dry crack, made here (no file): a few thousandths of a second of noise through a narrow filter, never
-   * twice the same. `much` (0 to 1): how big a jump it goes with.
+   * twice the same. `much` (0 to 1): how big a jump it goes with. `at`: when (the context's time; now if not given).
    */
-  crack(much = 0.5) {
+  crack(much = 0.5, at) {
     const ctx = this.ctx;
     if (!ctx || this.muted) return;
     const len = Math.floor(ctx.sampleRate * (0.012 + Math.random() * 0.03));
@@ -1097,7 +1097,7 @@ export class Sound {
     const g = ctx.createGain();
     g.gain.value = (0.05 + 0.1 * much) * (0.6 + Math.random() * 0.6);
     src.connect(band).connect(g).connect(this.master);
-    src.start();
+    src.start(Math.max(at ?? ctx.currentTime, ctx.currentTime));
     this.log.push({ call: 'crack', much, gain: g.gain.value, t: ctx.currentTime });
     // (now and then a second, duller one right behind it)
     if (Math.random() < 0.3) {

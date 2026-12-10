@@ -1058,7 +1058,8 @@ export class Scare3D {
     // (in the room too, its own kind of clip: `atRoom`)
     this.clip = this.hunt || this.mode === 'room' ? Scare3D.clipPlan(typeof Scare3D.FIX_SEED === 'number' ? Scare3D.FIX_SEED : (performance.now() * 1000) | 0, this.calm, takes, this.hunt ? 'lens' : 'room') : null;
     const RW = SCARE_CLIP.room.tellAt;
-    this.tell = this.mode === 'room' ? { kind: Math.random() < 0.5 ? 'buzz' : 'tv', at: this.lead * (RW[0] + Math.random() * (RW[1] - RW[0])) } : null;
+    // (`Scare3D.FIX_TELL`, {kind, at}: one held, for the film)
+    this.tell = this.mode === 'room' ? (Scare3D.FIX_TELL ? { ...Scare3D.FIX_TELL } : { kind: Math.random() < 0.5 ? 'buzz' : 'tv', at: this.lead * (RW[0] + Math.random() * (RW[1] - RW[0])) }) : null;
     if (h.sound) h.sound.clipNext = this.clip;
     // (at the glass, each hit of this page load a step closer: `Scare3D.ZOOM_STEPS`; `?zoom=` holds one for tests)
     this.zoom = this.hunt ? Scare3D.ZOOM ?? Scare3D.ZOOM_STEPS[Math.min(Scare3D.lensHits, Scare3D.ZOOM_STEPS.length - 1)] : 1;
@@ -1797,9 +1798,10 @@ export class Scare3D {
       once('beds', () => (sound?.drop?.(false, undefined, Scare3D.BEDS_BACK[1]), (this.dropped = false)));
       if (this.frozen) once('tv', () => (h.tv?.('free'), (this.frozen = false)));
     }
-    // a tear in the room's last pass (main.js); the smear splits its colours, more as it goes
-    const tear = !shown || calm ? null : f.tear ? [{ scan: 1, rgb: 2, pop: 3 }[f.tear[1]], f.tear[2], f.tear[3], 0] : exitNow === 'smear' ? [2, 0.5 + 0.5 * eu, (C.seed + f.n) % 997, 0] : null;
-    h.tear?.(tear);
+    // no tear in the picture (Tim: "not the RGB glitch ... just a normal white flash"; the plan's tears are its
+    // sound's only); a clean white flash as she blinks out, over her blink and back
+    h.tear?.(null);
+    this.whiteFlash(after >= 0 ? after : null);
     // the camera: pushed in toward her for the hit (in as she comes, held, eased back as she goes), and its jolt as she lands
     const pin = calm || armed ? 0 : out3(clamp(t / (C.inT / 60 + R.push[2]), 0, 1));
     const pout = calm || armed ? 0 : smooth(t - C.outStart / 60, 0, R.push[3]);
@@ -1949,11 +1951,10 @@ export class Scare3D {
     st.nearOn = 1 - off;
     if (this.nearWas) live.constructor.NEAR = this.nearWas.map((v, i) => (i < 3 ? v * (1 - off) : v));
     this.shows = on;
-    // a tear, in the room's last pass and in hers (main.js, front.js): [kind, how much, seed]
-    // (the smear: its colours split, more as it goes)
-    const tear = !shown || calm ? null : f.tear ? [{ scan: 1, rgb: 2, pop: 3 }[f.tear[1]], f.tear[2], f.tear[3], 0] : exitNow === 'smear' ? [2, 0.5 + 0.5 * eu, (C.seed + f.n) % 997, 0] : null;
-    h.tear?.(tear);
-    if ('tear' in front) front.tear = tear;
+    // no tear in the picture, hers or the room's (Tim: "not the RGB glitch ... just a normal white flash"; the plan's
+    // tears are its sound's only)
+    h.tear?.(null);
+    if ('tear' in front) front.tear = null;
     // the camera's jolt as she lands in the pose
     const app = this.dom?.app ?? document.getElementById('app') ?? document.body;
     const ju = t - C.inT / 60;
@@ -2006,13 +2007,35 @@ export class Scare3D {
     // the way she leaves at the tap, over all of the above; nothing of it once she is gone
     if (lv !== null) this.leaveAt(lv);
     else this.unleave();
+    // a clean white flash as she is gone: at the end of her leave, and at the end of her way out
+    const Lv = this.leave;
+    this.whiteFlash(armed ? (Lv && raw >= Lv.len ? raw - Lv.len : null) : t >= outAt ? t - outAt : null);
+  }
+
+  /**
+   * A clean white flash over the page (Tim: "just a normal white flash"), `dt` seconds after it began, or null for
+   * none: `Scare3D.WHITE` [most, falls by e every so many seconds, how long]. None in reduced motion. At most one at
+   * the end of the leave and one at the end of the way out, a second or more apart.
+   */
+  whiteFlash(dt) {
+    const W = Scare3D.WHITE;
+    const on = dt !== null && dt >= 0 && dt < W[2] && !this.calm;
+    if (!on && !this.flashing) return;
+    const d = this.layers();
+    if (!on) {
+      css(d.flash, { display: 'none', opacity: '0', background: '#dfe9ff', mixBlendMode: 'screen' });
+      this.flashing = false;
+      return;
+    }
+    css(d.flash, { display: 'block', background: '#fff', mixBlendMode: 'normal', opacity: (W[0] * Math.exp(-dt / W[1])).toFixed(3) });
+    this.flashing = true;
   }
 
   /**
    * The way she leaves at the tap, at the glass (Tim: "not just that she's gone"): `Scare3D.LEAVE`, one of
    * rush (backwards, deep into the room, very fast, in jumps), knees (a broken-puppet drop to her knees, then down
-   * out of the frame), stutter (backwards in a few held jumps) and smear (whipped sideways, her colours split).
-   * Each ends torn, and she is gone for the rest of the wait. Only where she is drawn (front.js `away`): where she
+   * out of the frame), stutter (backwards in a few held jumps) and smear (whipped sideways: motion only). Each ends
+   * in a clean white flash (`whiteFlash`, no tear: Tim), and she is gone for the rest of the wait. Only where she is drawn (front.js `away`): where she
    * stands does not change. `u`: 0..1 through it.
    */
   leaveAt(u) {
@@ -2021,12 +2044,10 @@ export class Scare3D {
     const { live, front } = h;
     const Lv = this.leave;
     const L = Scare3D.LEAVE;
-    const n = Math.floor(u * Lv.len * 60);
     const r = (k) => hash(Lv.seed + k * 31);
     // (held frames: jumps, not a glide)
     const step = (x, steps) => Math.floor(x * steps) / steps;
     let away = [0, 0, 0];
-    let tear = null;
     let twist = null;
     let kneel = 0;
     let hunch = 0;
@@ -2049,20 +2070,16 @@ export class Scare3D {
       if (i >= 0) {
         away = [(r(i) * 2 - 1) * 0.18, 0, -j[i]];
         twist = [Lv.roll * (0.6 + 0.4 * r(i + 5)), (r(i + 7) * 2 - 1) * 0.3, 0];
-        if (n % 3 === 0) tear = [1, 0.35, (Lv.seed + n) % 997, 0];
       }
     } else {
       const e = Math.pow(u, 1.5);
       away = [Lv.side * L.smear * e, 0, -0.6 * e];
       twist = [Lv.roll * 0.5 * e, Lv.side * 0.9 * e, 0];
-      tear = [2, 0.3 + 0.7 * u, (Lv.seed + n) % 997, 0];
     }
-    // (the last of it torn, the room's last pass too)
-    const torn = u >= L.torn;
-    if (torn) tear = [Lv.kind === 'knees' ? 1 : 2, 0.8 + 0.2 * r(n), (Lv.seed + n * 7) % 997, 0];
+    // (no tear: motion only; the white flash as she is gone covers the cut)
     front.away = away;
-    if ('tear' in front) front.tear = tear;
-    h.tear?.(torn ? tear : null);
+    if ('tear' in front) front.tear = null;
+    h.tear?.(null);
     if (twist && Array.isArray(live.twist)) live.twist = twist;
     if (Lv.kind === 'knees') {
       live.kneel = kneel;
@@ -2151,7 +2168,8 @@ export class Scare3D {
     h.defocus?.(0);
     if (this.dom) {
       css(this.dom.dim, { display: 'none', opacity: '0', zIndex: '' });
-      css(this.dom.flash, { display: 'none', opacity: '0' });
+      css(this.dom.flash, { display: 'none', opacity: '0', background: '#dfe9ff', mixBlendMode: 'screen' });
+      this.flashing = false;
       css(this.dom.shade, { display: 'none', opacity: '0', zIndex: '' });
     }
     const app = this.dom?.app ?? document.getElementById('app');
@@ -2336,6 +2354,7 @@ Scare3D.JAW_HELD = [0.58, 0.24]; // held: how far open her jaw hangs, and how mu
 Scare3D.TWITCH = [0.62, 0.5, 0.2];   // held: one jerk at most in every so many seconds, how likely one is in each, and how long one lasts
 Scare3D.JERK = 0.56;             // held: how far a jerk of her head lets `stare` off the lens (her head goes a few degrees; live.js snaps it)
 // ---- the start and the end (docs/proof/scare-research.md; docs/proof/scare3d/CONTROLS.md)
+Scare3D.WHITE = [0.85, 0.035, 0.12];   // the white flash as she is gone (`whiteFlash`): most opacity, falls by e every this many seconds, gone after this long (about 7 frames)
 Scare3D.LEAVE = {             // at the glass, the way she leaves at the tap before she is gone (`leaveAt`; Tim: "not just that she's gone")
   kinds: ['rush', 'knees', 'stutter', 'smear'],
   length: [0.22, 0.34],       // seconds, least and most
