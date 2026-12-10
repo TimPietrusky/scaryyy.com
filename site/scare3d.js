@@ -1,0 +1,1453 @@
+// The jump scare, as her. She has a face under her hair (`Face`: a head asset drawn on her head bone, inside her own
+// layer, in her own light), and on Scare the page does not cut to a picture. There are two of it, by where she is:
+//   * in the room ('room'): she screams where she stands, at what is before her. Her hair is thrown aside, her
+//     head comes square to the way her body faces, she is thrown forward at it (`live.jolt`), her jaw goes with the
+//     scream's loudness; then her hair falls shut. Nothing of the page dims and she does not come to the lens.
+//   * at the glass ('lens': she has been walked out of the room, all the way to the camera): her head turns square
+//     to the lens, she is brought through it until her face nearly fills the page, and she screams. And she STAYS
+//     there, alive (her breath, her jaw working, a jerk of her head, her hair stirring), until the pad is pressed
+//     again (`release()`); hiding her, Start over, Escape, sending her away and losing the tab let go as well.
+//
+// Two things in this file:
+//   * `Face`: draws the head (docs/proof/scare3d/FORMAT.md) for one copy of her. `Live.draw` calls
+//     `live.face.draw(live, common, her)` after her body and before her hair's ribbons; that is the whole hook.
+//   * `Scare3D`: the choreographer. It owns no drawing of its own: once a frame while a scare runs it writes the
+//     controls (docs/proof/scare3d/CONTROLS.md): `live.face` (its jaw, gaze and how much of it shows),
+//     `live.hairPart`, and `live.jolt` in the room, or `live.stare` and `front.lunge` at the glass; and it shakes
+//     the page. At the glass it puts the lamp out first (main.js `scareLamp`: the picture's lamp, not the pad's),
+//     lets the room behind her go out of focus, and lights her face by the television. Back at 0, nothing of it is
+//     left and the lamp is as the pad has it.
+//
+// No library: plain WebGL2, in the contexts she is already drawn in. The page may not fetch() its own files
+// (connect-src 'none'), so the head's numbers are a module and its picture an <img>.
+import { LIVE } from './assets/live/live.js';
+import { SHADER } from './live.js';
+import { HEADS } from './assets/scare3d/index.js';
+import { unpack } from './unpack.js';
+
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const smooth = (x, a, b) => {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+const out3 = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
+
+// ------------------------------------------------------------------ her face
+const FACE_VERT = `#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNor;
+layout(location = 2) in vec2 aUv;
+layout(location = 3) in float aPart;
+layout(location = 4) in float aJaw;
+layout(location = 5) in float aChest;   // how much of the point rides her chest and not her head (her neck, her collar)
+layout(location = 6) in float aFade;    // how much of it is drawn (the asset's soft lower edge)
+${SHADER.SKIN}
+uniform mat4 uVP;
+uniform vec4 uDepthOf;
+uniform vec2 uD16;
+uniform vec3 uSH[70];
+uniform float uHead;       // which of her bones her head is
+uniform float uChest;      // and which her chest
+uniform mat4 uFit;         // the head's own space to her space as she stands at rest
+uniform vec4 uJawAt;       // where her jaw hinges (the head's space), and the angle it is turned by (under 0: shut)
+uniform vec3 uGaze;        // the way to what her eyes are on, in the head's space (no length: straight ahead)
+uniform vec3 uEyeL, uEyeR; // the middles of her eyeballs
+uniform float uEyeMost;    // the most an eye turns
+uniform vec3 uToEye;
+uniform float uPull;       // (while her hair cannot part: how far toward the lens her face is drawn, through it)
+out vec3 vWorld, vNormal, vAmbient, vHead;
+out vec2 vUv;
+out float vDepth, vPart, vFade;
+${SHADER.EVERYWHERE}
+void turnEye(inout vec3 p, inout vec3 n, vec3 c) {
+  vec3 ax = cross(vec3(0.0, 0.0, 1.0), uGaze);
+  float s = length(ax);
+  if (s < 1e-4) return;
+  ax /= s;
+  float a = min(atan(s, uGaze.z), uEyeMost);
+  float ca = cos(a), sa = sin(a);
+  vec3 d = p - c;
+  p = c + d * ca + cross(ax, d) * sa + ax * dot(ax, d) * (1.0 - ca);
+  n = n * ca + cross(ax, n) * sa + ax * dot(ax, n) * (1.0 - ca);
+}
+void main() {
+  vec3 p = aPos;
+  vec3 n = aNor;
+  // her jaw: every point that goes with it, turned about the line through its two joints
+  float a = uJawAt.w * aJaw;
+  float ca = cos(a), sa = sin(a);
+  vec3 d = p - uJawAt.xyz;
+  p = uJawAt.xyz + vec3(d.x, ca * d.y - sa * d.z, sa * d.y + ca * d.z);
+  n = vec3(n.x, ca * n.y - sa * n.z, sa * n.y + ca * n.z);
+  if (aPart > 4.5 && aPart < 5.5) turnEye(p, n, uEyeL);
+  else if (aPart > 5.5) turnEye(p, n, uEyeR);
+  vHead = p;
+  mat4 sk = boneAt(uHead);
+  // (her neck twists between her head and her chest; what is on her chest stays there)
+  if (aChest > 0.0) sk = sk * (1.0 - aChest) + boneAt(uChest) * aChest;
+  vFade = aFade;
+  vec3 pm = (sk * (uFit * vec4(p, 1.0))).xyz;
+  vec3 nm = mat3(sk) * (mat3(uFit) * n);
+  vec4 pw = uPlace * vec4(pm, 1.0);
+  vec3 nw = normalize(mat3(uPlace) * nm);
+  vWorld = pw.xyz;
+  vNormal = nw;
+  vUv = aUv;
+  vPart = aPart;
+  float h = clamp((pw.y - 0.1) / 0.4, 0.0, 3.999);
+  int i = int(floor(h));
+  vAmbient = everywhere(i, fract(h), nw);
+  // (what hides her is asked where she is put for the lens, as for the rest of her: live.js)
+  vDepth = (dot(pw.xyz + uLensPut.xyz, uDepthOf.xyz) - uDepthOf.w - uD16.x) / (uD16.y - uD16.x);
+  gl_Position = uVP * vec4(lens(pw.xyz), 1.0);
+  if (uPull > 0.0) gl_Position.z = (uVP * vec4(lens(pw.xyz + uToEye * uPull), 1.0)).z;
+}`;
+
+const FACE_FRAG = `#version 300 es
+precision highp float;
+in vec3 vWorld, vNormal, vAmbient, vHead;
+in vec2 vUv;
+in float vDepth, vPart, vFade;
+out vec4 o;
+uniform sampler2D uColour;
+uniform sampler2D uNormal; // the head's normal picture (tangent space, green up the picture), if it has one
+uniform float uBump;       // how much of it (0: none, the head's own normals alone)
+uniform float uWide;       // the scare's light: 0 from the lens alone, 1 from all round her (in the room, where she may be seen from any side)
+uniform vec3 uThroat;      // the shade under her jaw: how dark at the back, how dark at the front, and how far down it reaches (0: all the way)
+uniform vec3 uSkin;        // her dead skin, as on her hands and feet
+uniform vec2 uSkinAs;      // how far her face's picture is drawn to it, and the picture's own skin (its brightness)
+uniform vec3 uGlass;       // the scare's own light on her: cold, from where the lens is (in the room only now)
+uniform vec3 uKey;         // at the glass, the lamp out: the television's light on her face, its colour of the moment
+uniform vec3 uKeyDir;      // the way to it (the room's space): from the television's side of the picture
+uniform vec3 uBounce;      // and the little the room gives back, warm, from everywhere
+uniform float uNearOn;     // how much of the little cold light out before the room is on her (0 once the lamp is out: it has no source)
+uniform vec3 uMouthAt;     // the middle of her mouth (the head's space): the dark of it is deepest behind there
+uniform vec3 uChinAt;      // her chin: under it her throat is in her jaw's shade
+uniform float uCold, uEyeGlow, uWet, uGain;
+uniform vec2 uEyeCloud;    // her eyes: how far the cloud is over them, and how much it lifts what is darkest in them
+uniform vec4 uHairShade;   // where her hair's shade on her face begins and is full: across (metres from the middle), and up (the head's space)
+uniform vec4 uScalp;       // her hairline: where the dark of her hair begins and is full (up, the head's space), how much lower it comes at her temples, how dark
+uniform vec2 uNeckEnd;     // her neck: where it begins to thin out into her gown, and where it is gone (up, the head's space)
+${SHADER.LIT}
+// The lamp's straight light, without her own shadow: her shadow from the lamp is her hair's, which has parted.
+vec3 lampOpen(vec3 P, out vec3 l) {
+  vec3 to = uLampAt - P;
+  float r2 = dot(to, to);
+  l = to * inversesqrt(r2);
+  return texture(uLut, vec2(acos(clamp(l.y, -1.0, 1.0)) / 3.14159265, 0.5)).rgb / max(r2, 0.3) * uLampTint;
+}
+float is(float k) {
+  return max(0.0, 1.0 - abs(vPart - k));
+}
+// The normal picture has no tangents of its own: the frame it is in is found here, from how the surface and its
+// place in the picture change across the screen. (v runs down the picture and its green is up it: so the minus.)
+vec3 bump(vec3 N) {
+  vec3 t = texture(uNormal, vUv).rgb * 2.0 - 1.0;
+  t.xy *= uBump;
+  vec3 dp1 = dFdx(vWorld), dp2 = dFdy(vWorld);
+  vec2 d1 = dFdx(vUv), d2 = dFdy(vUv);
+  vec3 p2 = cross(dp2, N), p1 = cross(N, dp1);
+  vec3 T = p2 * d1.x + p1 * d2.x;
+  vec3 B = p2 * d1.y + p1 * d2.y;
+  float m = max(dot(T, T), dot(B, B));
+  if (m < 1e-20) return N;
+  float inv = inversesqrt(m);
+  vec3 n = T * inv * t.x - B * inv * t.y + N * t.z;
+  float nn = dot(n, n);
+  return nn > 1e-8 ? n * inversesqrt(nn) : N;
+}
+void main() {
+  float vis = seen(vDepth);
+  if (vis * uShow < 0.004) discard;
+  // (the asset's lower edge is no edge: it thins out into her own gown, point by point)
+  // (and her neck thins out where her gown takes over: no edge of it is ever seen)
+  // (behind, under her hair, it is gone sooner: the back of her neck meets her gown higher than its front)
+  float behind = 0.05 * smoothstep(0.02, -0.02, vHead.z);
+  float fade = vFade * smoothstep(uNeckEnd.y + behind, uNeckEnd.x + behind, vHead.y);
+  if (fade < 0.996) {
+    float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    if (fade <= grain) discard;
+  }
+  vec3 pic = pow(texture(uColour, vUv).rgb, vec3(2.2)) * uGain;
+  float skin = is(0.0), inner = is(1.0), teeth = is(2.0) + is(3.0), tongue = is(4.0), eye = is(5.0) + is(6.0);
+  float lum = dot(pic, vec3(0.3, 0.5, 0.2));
+  // (a head whose teeth are not told apart from the inside of its mouth: what is pale and not red in there is teeth)
+  float pale = inner * smoothstep(0.1, 0.24, lum) * (1.0 - smoothstep(0.06, 0.18, pic.r - pic.b));
+  inner -= pale;
+  teeth += pale;
+  // Her eyes are dead: no colour left in them, clouded over, the pupil a grey smudge under the cloud.
+  if (eye > 0.0) pic = mix(pic, max(mix(vec3(lum), uSkin * 0.62, uEyeCloud.x), vec3(uEyeCloud.y)), eye);
+  vec3 base = mix(pic, mix(pic, uSkin * lum / uSkinAs.y, uSkinAs.x), skin);
+  float nn = dot(vNormal, vNormal);
+  vec3 N = nn > 1e-5 ? vNormal * inversesqrt(nn) : uToEye;
+  if (!gl_FrontFacing) N = -N;
+  if (uBump > 0.0) N = bump(N);
+  vec3 l;
+  vec3 lamp = lampOpen(vWorld, l);
+  float wrap = 0.36;
+  vec3 direct = lamp * max(0.0, (dot(N, l) + wrap) / (1.0 + wrap));
+  direct += tvLight(vWorld, N, wrap * 0.6);
+  // (out before the room: the little cold light she has there from this side, as on the rest of her)
+  direct += uNearOn * uNear.rgb * max(0.0, (dot(N, normalize(uToEye + vec3(0.0, 0.3, 0.0))) + 0.4) / 1.4);
+  direct += uKey * max(0.0, (dot(N, uKeyDir) + 0.25) / 1.25) + uBounce;
+  // The scare's light comes from the lens: full on what faces it, falling away round the turn of her head.
+  float ne = max(0.0, dot(N, uToEye));
+  vec3 glass = uGlass * mix(0.12 + 0.88 * ne * sqrt(ne), 0.62 + 0.38 * ne, uWide);
+  // (the scare's light is her face's: under her jaw it is lost, and her neck goes down into the dark of her gown)
+  glass *= mix(0.15, 1.0, smoothstep(uChinAt.y - 0.05, uChinAt.y + 0.01, vHead.y));
+  vec3 c = base / 3.14159265 * (vAmbient + direct + glass);
+  // (her throat: in the shade of her jaw, darker the farther back under it)
+  float under = 1.0 - smoothstep(uChinAt.y - 0.022, uChinAt.y + 0.006, vHead.y);
+  if (uThroat.z > 0.0) under *= smoothstep(uChinAt.y - uThroat.z, uChinAt.y - 0.03, vHead.y);
+  c *= mix(1.0, mix(uThroat.x, uThroat.y, smoothstep(-0.05, 0.05, vHead.z)), skin * under);
+  // Her hair hangs at both sides of her face and over her brow: its shade is on her temples and the sides of her jaw.
+  // (under her jaw it is her throat, not the side of her face: no hair's shade across it)
+  float hung = max(smoothstep(uHairShade.x, uHairShade.y, abs(vHead.x)) * smoothstep(uChinAt.y - 0.03, uChinAt.y + 0.02, vHead.y), smoothstep(uHairShade.z, uHairShade.w, vHead.y));
+  c *= 1.0 - 0.8 * hung * skin;
+  // Her hairline. The head is bald under her hair, and where her hair has parted what shows above her brow is the
+  // dark at the roots of it, not a pale skull: lower at her temples, and over her ears.
+  float line = uScalp.x - uScalp.z * smoothstep(0.035, 0.075, abs(vHead.x));
+  float cap = max(smoothstep(line, line + (uScalp.y - uScalp.x), vHead.y), smoothstep(0.066, 0.078, abs(vHead.x)) * smoothstep(-0.06, -0.02, vHead.y) * step(vHead.z, 0.06));
+  c *= 1.0 - uScalp.w * cap * skin;
+  // (and her neck darkens as it goes down into her gown)
+  c *= mix(1.0, 0.35, skin * (1.0 - smoothstep(uNeckEnd.y, uChinAt.y - 0.02, vHead.y)));
+  // The inside of her mouth takes little light, and less the farther in.
+  float deep = smoothstep(0.0, 0.05, uMouthAt.z - vHead.z);
+  c *= mix(1.0, mix(0.5, 0.04, deep), inner);
+  c *= mix(1.0, mix(1.0, 0.35, deep), teeth + tongue);
+  // What is wet gives the light back in a point: her eyes, her teeth, her tongue.
+  // (a point of light, not a smear: teeth and the inside of a mouth from a scan are too rough for more than a little)
+  float wet = eye + 0.2 * teeth + 0.35 * tongue + 0.03 * inner;
+  c += (uGlass + direct) * pow(ne, 70.0) * wet * uWet;
+  // Her eyes are seen in the dark a little: they are the last thing the room lets go of.
+  c += pic * eye * uEyeGlow;
+  float grey = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = mix(c, grey * vec3(0.86, 0.98, 1.2), uCold);
+  if (any(isnan(c)) || any(isinf(c))) c = base / 3.14159265 * vAmbient;
+  o = put(c, vis * uShow);
+}`;
+
+function compile(gl, vs, fs) {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(`her face: ${gl.getShaderInfoLog(s)}`);
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`her face: ${gl.getProgramInfoLog(p)}`);
+  const u = {};
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) {
+    const info = gl.getActiveUniform(p, i);
+    u[info.name.replace(/\[0\]$/, '')] = gl.getUniformLocation(p, info.name);
+  }
+  return { p, u };
+}
+
+const TYPES = { f: Float32Array, u: Uint32Array, b: Uint8Array };
+function bytes(b64, kind) {
+  // (a packed head (25-shrink.mjs) is unpacked by load() into the arrays themselves)
+  if (typeof b64 !== 'string') return b64;
+  const s = atob(b64);
+  const raw = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) raw[i] = s.charCodeAt(i);
+  return new TYPES[kind](raw.buffer, 0, raw.length / TYPES[kind].BYTES_PER_ELEMENT);
+}
+
+/** The head's space to hers as she stands at rest: turned (degrees about x, y, z), scaled, moved. Columns first. */
+function fitMatrix(fit) {
+  const [rx, ry, rz] = (fit.turn ?? [0, 0, 0]).map((d) => (d * Math.PI) / 180);
+  const [cx, sx, cy, sy, cz, sz] = [Math.cos(rx), Math.sin(rx), Math.cos(ry), Math.sin(ry), Math.cos(rz), Math.sin(rz)];
+  const k = fit.scale ?? 1;
+  // R = Rz * Ry * Rx
+  const r = [cy * cz, cy * sz, -sy, sx * sy * cz - cx * sz, sx * sy * sz + cx * cz, sx * cy, cx * sy * cz + sx * sz, cx * sy * sz - sx * cz, cx * cy];
+  const at = fit.at ?? Face.FIT.at;
+  return new Float32Array([r[0] * k, r[1] * k, r[2] * k, 0, r[3] * k, r[4] * k, r[5] * k, 0, r[6] * k, r[7] * k, r[8] * k, 0, at[0], at[1], at[2], 1]);
+}
+
+/**
+ * What the choreographer writes and every copy of her face reads: `jaw` 0..1 (0 shut, 1 as wide as the head was
+ * modelled), `gaze` (a direction in the room her eyes are turned to, or null), `show` 0..1, `glass` (the scare's
+ * own light on her face, a colour), `wide` (0: that light comes from the lens; 1: from all round her), `pull`
+ * (metres toward the lens, while her hair cannot part), `key` (the television's light on her at the glass, a
+ * colour), `bounce` (the room's, from everywhere), `nearOn` (how much of the cold light out before the room is on her).
+ */
+export const faceState = () => ({ jaw: 0, gaze: null, show: 0, glass: [0, 0, 0], wide: 0, pull: 0, key: [0, 0, 0], bounce: [0, 0, 0], nearOn: 1 });
+
+export class Face {
+  /**
+   * `gl`: the context this copy of her is drawn in. `head`: a HEAD. `picture`: its colour picture, loaded.
+   * `state`: see `faceState`. `normal`: its normal picture, loaded, if it has one.
+   */
+  constructor(gl, head, picture, state, normal = null) {
+    this.gl = gl;
+    this.head = head;
+    this.state = state;
+    this.prog = compile(gl, FACE_VERT, FACE_FRAG);
+    const buffer = (target, data) => {
+      const b = gl.createBuffer();
+      gl.bindBuffer(target, b);
+      gl.bufferData(target, data, gl.STATIC_DRAW);
+      return b;
+    };
+    const attr = (loc, data, size, type, normalised) => {
+      buffer(gl.ARRAY_BUFFER, data);
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, size, type, normalised, 0, 0);
+    };
+    const n = head.count;
+    this.vao = gl.createVertexArray();
+    gl.bindVertexArray(this.vao);
+    attr(0, bytes(head.pos, 'f'), 3, gl.FLOAT, false);
+    attr(1, bytes(head.nor, 'f'), 3, gl.FLOAT, false);
+    attr(2, bytes(head.uv, 'f'), 2, gl.FLOAT, false);
+    attr(3, head.part ? bytes(head.part, 'b') : new Uint8Array(n), 1, gl.UNSIGNED_BYTE, false);
+    attr(4, head.jaw ? bytes(head.jaw, 'b') : new Uint8Array(n), 1, gl.UNSIGNED_BYTE, true);
+    attr(5, head.chest ? bytes(head.chest, 'b') : new Uint8Array(n), 1, gl.UNSIGNED_BYTE, true);
+    attr(6, head.fade ? bytes(head.fade, 'b') : new Uint8Array(n).fill(255), 1, gl.UNSIGNED_BYTE, true);
+    /** Does it go down to her collar (and so is her throat to be seen, not lost in shade)? */
+    // (version 3 and on: the head's neck is the scan's own, to be seen down to its collarbones; before, a plain stub lost in shade)
+    this.bust = !!head.chest || (head.version ?? 1) >= 3;
+    const index = bytes(head.index, 'u');
+    buffer(gl.ELEMENT_ARRAY_BUFFER, index);
+    this.count = index.length;
+    gl.bindVertexArray(null);
+    // (its pictures go up later, one a frame, by `lay()`: four of them in one frame, with both copies' programs, were a
+    // 100 ms frame 0.4 s after Begin. It is not drawn till they are all up.)
+    this.colour = null;
+    this.normal = null;
+    this.toLay = [['colour', picture, false], ...(normal ? [['normal', normal, true]] : [])];
+    this.fit = fitMatrix(head.fit ?? Face.FIT);
+    this.jawAt = head.jawPivot ?? [0, -0.03, -0.01];
+    this.jawAngle = ((head.jawAngle ?? 22) * Math.PI) / 180;
+    this.jawOpen = clamp(head.jawOpen ?? 0, 0, 1);
+    this.eyes = [head.eyeballL ?? head.eyeL ?? [0.032, 0.03, 0.07], head.eyeballR ?? head.eyeR ?? [-0.032, 0.03, 0.07]];
+    this.mouth = head.mouth ?? [0, -0.06, 0.08];
+    this.chin = head.chin ?? [0, -0.11, 0.07];
+    this.drawn = 0;
+  }
+
+  /** Are all its pictures up? */
+  get laid() {
+    return this.toLay.length === 0;
+  }
+
+  /** Puts the next of its pictures up. True if there was one. */
+  lay() {
+    const next = this.toLay.shift();
+    if (!next) return false;
+    const [key, img, plain] = next;
+    const gl = this.gl;
+    // (the pictures are laid as they are: the top row is v = 0; the normal picture's numbers are not colours. A picture
+    // decoded beforehand (an ImageBitmap) was decoded so: these settings are for one that is not.)
+    const unit = gl.getParameter(gl.ACTIVE_TEXTURE);
+    const flip = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
+    const pre = gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL);
+    const space = gl.getParameter(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL);
+    gl.activeTexture(gl.TEXTURE0 + 15);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, plain ? gl.NONE : space);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flip);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, pre);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, space);
+    gl.activeTexture(unit);
+    this[key] = tex;
+    return true;
+  }
+
+  /** The way to something in the room, as the head sees it (its own space), for her eyes. */
+  gazeIn(live, dir) {
+    if (!dir) return [0, 0, 0];
+    const b = live.bone.head * 16;
+    const m = live.boneData;
+    const c = Math.cos(live.at.yaw);
+    const s = Math.sin(live.at.yaw);
+    // the room to her (her place is a turn about the vertical), her to her head's bone, the bone to the head
+    const her = [c * dir[0] - s * dir[2], dir[1], s * dir[0] + c * dir[2]];
+    const bone = [0, 1, 2].map((k) => m[b + k * 4] * her[0] + m[b + k * 4 + 1] * her[1] + m[b + k * 4 + 2] * her[2]);
+    const f = this.fit;
+    const g = [0, 1, 2].map((k) => f[k * 4] * bone[0] + f[k * 4 + 1] * bone[1] + f[k * 4 + 2] * bone[2]);
+    const l = Math.hypot(g[0], g[1], g[2]) || 1;
+    return [g[0] / l, g[1] / l, g[2] / l];
+  }
+
+  /**
+   * Called by `Live.draw`, with her layer bound, after her body. `common(pr, who)`: what her own shaders are
+   * told (the bones, the room, the light). `her`: what she is at this moment (`Live.draw`'s own).
+   */
+  draw(live, common, her) {
+    const st = this.state;
+    const show = her.show * st.show;
+    if (show <= 0.003 || !this.laid) return;
+    const gl = this.gl;
+    const pr = this.prog;
+    const bind = common(pr, { ...her, show });
+    bind('uColour', this.colour);
+    // (a sampler is never left on a unit that is another's: without a normal picture it is given the colour one, and not read)
+    bind('uNormal', this.normal ?? this.colour);
+    gl.uniform1f(pr.u.uBump, this.normal ? Face.BUMP : 0);
+    gl.uniform1f(pr.u.uWide, st.wide ?? 0);
+    gl.uniform3fv(pr.u.uThroat, this.bust ? Face.THROAT_SEEN : Face.THROAT);
+    gl.uniform1f(pr.u.uHead, live.bone.head);
+    gl.uniform1f(pr.u.uChest, live.bone.spine_03 ?? live.bone.head);
+    gl.uniformMatrix4fv(pr.u.uFit, false, this.fit);
+    // (a head modelled open is shut by turning its jaw up; one modelled shut is opened by turning it down)
+    const angle = this.jawAngle * (st.jaw * (1 - this.jawOpen) - (1 - st.jaw) * this.jawOpen);
+    gl.uniform4f(pr.u.uJawAt, this.jawAt[0], this.jawAt[1], this.jawAt[2], angle);
+    gl.uniform3fv(pr.u.uGaze, this.gazeIn(live, st.gaze));
+    gl.uniform3fv(pr.u.uEyeL, this.eyes[0]);
+    gl.uniform3fv(pr.u.uEyeR, this.eyes[1]);
+    gl.uniform1f(pr.u.uEyeMost, Face.EYE_MOST);
+    gl.uniform3fv(pr.u.uMouthAt, this.mouth);
+    gl.uniform3fv(pr.u.uChinAt, this.chin);
+    gl.uniform3fv(pr.u.uSkin, live.constructor.SKIN ?? [0.7, 0.72, 0.71]);
+    gl.uniform2f(pr.u.uSkinAs, Face.SKIN_AS[0], Face.SKIN_AS[1]);
+    gl.uniform3fv(pr.u.uGlass, st.glass);
+    gl.uniform3fv(pr.u.uKey, st.key ?? [0, 0, 0]);
+    gl.uniform3fv(pr.u.uKeyDir, Face.KEY_FROM);
+    gl.uniform3fv(pr.u.uBounce, st.bounce ?? [0, 0, 0]);
+    gl.uniform1f(pr.u.uNearOn, st.nearOn ?? 1);
+    gl.uniform1f(pr.u.uEyeGlow, Face.EYE_GLOW);
+    gl.uniform2fv(pr.u.uEyeCloud, Face.EYE_CLOUD);
+    gl.uniform1f(pr.u.uWet, Face.WET);
+    gl.uniform1f(pr.u.uGain, Face.GAIN);
+    gl.uniform1f(pr.u.uPull, st.pull);
+    gl.uniform4fv(pr.u.uHairShade, Face.HAIR_SHADE);
+    gl.uniform4fv(pr.u.uScalp, Face.SCALP);
+    // (a head that comes down onto her chest has its own soft edge, `fade`)
+    gl.uniform2fv(pr.u.uNeckEnd, this.head.chest ? [-1, -2] : Face.NECK_END);
+    // (through her hair, while it cannot part: laid over it by how much of her face shows)
+    if (st.pull > 0) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    }
+    gl.bindVertexArray(this.vao);
+    gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_INT, 0);
+    if (st.pull > 0) gl.disable(gl.BLEND);
+    this.drawn++;
+  }
+}
+Face.FIT = { at: [0, 1.43, 0.005], scale: 1, turn: [0, 0, 0] };   // where a head goes on her if it does not say
+Face.SKIN_AS = [0.55, 0.5];      // how far the picture's skin is drawn to her dead skin, and how bright the picture's skin is
+Face.GAIN = 1.0;                 // the picture's colours, as a surface's (1: as they are)
+Face.EYE_GLOW = 0.03;            // how much of her eyes is seen with no light on them at all
+Face.EYE_MOST = (30 * Math.PI) / 180;
+Face.WET = 0.5;
+Face.HAIR_SHADE = [0.05, 0.088, 0.062, 0.108];
+Face.SCALP = [0.04, 0.054, 0.02, 0.96];   // her hairline: dark begins just over her brows, at y 0.04 (eyes at 0.01), and is full by 0.054, 2 cm lower at her temples, and how dark (0.96: near black)
+Face.NECK_END = [-0.125, -0.18];          // her neck thins out from here (her rest y 1.305) and is gone by here (1.25): her gown is in front of it below that
+Face.KEY_FROM = (() => {
+  // (the television is at the left of the picture: its light comes from there, a little from above, and from this side of her)
+  const d = [-0.7, 0.2, 0.68];
+  const l = Math.hypot(...d);
+  return d.map((v) => v / l);
+})();
+Face.EYE_CLOUD = [0.45, 0.2];    // her eyes: how far they are clouded over toward her dead skin's grey, and how much the cloud lifts the pupil
+Face.BUMP = 1.0;                 // how much of the head's normal picture is taken (1: as it was baked)
+Face.THROAT = [0.008, 0.05, 0];  // the shade under her jaw, for a head that ends in a plain neck: all of the neck is lost in it
+Face.THROAT_SEEN = [0.4, 0.78, 0.07];   // and for one that goes down to her collar: her jaw's shade on her throat, and no further
+
+// ------------------------------------------------------------------ the scare
+/**
+ * The moments of it, in seconds from the tap (docs/proof/scare3d/CONTROLS.md). `HOLD` is where the scream is
+ * over: in the room she goes back from there; at the glass she stays from there on, until she is let go. Going
+ * back takes `BACK - HOLD`, and all is as it was `END - HOLD` after it began. `LEAST`: let go sooner than this,
+ * she goes back at this. At the glass she is snapped in to her face in `HIT` (a few frames, from the tap), the
+ * lamp dying in a flicker all through it (`Scare3D.FLICKER`); the scream is sounded at the tap.
+ */
+export const T = { PART: 0.12, STARE: 0.1, RUSH: 0.16, SCREAM: 0.09, HOLD: 1.15, BACK: 1.5, END: 1.7, LEAST: 0.6, HIT: 0.08 };
+const Z = 2147483000;
+// (a style is written only when it changes: Chrome takes every write, the same value again included, as a change of
+// the page's style, and works it out anew for the next frame; the scare writes its layers every frame. What was
+// written is kept by element; every write of the scare's to these elements goes through here.)
+const written = new WeakMap();
+const css = (el, s) => {
+  let was = written.get(el);
+  if (!was) written.set(el, (was = {}));
+  for (const k in s) {
+    if (was[k] === s[k]) continue;
+    was[k] = s[k];
+    el.style[k] = s[k];
+  }
+};
+/** A number 0..1 that is always the same for the same `n` (what she does while she is held is no dice thrown per frame: a moment of it can be asked for again). */
+const hash = (n) => {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
+};
+
+export class Scare3D {
+  /**
+   * `her()`: `{ live, front, sound, jo, shown, again }` as they are now (the page's own; any of them may not be
+   * there yet. `jo`: jo.js's man, for where he is and what he sees; `shown`: is the Ghost pad on; `again`: is the
+   * page starting over). `still()`: true for someone who asked for less motion. `base`: where the heads are.
+   */
+  constructor({ her, still = () => false, base = 'assets/scare3d/' }) {
+    this.her = her;
+    this.still = still;
+    this.base = base;
+    this.head = null;
+    this.picture = null;
+    this.normal = null;
+    this.state = faceState();
+    this.running = false;
+    this.held = null;
+    /** Which of the two this one is: 'room' (where she stands, at what is before her) or 'lens' (at the glass, and held). */
+    this.mode = 'room';
+    /** When she goes back, seconds in (at the glass: not until she is let go). */
+    this.back = T.HOLD;
+    /** How much of her has to be drawn for the scare although she is hidden, 0..1 (main.js draws her by at least this). */
+    this.shows = 0;
+    this.failed = null;
+    this.dom = null;
+    this.t0 = 0;
+    this.seed = 1;
+    this.count = 0;
+    this.last = { lunge: 1, jaw: 0.3, jolt: 1 };
+    this.onKey = (e) => {
+      if (e.key === 'Escape') this.release();
+    };
+    // (a tab that is not seen is drawn no more frames: it is over at once, not by the clock)
+    this.onHide = (e) => {
+      if (document.hidden || e.type === 'pagehide') this.end();
+    };
+    // (anything the player does calls off a second fright that is waiting: `mini`)
+    this.onAct = () => this.cancelMini();
+  }
+
+  /** The head (the first of `names` there is) and its pictures; then her face, on her. False if there is none. */
+  async load(names, set = 'full') {
+    try {
+      const name = (names ?? []).find((n) => HEADS.includes(n)) ?? HEADS[0];
+      if (!name) throw new Error('no head');
+      const { HEAD } = await import(`./assets/scare3d/${name}.js`);
+      // (packed by scripts/proof/25-shrink.mjs: its numbers come back as the arrays FORMAT.md describes)
+      if (HEAD.packed && !HEAD.pos) Object.assign(HEAD, (await unpack(HEAD.packed)).arrays);
+      const half = set === 'half';
+      const picture = (file) => {
+        const img = new Image();
+        img.decoding = 'async';
+        return new Promise((resolve, reject) => {
+          img.onload = () => resolve(img);
+          img.onerror = () => reject(new Error(`${file} did not load`));
+          img.src = new URL(`${this.base}${file}`, document.baseURI).href;
+        });
+      };
+      const bumps = (half && HEAD.pictures.normalHalf) || HEAD.pictures.normal;
+      const [img, normal] = await Promise.all([
+        picture((half && HEAD.pictures.half) || HEAD.pictures.full),
+        // (a head without its normal picture is still a head)
+        bumps ? picture(bumps).catch((e) => (console.warn(`scare3d: ${e.message}`), null)) : null,
+      ]);
+      // (decoded once, here, before they go up: a picture not yet decoded is decoded again in each frame it goes up in, for
+      // each copy of her (20-27 ms a 2048 picture); decoded, one goes up in 3-6 ms. The colour one as a picture, the normal
+      // one's numbers as they are (these pictures carry no colour profile: the same numbers either way). Where it cannot
+      // be done, the picture itself.)
+      const decoded = (pic, plain) =>
+        pic && typeof createImageBitmap === 'function'
+          ? createImageBitmap(pic, plain ? { colorSpaceConversion: 'none' } : undefined).catch(() => pic)
+          : pic;
+      const [bitmap, bumpsMap] = await Promise.all([decoded(img, false), decoded(normal, true)]);
+      this.head = HEAD;
+      this.picture = bitmap;
+      this.normal = bumpsMap;
+      this.attach();
+      return this.ready;
+    } catch (e) {
+      this.failed = String(e.message || e).slice(0, 200);
+      console.warn(`scare3d: ${this.failed}`);
+      return false;
+    }
+  }
+
+  /**
+   * Her face on every copy of her there is by now (the one out before the room comes later than the one in it), a piece
+   * a frame: her face on a copy (its programs), then each of its pictures. Called as often as is liked; the work is
+   * done in frames of its own (`piece()`), never in the call.
+   */
+  attach() {
+    if (!this.head || this.failed || this.attaching) return;
+    this.attaching = requestAnimationFrame(() => {
+      this.attaching = 0;
+      if (this.piece()) this.attach();
+    });
+  }
+
+  /** The next piece of `attach()`'s work. True if one was done (there may be more). */
+  piece() {
+    if (!this.head || this.failed) return false;
+    const { live, front } = this.her();
+    try {
+      if (live && live.ready && !live.face) return !!(live.face = new Face(live.gl, this.head, this.picture, this.state, this.normal));
+      if (live?.face && live.face.lay()) return true;
+      const twin = front?.ready ? front.twin : null;
+      if (twin && !twin.face) {
+        twin.face = new Face(twin.gl, this.head, this.picture, this.state, this.normal);
+        // (front.js aims its lens at a point of her face and fills the page with her face from brow to chin: it is
+        // told this head's. A head that screams is longer than one with its mouth shut, and its mouth is lower in
+        // it: the point given is the one that puts the middle of this face in the middle of the page.)
+        const F = front.constructor;
+        const h = this.head;
+        if (F.MOUTH && F.BROW_CHIN && h.chin && h.eyeL && h.eyeR) {
+          const brow = (h.eyeL[1] + h.eyeR[1]) / 2 + 0.026;
+          const tall = brow - h.chin[1];
+          const aim = [0, (brow + h.chin[1]) / 2 - 0.047 * tall, h.mouth ? Math.max(h.mouth[2], h.chin[2]) : h.chin[2]];
+          const m = twin.face.fit;
+          F.MOUTH = [0, 1, 2].map((k) => m[k] * aim[0] + m[4 + k] * aim[1] + m[8 + k] * aim[2] + m[12 + k]);
+          F.BROW_CHIN = tall * Math.hypot(m[4], m[5], m[6]);
+        }
+        return true;
+      }
+      return !!twin?.face?.lay();
+    } catch (e) {
+      this.failed = String(e.message || e).slice(0, 300);
+      console.warn(`scare3d: ${this.failed}`);
+      if (live?.face) live.face = null;
+      if (front?.twin?.face) front.twin.face = null;
+      return false;
+    }
+  }
+
+  /** Can it play now? (Her face is on her. What the one at the glass needs besides: `lensReady`.) */
+  get ready() {
+    if (this.failed || !this.head) return false;
+    this.attach();
+    const { live } = this.her();
+    return !!(live && live.ready && live.face?.laid);
+  }
+
+  /** Is there the second copy of her, with her face, and the lens she is brought through? */
+  get lensReady() {
+    if (!this.ready) return false;
+    const { front } = this.her();
+    return !!(front && front.ready && front.twin?.face?.laid && typeof front.lunge === 'number');
+  }
+
+  /** Which of the two it would be now: at the glass only when she has arrived there; on her way out she is still the room's. */
+  pick() {
+    const { live } = this.her();
+    if (!live || !this.lensReady) return 'room';
+    const reach = live.constructor.REACH ?? 3;
+    return live.twinned && live.outside && live.out > reach - Scare3D.AT_GLASS ? 'lens' : 'room';
+  }
+
+  /** Is she turned to Jo, where he can see her? (Then the one in the room is for him.) */
+  facing() {
+    const { live, jo } = this.her();
+    const h = jo && !jo.gone ? jo.head : null;
+    if (!live || !h) return false;
+    const dx = h[0] - live.at.x;
+    const dz = h[2] - live.at.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 0.2) return false;
+    // (she faces +z turned by her yaw: live.js)
+    const toward = (Math.sin(live.at.yaw) * dx + Math.cos(live.at.yaw) * dz) / d;
+    return toward > Scare3D.TO_JO && !!jo.sees(live.at.x, live.at.z);
+  }
+
+  /** Is she held at the glass at this moment (from the tap until she is let go)? */
+  get holding() {
+    return this.running && this.mode === 'lens' && this.back === Infinity;
+  }
+
+  /** The layers over the page that are the scare's own: what dims the room behind her, the dark round her face, and the flash. */
+  layers() {
+    if (this.dom) return this.dom;
+    const app = document.getElementById('app') ?? document.body;
+    const { front } = this.her();
+    const dim = document.createElement('div');
+    dim.id = 'scare3d-dim';
+    dim.setAttribute('aria-hidden', 'true');
+    css(dim, { position: 'fixed', inset: '-6vmax', pointerEvents: 'none', opacity: '0', display: 'none', background: 'radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0.62) 0%, rgba(0,0,0,0.9) 70%, #000 100%)' });
+    const flash = document.createElement('i');
+    flash.id = 'scare3d-flash';
+    flash.setAttribute('aria-hidden', 'true');
+    css(flash, { position: 'fixed', inset: '-6vmax', zIndex: String(Z + 2), pointerEvents: 'none', opacity: '0', display: 'none', background: '#dfe9ff', mixBlendMode: 'screen' });
+    // (over her: the dark her face comes out of. What is round her face so near, her shoulders and the hair on them, was never made to be seen from here.)
+    const shade = document.createElement('div');
+    shade.id = 'scare3d-shade';
+    shade.setAttribute('aria-hidden', 'true');
+    css(shade, { position: 'fixed', inset: '-6vmax', pointerEvents: 'none', opacity: '0', display: 'none' });
+    // Where they are in the page: the dim under her canvas and the dark round her face over it, both under the
+    // page's pads and words. While she comes and screams all three are lifted over everything (`lift`); held at
+    // the glass they are let down again, so that the pad that lets her go is seen and is hers to be pressed.
+    if (front?.el?.parentNode) {
+      front.el.before(dim);
+      front.el.after(shade);
+      app.append(flash);
+    } else app.append(dim, shade, flash);
+    return (this.dom = { app, dim, shade, flash });
+  }
+
+  /** How loud the scream is `t` seconds into it, 0..1 (a little smoothed: a jaw is not a loudspeaker). */
+  loud(t) {
+    const { sound } = this.her();
+    let e = null;
+    try {
+      e = sound?.envelope?.(sound.scareAt?.name ?? 'scare', 60) ?? null;
+    } catch {
+      e = null;
+    }
+    if (!e || !e.length) {
+      // (no sound here: a scream's shape all the same)
+      return t < 0 ? 0 : t < 0.08 ? t / 0.08 : t < 0.75 ? 0.75 + 0.2 * Math.sin(t * 23) : Math.max(0, 0.9 - (t - 0.75) * 5);
+    }
+    let sum = 0;
+    let n = 0;
+    for (let k = -3; k <= 0; k++) {
+      const i = Math.floor(t * 60) + k;
+      sum += i >= 0 && i < e.length ? e[i] : 0;
+      n++;
+    }
+    return sum / n;
+  }
+
+  /** What every one of them begins with. `mode`: 'room' or 'lens', or nothing: by where she is. */
+  begin(mode) {
+    this.mode = mode === 'lens' && this.lensReady ? 'lens' : mode === 'room' ? 'room' : this.pick();
+    this.running = true;
+    this.calm = !!this.still();
+    this.last = { lunge: 1, jaw: 0.3, jolt: 1, twist: 1 };
+    const h = this.her();
+    this.wasShown = h.shown !== false;
+    this.twitched = -1;
+    // At the glass the lamp dies (if it is on) as she is snapped in, not before.
+    this.lampWas = this.mode === 'lens' && typeof h.lamp === 'function' && !!h.lamp();
+    /**
+     * The windup (docs/proof/scare-research.md): seconds from the tap to the start of the hit. The tap answers at
+     * once (the beds cut, her head twitches; at the glass the television's picture hiccups and the lamp buzzes),
+     * and the hit lands after it, at no time the player can learn. A second tap in it strikes at once (`strike`).
+     * `?windup=0`: none (the hit at the tap, as it was).
+     */
+    this.lead = this.windup();
+    this.struck = false;
+    /** Seconds from the tap to the scream (scare.js sounds it so that its onset is on the hit: `hitIn`). */
+    this.screamIn = 0;
+    /** Seconds from the tap to the hit (her face at the lens; in the room, her scream thrown out): the scream's onset is put there (sound.js `scare(at, hit)`). */
+    this.hitIn = this.lead + (this.mode === 'lens' ? T.HIT : T.SCREAM);
+    this.pose = this.wrench();
+    // (the twitch of her head on the tap: 3 to 6 degrees in all, any way, most of it a roll)
+    const deg = Math.PI / 180;
+    const way = [(Math.random() < 0.5 ? -1 : 1) * (0.6 + Math.random() * 0.4), (Math.random() * 2 - 1) * 0.6, (Math.random() * 2 - 1) * 0.5];
+    const size = (Scare3D.ARM_TWITCH[0] + Math.random() * (Scare3D.ARM_TWITCH[1] - Scare3D.ARM_TWITCH[0])) * deg / Math.hypot(...way);
+    this.armTwist = way.map((x) => x * size);
+    // (how the end goes: at the glass her silent stare; in the room her stare, and how far back she slides, in how many jumps)
+    this.endStare = this.mode === 'lens' ? Scare3D.END_STARE[0] + Math.random() * (Scare3D.END_STARE[1] - Scare3D.END_STARE[0]) : Scare3D.ROOM_STARE[0] + Math.random() * (Scare3D.ROOM_STARE[1] - Scare3D.ROOM_STARE[0]);
+    this.slideBy = Scare3D.SLIDE[0] + Math.random() * (Scare3D.SLIDE[1] - Scare3D.SLIDE[0]);
+    this.slideN = Math.random() < 0.5 ? 3 : 4;
+    this.slid = 0;
+    this.joltWay = { roll: (Math.random() < 0.5 ? -1 : 1) * (Scare3D.JOLT[0] + Math.random() * (Scare3D.JOLT[1] - Scare3D.JOLT[0])), px: Scare3D.JOLT[2] + Math.random() * (Scare3D.JOLT[3] - Scare3D.JOLT[2]), dir: Math.random() * 2 * Math.PI };
+    this.back = this.mode === 'lens' ? Infinity : this.lead + T.HOLD + this.endStare;
+    this.done = new Set();
+    this.cancelMini();
+    const L = h.live?.constructor;
+    if (this.mode === 'lens' && L?.NEAR && !this.nearWas) this.nearWas = [...L.NEAR];
+    if (this.mode === 'lens') {
+      addEventListener('keydown', this.onKey);
+      document.addEventListener('visibilitychange', this.onHide);
+      addEventListener('pagehide', this.onHide);
+    }
+  }
+
+  /**
+   * Her head as it is wrenched in this one: `roll`, `yaw`, `pitch` (radians, about her face's own way), and a
+   * second wrench later on while she is held (`jerk`: when, seconds into it, and how much more), or none. Never
+   * as it was in the one before: to the other side, or `Scare3D.TWIST[1]` farther round or less.
+   */
+  wrench() {
+    const [least, most, apart, yaw, up, down, jerk] = Scare3D.TWIST;
+    const deg = Math.PI / 180;
+    const was = Scare3D.lastRoll;
+    let roll = 0;
+    for (let i = 0; i < 40; i++) {
+      roll = (Math.random() < 0.5 ? -1 : 1) * (least + Math.random() * (most - least));
+      if (was === undefined || Math.abs(roll - was) > apart) break;
+    }
+    Scare3D.lastRoll = roll;
+    const side = Math.sign(roll);
+    return {
+      roll: roll * deg,
+      // (her face turned a little away from the way her head lolls, or toward it; and up or down)
+      yaw: (Math.random() * 2 - 1) * yaw * deg,
+      pitch: (down + Math.random() * (up - down)) * deg,
+      jerk: Math.random() < jerk ? { at: 0.5 + Math.random() * 1.1, roll: side * (10 + Math.random() * 14) * deg, yaw: (Math.random() * 2 - 1) * 14 * deg } : null,
+    };
+  }
+
+  /**
+   * The windup of this one, seconds (`Scare3D.WINDUP`: at the glass 0.25 to 0.9, drawn toward the short end and
+   * never within 0.15 of the one before; in the room 0.08 to 0.2). `Scare3D.FIX_WIND`, a number: that (for the
+   * strips); `?windup=0`: none.
+   */
+  windup() {
+    if (typeof Scare3D.FIX_WIND === 'number') return Scare3D.FIX_WIND;
+    if (Scare3D.NO_WINDUP) return 0;
+    if (this.mode === 'room') return Scare3D.ROOM_WINDUP[0] + Math.random() * (Scare3D.ROOM_WINDUP[1] - Scare3D.ROOM_WINDUP[0]);
+    const [least, most, skew, apart] = Scare3D.WINDUP;
+    const was = Scare3D.lastWind;
+    let w = least;
+    for (let i = 0; i < 40; i++) {
+      w = least + Math.pow(Math.random(), skew) * (most - least);
+      if (was === undefined || Math.abs(w - was) > apart) break;
+    }
+    Scare3D.lastWind = w;
+    return w;
+  }
+
+  /** In its windup (tapped, the hit not yet come)? */
+  get winding() {
+    if (!this.running) return false;
+    const t = this.held !== null ? this.held : (performance.now() - this.t0) / 1000;
+    return t < this.lead && t < this.back;
+  }
+
+  /** A second tap in the windup: the hit now. Seconds from now to the hit's moment (scare.js puts the scream on it), or null. */
+  strike() {
+    if (!this.winding) return null;
+    const t = this.held !== null ? this.held : (performance.now() - this.t0) / 1000;
+    const S0 = this.mode === 'lens' ? T.HIT : T.SCREAM;
+    this.lead = t;
+    this.struck = true;
+    this.hitIn = t + S0;
+    if (this.mode !== 'lens') this.back = this.lead + T.HOLD + this.endStare;
+    return S0;
+  }
+
+  /** The end's moments, seconds after `back`: at the glass [stare over, head cracked back, glitched out, lamp back]; in the room [slid back, head cracked back, hair shut, over]. */
+  ends() {
+    const crack = Scare3D.CRACK_FRAMES / 60;
+    if (this.mode === 'lens') {
+      const a = this.endStare;
+      return [a, a + crack, a + crack + Scare3D.OUT, a + crack + Scare3D.OUT + Scare3D.LAMP_BACK[Scare3D.LAMP_BACK.length - 1][0]];
+    }
+    const a = Scare3D.SLIDE[2];
+    return [a, a + crack, a + crack + Scare3D.FALL, a + crack + Scare3D.FALL + 0.12];
+  }
+
+  /** When it is all over, seconds from the tap (held at the glass: not until she is let go). */
+  over() {
+    return this.back === Infinity ? Infinity : this.back + this.ends()[3];
+  }
+
+  /** Begins one, by where she is. False if one runs. */
+  fire() {
+    if (this.running || !this.ready) return false;
+    this.held = null;
+    this.begin();
+    this.count++;
+    this.t0 = performance.now();
+    this.seed = (this.t0 * 1000) | 0 || 1;
+    // The tap's answer, at once: the beds and the television's sound cut; at the glass the lamp buzzes and the
+    // picture on the set hiccups, and now and then something faint is heard in the wait (else nothing at all).
+    const h = this.her();
+    h.sound?.drop?.(true);
+    this.dropped = true;
+    if (this.mode === 'lens' && this.lead > 0) {
+      h.sound?.buzz?.();
+      h.tv?.('hiccup');
+      if (Math.random() < Scare3D.WAIT_SOUND && this.lead > 0.3) h.sound?.play?.('breath', { gain: Scare3D.WAIT_GAIN, delay: 0.08 + Math.random() * (this.lead - 0.25) });
+    }
+    const frame = (now) => {
+      if (!this.running || this.held !== null) return;
+      const t = (now - this.t0) / 1000;
+      if (this.back === Infinity) this.watch();
+      if (t >= this.over()) return this.end(true);
+      this.at(t);
+      requestAnimationFrame(frame);
+    };
+    this.at(0);
+    requestAnimationFrame(frame);
+    return true;
+  }
+
+  /**
+   * Lets her go, held at the glass: her hair falls shut and she is back where she stood. (The one in the room
+   * ends by itself.) False if there was nothing to let go.
+   */
+  release() {
+    if (!this.holding) return false;
+    // (let go in the windup: it is called off, the beds come back)
+    if (this.winding) {
+      if (this.held === null) this.her().sound?.drop?.(false, undefined, 0.4);
+      this.dropped = false;
+      this.end();
+      return true;
+    }
+    const t = this.held !== null ? this.held : (performance.now() - this.t0) / 1000;
+    this.back = Math.max(t, this.lead + T.HIT + T.LEAST - T.SCREAM);
+    this.breath(false);
+    // (her scream and the stinger cut dead: the silence of her stare)
+    if (this.held === null) this.her().sound?.scareCut?.(0.008);
+    return true;
+  }
+
+  /** Held at the glass: what lets her go besides the pad. She is hidden; the page starts over; she is sent away. */
+  watch() {
+    const h = this.her();
+    const shown = h.shown !== false;
+    const reach = h.live?.constructor.REACH ?? 3;
+    if ((this.wasShown && !shown) || h.again || !h.live || h.live.out < reach - Scare3D.AT_GLASS - 0.3 || document.hidden) this.release();
+    this.wasShown = shown;
+  }
+
+  /** The sound of her held there, if the page has one (sound.js `scareHold(on)`: her breath, looping, until it is told off). */
+  breath(on) {
+    if (!!this.breathing === on) return;
+    this.breathing = on;
+    try {
+      this.her().sound?.scareHold?.(on);
+    } catch {
+      // (held in silence is still held)
+    }
+  }
+
+  /**
+   * Puts everything where it is `t` seconds into a scare and leaves it there (for a still, or stepping by hand);
+   * `null` lets go of everything at once. `mode`: which of the two ('room', 'lens'), when it is the first of them;
+   * without it, by where she is. Held at the glass it stays held however large `t` is, until `release()`.
+   */
+  frame(t, mode) {
+    if (t === null || t === undefined) return this.end();
+    if (!this.ready) return false;
+    if (!this.running || this.held === null || (mode && mode !== this.mode)) {
+      if (this.running) this.end();
+      this.begin(mode);
+      this.seed = 20241;
+    }
+    this.held = t;
+    if (t >= this.over()) {
+      this.end();
+      return false;
+    }
+    this.at(t);
+    return true;
+  }
+
+  rnd() {
+    this.seed = (this.seed * 16807) % 2147483647;
+    return (this.seed / 2147483647) * 2 - 1;
+  }
+
+  /**
+   * Held at the glass, `h` seconds: is she in one of her jerks, and how far into it (`a`, 0..1, sharp up and a
+   * little slower down)? They come at no beat. Each has its own way: `x`, `y`, `r` (-1..1: where her head goes
+   * and how it rolls), `bite` (her jaw: snapped wider, or shut), `head` (is it her head that jerks, or only her
+   * face that twitches).
+   */
+  twitch(h) {
+    const slot = Scare3D.TWITCH[0];
+    const i = Math.floor(h / slot);
+    const n = i * 7 + (this.seed % 97);
+    if (h < 0.35 || hash(n) > Scare3D.TWITCH[1]) return null;
+    const at = i * slot + hash(n + 1) * (slot - Scare3D.TWITCH[2]);
+    const u = (h - at) / Scare3D.TWITCH[2];
+    if (u < 0 || u > 1) return null;
+    const a = u < 0.25 ? u / 0.25 : 1 - smooth(u, 0.25, 1);
+    return { i, a, x: hash(n + 2) * 2 - 1, y: hash(n + 3) * 2 - 1, r: hash(n + 4) * 2 - 1, bite: hash(n + 5) * 1.5 - 0.5, head: hash(n + 6) < 0.6 };
+  }
+
+  /**
+   * Held, `h` seconds: the small jerks of her wrenched head, [roll, yaw, pitch] radians or null. Each slot of
+   * `Scare3D.TICK[0]` seconds or so (no two the same length) she is still, or her head is snapped a few degrees
+   * and held so until the next: no swing between, no beat.
+   */
+  tick(h) {
+    const [slot, likely, most] = Scare3D.TICK;
+    // (slots of their own lengths: where the next begins is pushed about by a hash)
+    const i = Math.floor(h / slot + 0.6 * hash(Math.floor(h / slot) * 3 + 11));
+    const n = i * 13 + (this.seed % 89);
+    if (hash(n) > likely) return null;
+    const d = (most * Math.PI) / 180;
+    return [(hash(n + 1) * 2 - 1) * d, (hash(n + 2) * 2 - 1) * d * 0.7, (hash(n + 3) * 2 - 1) * d * 0.5];
+  }
+
+  /** Everything, `t` seconds from the tap. */
+  at(t) {
+    const { live, front, sound } = this.her();
+    if (!live) return this.end();
+    const lens = this.mode === 'lens';
+    if (lens && !front) return this.end();
+    const calm = this.calm;
+    const st = this.state;
+    const back = this.back;
+    // (`raw`: from the tap. `t`: from the start of the hit, after the windup (`lead`); under 0 she is armed and
+    // waiting. Her scream is at `S0`; it is over, and she is held, from `HOLD`. `g`: since she was let go at the
+    // glass, or since her stare in the room was over; the end's moments are `ends()`.)
+    const raw = t;
+    t = raw - this.lead;
+    const played = this.held === null;
+    const once = (key, fn) => {
+      if (played && !this.done.has(key)) {
+        this.done.add(key);
+        fn();
+      }
+    };
+    const P = this.pose ?? { roll: 0, yaw: 0, pitch: 0, jerk: null };
+    const S0 = lens ? T.HIT : T.SCREAM;
+    const HOLD = S0 + T.HOLD - T.SCREAM;
+    const k = clamp((t - S0) / (HOLD - S0), 0, 1);   // how far through the scream
+    const going = raw >= back;
+    const armed = t < 0 && !going;
+    const g = going ? raw - back : 0;
+    const [e1, e2, e3] = this.ends();
+    // (held at the glass: for how long, her breath as it comes and goes, and a jerk if she is in one)
+    const held = lens && !going && t > HOLD ? t - HOLD : 0;
+    const settled = smooth(held, 0, 0.45);
+    const breath = held > 0 ? 0.5 - 0.5 * Math.cos((held * 2 * Math.PI) / Scare3D.BREATH) : 0;
+    const tw = held > 0 && !calm ? this.twitch(held) : null;
+    // ---- her hair, and where she is thrown or brought
+    let part;
+    if (armed) part = 0;
+    else if (going) part = g < e2 ? 1 : lens ? 0 : 1 - smooth(g - e2, 0, Scare3D.FALL);
+    else part = calm ? 1 : out3(t / (lens ? S0 : T.PART));
+    if (tw) part -= 0.12 * tw.a;
+    if (typeof live.hairPart === 'number') live.hairPart = part;
+    let lunge = 0;
+    if (lens) {
+      let stare;
+      if (armed) stare = 0;
+      else if (going) {
+        // (let go: she stays, silent, as she was; then glitches out in jumps away from the lens, not drawn between)
+        if (g < e2) lunge = this.last.lunge;
+        else {
+          const steps = Scare3D.OUT_STEPS;
+          const i = Math.floor(((g - e2) / Scare3D.OUT) * steps.length);
+          lunge = calm ? this.last.lunge * (1 - clamp((g - e2) / Scare3D.OUT, 0, 1)) : i >= steps.length ? 0 : steps[i] * this.last.lunge;
+        }
+        stare = lunge > 0 ? 1 : 0;
+      } else {
+        stare = calm ? 1 : out3(t / S0);
+        // (a jerk of her head: it is let off the lens a little way, and snaps back to it)
+        if (tw && tw.head) stare = 1 - Scare3D.JERK * tw.a;
+        // (one snap from her standing at the glass to her face: in a few jumps, `Scare3D.SNAP`, each held for a
+        // frame or so by the clock, not drawn between; she goes on coming a little all through the scream; held,
+        // she hangs there a breath back from it, nearer and farther as she breathes)
+        if (calm) lunge = 0.94 * smooth(t, 0, 0.3);
+        else {
+          const steps = Scare3D.SNAP;
+          // (landed a hair past 0.95, so that her quiver about it never takes her back under: at 0.95 + 0.05 k, the
+          // quiver's first half wave held her just under her full face for 50-70 ms after the hit)
+          lunge = t < S0 ? steps[Math.min(steps.length - 1, Math.floor((t / S0) * steps.length))] : 0.957 + 0.043 * k;
+          if (t > S0 && held <= 0) lunge += 0.006 * Math.sin(t * 41) * (1 - k);
+          lunge -= settled * (0.034 - 0.016 * breath);
+          if (tw) lunge += 0.022 * tw.a * tw.y;
+          lunge = clamp(lunge, 0, 1);
+        }
+        this.last.lunge = lunge;
+      }
+      if (typeof live.stare === 'number') live.stare = stare;
+      front.lunge = lunge;
+    } else if (typeof live.jolt === 'number') {
+      // (in the room: she is thrown at what is before her as the scream begins, a little past where she stays,
+      // shaking with it; she holds it, staring, when the scream is over; she comes up again after she has slid back)
+      let jolt = 0;
+      if (armed) jolt = 0;
+      else if (going) jolt = g < e2 ? this.last.jolt : this.last.jolt * (1 - smooth(g - e2, 0, Scare3D.FALL));
+      else if (calm) jolt = 0.7 * smooth(t, 0, 0.3);
+      else if (t >= T.SCREAM) {
+        const u = (t - T.SCREAM) / 0.07;
+        jolt = out3(u) * (0.84 + 0.16 * Math.exp(-Math.pow((u - 1) / 0.8, 2))) + (t < HOLD ? this.rnd() * 0.035 * (1 - 0.6 * k) : 0);
+      }
+      jolt = clamp(jolt, 0, 1);
+      if (!going) this.last.jolt = jolt;
+      live.jolt = jolt;
+      // (the slide back: `slideN` jumps, feet still, over the first `SLIDE[2]` seconds after her stare)
+      if (going && g < e1 + 0.2) {
+        const n = this.slideN;
+        const want = Math.min(n, Math.floor((g / e1) * n + 0.5));
+        if (want > this.slid && typeof live.slide === 'function') {
+          const by = (this.slideBy * (want - this.slid)) / n;
+          live.slide(-Math.sin(live.at.yaw) * by, -Math.cos(live.at.yaw) * by);
+          this.slid = want;
+        }
+      }
+    }
+    // ---- her head, wrenched on her neck: snapped to it with the hit (a little past it, and back), and so it
+    // stays; held at the glass, it ticks with small jerks at no beat, and may be wrenched farther once. Armed, it
+    // has only twitched. At the end it cracks back to where it was, in two frames.
+    if (Array.isArray(live.twist)) {
+      if (armed) live.twist = lens || raw < Scare3D.ROOM_TWITCH ? [...this.armTwist] : [0, 0, 0];
+      else {
+        let by = 0;
+        if (going) {
+          by = g < e1 ? this.last.twist : g < e2 && !calm ? 0.45 * this.last.twist : 0;
+          if (g >= e1) once('crack', () => sound?.crack?.(1));
+        } else if (calm) by = t >= S0 ? 1 : 0;
+        else if (t >= S0 * 0.5) by = 1 + Scare3D.TWIST_OVER * Math.exp(-(t - S0 * 0.5) / 0.06) + 0.06 * this.rnd() * (1 - k) * (held > 0 || t > HOLD ? 0 : 1);
+        if (!going) this.last.twist = by;
+        let [r, y, p] = [P.roll * by, P.yaw * by, P.pitch * by];
+        const now = held > 0 ? held : 0;
+        if (P.jerk && !going && !calm && now >= P.jerk.at) {
+          const j = Math.min(1, (now - P.jerk.at) / 0.03);
+          r += P.jerk.roll * j;
+          y += P.jerk.yaw * j;
+        }
+        if (going && g < e1 && this.lastJerk) [r, y] = [r + this.lastJerk[0] * by, y + this.lastJerk[1] * by];
+        if (!going) this.lastJerk = P.jerk && now >= P.jerk.at && !calm ? [P.jerk.roll, P.jerk.yaw] : null;
+        const tick = now > 0 && !going && !calm ? this.tick(now) : null;
+        if (tick) {
+          r += tick[0];
+          y += tick[1];
+          p += tick[2];
+        }
+        if (tw && tw.head) {
+          r += 0.22 * tw.a * tw.r;
+          p += 0.1 * tw.a * tw.y;
+        }
+        live.twist = [r, y, p];
+      }
+    }
+    // ---- her face (not yet while she is armed: until the hit she is as she was)
+    st.show = armed || (lens && going && lunge <= 0) ? 0 : 1;
+    const lensWay = [-LIVE.camera.forward[0], -LIVE.camera.forward[1], -LIVE.camera.forward[2]];
+    // (at the glass her eyes are on the lens, and off it for an instant in a jerk; in the room on what is before her)
+    st.gaze = lens ? (tw ? [lensWay[0] + 0.22 * tw.a * tw.x, lensWay[1] + 0.14 * tw.a * tw.y, lensWay[2]] : lensWay) : null;
+    // (while her hair cannot part, her face comes through it)
+    st.pull = typeof live.hairPart === 'number' ? 0 : 0.06 * part;
+    if (st.pull > 0) st.show = Math.min(st.show, part);
+    // her jaw: nearly shut as she comes, thrown open with the scream, then as loud as the scream is; held, it
+    // works with her breath, and snaps wider or shut in a jerk; let go, it shuts in two jerks as she stares
+    let since = t - S0;
+    const heard = sound?.scareAt;
+    if (played && heard && Math.abs(heard.now + (heard.onset ?? 0) * 1000 - (this.t0 + (this.lead + S0) * 1000)) < 300) since = (performance.now() - heard.now) / 1000 - (heard.onset ?? 0) - 0.02;
+    let open = clamp(0.2 + 0.86 * Math.pow(this.loud(since + (heard?.onset ?? 0)), 0.6), 0, 1);
+    if (held > 0) {
+      const rest = Scare3D.JAW_HELD[0] + Scare3D.JAW_HELD[1] * breath + (calm ? 0 : 0.03 * Math.sin(held * 31) * breath);
+      open = open + (rest - open) * smooth(held, 0.05, 0.7);
+      if (tw) open = clamp(open + 0.42 * tw.a * tw.bite, 0.04, 1);
+    }
+    let jaw;
+    if (armed) jaw = 0;
+    else if (going) {
+      if (lens) jaw = g >= e2 ? 0 : g < e1 * 0.3 ? this.last.jaw : g < e1 * 0.65 ? this.last.jaw * 0.5 : 0.1;
+      else jaw = this.last.jaw * (1 - smooth(g, 0, 0.4));
+    } else {
+      jaw = t < S0 ? 0.07 : 0.07 + (open - 0.07) * out3((t - S0) / 0.05);
+      if (!calm && t > S0 && held <= 0) jaw = clamp(jaw + this.rnd() * 0.03, 0, 1);
+      this.last.jaw = jaw;
+    }
+    st.jaw = jaw;
+    // The scare's own light. At the glass there is none: see below. In the room it is her own: her face is as
+    // pale as it is dead, from whatever side it is seen.
+    const near = armed ? 0 : going ? (lens ? smooth(lunge, 0.15, 0.9) : 1 - smooth(g - e2, 0, Scare3D.FALL)) : lens ? smooth(lunge, 0.15, 0.9) : calm ? 1 : out3(t / T.PART);
+    const spike = calm || t < S0 || going ? 0 : Math.max(0, 1 - (t - S0) / 0.16);
+    const lit = live.lit?.light;
+    const lamp = clamp(lit?.lamp?.[0] ?? 1, 0, 1);
+    const tv = lit?.tv ?? [1, 1, 1];
+    const tvMost = Math.max(tv[0], tv[1], tv[2], 1e-3);
+    const [steady, burst] = lens ? [Scare3D.GLASS, Scare3D.FLASH] : [Scare3D.PALE, Scare3D.PALE_FLASH];
+    const alive = held > 0 ? 1 - settled * (0.1 - 0.07 * breath) + (tw ? 0.12 * tw.a : 0) : 1;
+    const gl = ((steady * near * (0.82 + 0.18 * lamp) + burst * spike) * alive) / (1 + 0.6 * (1 - lamp));
+    st.glass = [0, 1, 2].map((i) => gl * (Scare3D.COLD[i] * (1 - Scare3D.ROOM) + Scare3D.ROOM * (lamp * Scare3D.WARM[i] + (1 - lamp) * 1.25 * (tv[i] / tvMost) * Scare3D.COLD[i])));
+    st.wide = lens ? 0 : 1;
+    if (lens) {
+      // At the glass there is no light of the scare's own. Armed, the lamp buzzes (a few uneven dips); at the hit
+      // it dies, flickering (unless it is out already), and the television is what lights her face: its colour
+      // of the moment, from its side of the picture, flickering as a picture does; and the little the room gives
+      // back. The cold light she has out there has no source once the lamp is out, and goes with it. Let go, it
+      // is out until she has gone, then comes back in three uneven pulses (`LAMP_BACK`).
+      const h = this.her();
+      let dark = 0;
+      const flickerEnd = Scare3D.FLICKER[Scare3D.FLICKER.length - 1][0];
+      if (this.lampWas) {
+        if (armed) dark = calm || raw > Scare3D.BUZZ ? 0 : Scare3D.BUZZ_DIP * hash(Math.floor(raw * 45) + this.count * 7);
+        else if (going) {
+          if (g < e3) dark = 1;
+          else if (calm) dark = 1 - smooth(g - e3, 0, 0.5);
+          else {
+            dark = 0;
+            for (const [until, on] of Scare3D.LAMP_BACK) {
+              if (g - e3 < until) {
+                dark = 1 - on;
+                break;
+              }
+            }
+          }
+        } else if (calm) dark = smooth(t, 0, flickerEnd);
+        else if (t < flickerEnd) {
+          for (const [until, on] of Scare3D.FLICKER) {
+            if (t < until) {
+              dark = 1 - on;
+              break;
+            }
+          }
+        } else dark = 1;
+        h.lamp(dark);
+      }
+      if (going && g >= e2) once('beds', () => (sound?.drop?.(false, undefined, Scare3D.BEDS_BACK[0]), (this.dropped = false)));
+      const off = this.lampWas ? dark : 1;
+      const flick = calm ? 1 : 0.86 + 0.14 * hash(Math.floor(raw * 20) + this.count * 13);
+      const shown = armed || (going && lunge <= 0) ? 0 : 1;
+      st.glass = [0, 0, 0];
+      st.key = tv.map((c) => c * Scare3D.KEY * flick * (0.35 + 0.65 * off) * shown);
+      st.bounce = Scare3D.BOUNCE.map((c) => c * shown);
+      st.nearOn = 1 - off;
+      if (this.nearWas) live.constructor.NEAR = this.nearWas.map((v, i) => (i < 3 ? v * (1 - off) : v));
+    } else if (going && g >= e1) once('beds', () => (sound?.drop?.(false, undefined, Scare3D.BEDS_BACK[1]), (this.dropped = false)));
+    // ---- she is drawn although hidden (from the hit)
+    this.shows = armed ? 0 : going ? (lens ? (lunge > 0 ? 1 : 0) : 1 - smooth(g - e2, 0, Scare3D.FALL)) : clamp(t / 0.03, 0, 1);
+    const app = this.dom?.app ?? document.getElementById('app') ?? document.body;
+    // ---- the camera's jolt at the hit: one decaying impulse, a little roll and a few pixels, over a quarter of a
+    // second by the clock, then still
+    const ju = t - S0;
+    const jd = calm || going || ju < 0 || ju > Scare3D.JOLT[4] ? 0 : Math.exp(-ju / 0.06) * Math.cos(2 * Math.PI * 11 * ju) * (1 - ju / Scare3D.JOLT[4]);
+    const J = this.joltWay;
+    css(app, { transform: Math.abs(jd) > 0.005 ? `translate(${(J.px * jd * Math.cos(J.dir)).toFixed(1)}px, ${(J.px * jd * Math.sin(J.dir)).toFixed(1)}px) rotate(${(J.roll * jd).toFixed(2)}deg)` : '' });
+    if (!lens) return;
+    // ---- at the glass: the room stays behind her, out of focus as she comes; held, a jerk of hers stirs her hair
+    if (tw && tw.i !== this.twitched) {
+      this.twitched = tw.i;
+      if (played) live.hairWhip?.(0.3 + 0.3 * Math.abs(tw.r));
+    }
+    if (held > 0 && played) this.breath(true);
+    const d = this.layers();
+    // (lifted over the whole page while she comes and screams; let down under its pads and words once she is
+    // held, and not lifted at all while armed: the pad that strikes, or calls it off, is to be pressed)
+    const lift = !armed && (back - this.lead < HOLD || t <= HOLD + Scare3D.LET_DOWN) && !(going && lunge <= 0);
+    const view = document.getElementById('view');
+    // (the page's size as main.js last measured it (`boxes`): read here, after the styles just written, it would
+    // have the browser lay out the whole page again, every frame)
+    const A = this.her().boxes?.().app;
+    const W = A?.w || d.app.clientWidth || innerWidth;
+    const H = A?.h || d.app.clientHeight || innerHeight;
+    // (drawn out of focus by the page itself when it can (main.js `defocus`, in its last pass); else a CSS blur, in
+    // half pixels so that, held, it stays as it is)
+    const blurPx = near > 0.01 ? Scare3D.BLUR * Math.min(W, H) * near : 0;
+    const h = this.her();
+    if (h.defocus) h.defocus(blurPx);
+    else if (view) css(view, { filter: blurPx ? `blur(${(Math.round(blurPx * 2) / 2).toFixed(1)}px)` : '' });
+    // (the dark round her face: an oval about it, as wide and as tall as front.js makes her face on this page)
+    const face = Math.min(W, H) * (front.constructor.FACE_FILL ?? 0.85);
+    const rx = (face * Scare3D.SHADE[0]).toFixed(0);
+    const ry = (face * Scare3D.SHADE[1]).toFixed(0);
+    css(d.shade, { display: 'block', zIndex: lift ? String(Z + 1) : '', opacity: (Scare3D.SHADE[2] * smooth(lunge, 0.5, 0.95)).toFixed(3), background: `radial-gradient(${rx}px ${ry}px at 50% 50%, rgba(0,0,0,0) 55%, rgba(0,0,0,0.55) 100%, rgba(0,0,0,0.75) 160%)` });
+    if (front.el) {
+      css(front.el, { zIndex: lift ? String(Z) : '' });
+      if (calm || armed || lunge <= 0) css(front.el, { transform: '' });
+      else {
+        // her head, a little over its size as she arrives (the push goes past her face as it lands, and comes
+        // back: the overshoot); held, the whole of her layer goes with her jerks
+        const over = 1 + Scare3D.OVERSHOOT * Math.exp(-Math.pow((t - S0 - 0.02) / 0.05, 2)) + 0.02 * (going ? 1 : k);
+        let roll = 0;
+        let shift = '';
+        if (held > 0 && tw) {
+          roll = 2.6 * tw.a * tw.r;
+          shift = ` translate(${(0.7 * tw.a * tw.x).toFixed(2)}vmax, ${(0.5 * tw.a * tw.y).toFixed(2)}vmax)`;
+        }
+        css(front.el, { transformOrigin: '50% 45%', transform: `rotate(${roll.toFixed(2)}deg) scale(${over.toFixed(3)})${shift}` });
+      }
+    }
+  }
+
+  /**
+   * Over: every control back at nothing, the page as it was. `natural`: it ran to its end (then, at the glass,
+   * a second fright may follow, `mini`).
+   */
+  end(natural = false) {
+    const { live, front, sound } = this.her();
+    const was = { mode: this.mode, played: this.held === null && this.running };
+    if (live) {
+      if (typeof live.hairPart === 'number') live.hairPart = 0;
+      if (typeof live.stare === 'number') live.stare = 0;
+      if (typeof live.jolt === 'number') live.jolt = 0;
+      if (Array.isArray(live.twist)) live.twist = [0, 0, 0];
+    }
+    if (front) {
+      if (typeof front.lunge === 'number') front.lunge = 0;
+      if (front.el) css(front.el, { zIndex: '', transform: '', transformOrigin: '' });
+    }
+    Object.assign(this.state, { jaw: 0, gaze: null, show: Scare3D.REST, glass: [0, 0, 0], wide: 0, pull: 0, key: [0, 0, 0], bounce: [0, 0, 0], nearOn: 1 });
+    this.shows = 0;
+    // (the lamp as the pad has it, the cold light out there as it was, the room in focus, the beds back)
+    const h = this.her();
+    if (this.lampWas) h.lamp?.(0);
+    this.lampWas = false;
+    if (this.nearWas && live) live.constructor.NEAR = this.nearWas;
+    this.nearWas = null;
+    if (this.dropped && was.played) sound?.drop?.(false, undefined, 0.6);
+    this.dropped = false;
+    const view = document.getElementById('view');
+    if (view) css(view, { filter: '' });
+    h.defocus?.(0);
+    if (this.dom) {
+      css(this.dom.dim, { display: 'none', opacity: '0', zIndex: '' });
+      css(this.dom.flash, { display: 'none', opacity: '0' });
+      css(this.dom.shade, { display: 'none', opacity: '0', zIndex: '' });
+    }
+    const app = this.dom?.app ?? document.getElementById('app');
+    if (app) css(app, { transform: '' });
+    removeEventListener('keydown', this.onKey);
+    document.removeEventListener('visibilitychange', this.onHide);
+    removeEventListener('pagehide', this.onHide);
+    this.breath(false);
+    this.running = false;
+    this.held = null;
+    this.back = T.HOLD;
+    // A second fright, now and then, at the glass: 2 to 6 s later, for two frames, unless the player does anything first.
+    if (natural && was.played && was.mode === 'lens' && !this.calm && Math.random() < Scare3D.MINI[0]) {
+      const wait = Scare3D.MINI[1] + Math.random() * (Scare3D.MINI[2] - Scare3D.MINI[1]);
+      this.miniDue = setTimeout(() => this.mini(), wait * 1000);
+      this.miniAt = performance.now() + wait * 1000;
+      addEventListener('pointerdown', this.onAct, true);
+      addEventListener('keydown', this.onAct, true);
+    }
+    return true;
+  }
+
+  /** The second fright's wait called off (the player did something, or another scare began). */
+  cancelMini() {
+    if (this.miniDue) clearTimeout(this.miniDue);
+    this.miniDue = null;
+    this.miniAt = null;
+    removeEventListener('pointerdown', this.onAct, true);
+    removeEventListener('keydown', this.onAct, true);
+  }
+
+  /**
+   * The second fright: her face at the glass for two frames (33 ms by the clock, a frame at least), in a dip of
+   * the lamp, with a crack 12 dB under the stinger's and no scream. Not if she is no longer there, nor while
+   * anything else runs.
+   */
+  mini() {
+    this.cancelMini();
+    const h = this.her();
+    const { live, front, sound } = h;
+    if (this.running || !this.lensReady || this.pick() !== 'lens' || document.hidden || !live || !front) return;
+    this.minis = (this.minis ?? 0) + 1;
+    const lampOn = typeof h.lamp === 'function' && !!h.lamp();
+    const t0 = performance.now();
+    let frames = 0;
+    const P = this.pose ?? { roll: 0, yaw: 0, pitch: 0 };
+    const off = () => {
+      if (typeof live.hairPart === 'number') live.hairPart = 0;
+      if (typeof live.stare === 'number') live.stare = 0;
+      if (Array.isArray(live.twist)) live.twist = [0, 0, 0];
+      front.lunge = 0;
+      Object.assign(this.state, { jaw: 0, show: Scare3D.REST, key: [0, 0, 0], bounce: [0, 0, 0], nearOn: 1 });
+      this.shows = 0;
+      if (lampOn) h.lamp(0);
+      this.miniOn = false;
+    };
+    const on = () => {
+      if (this.running) return off();
+      if (frames > 0 && performance.now() - t0 >= Scare3D.MINI[3] * 1000) return off();
+      frames++;
+      this.miniOn = true;
+      if (typeof live.hairPart === 'number') live.hairPart = 1;
+      if (typeof live.stare === 'number') live.stare = 1;
+      if (Array.isArray(live.twist)) live.twist = [-P.roll * 0.8, P.yaw, P.pitch];
+      front.lunge = 0.95;
+      const tv = live.lit?.light?.tv ?? [1, 1, 1];
+      Object.assign(this.state, { show: 1, jaw: 0.45, gaze: [-LIVE.camera.forward[0], -LIVE.camera.forward[1], -LIVE.camera.forward[2]], glass: [0, 0, 0], wide: 0, key: tv.map((c) => c * Scare3D.KEY), nearOn: 0 });
+      this.shows = 1;
+      if (lampOn) h.lamp(0.85);
+      requestAnimationFrame(on);
+    };
+    const ctx = sound?.ctx;
+    if (ctx) sound.layer?.(`sting_crack_${'abc'[Math.floor(Math.random() * 3)]}`, Scare3D.MINI[4], 1, ctx.currentTime);
+    on();
+  }
+
+  /**
+   * The ambient pre-tells, every frame of the page (`run`: a run is on, not Prepare or the count): every 4 to 12 s
+   * at random, the lamp dips, a frame of the television's picture drops, or the beds dip and come back; a third
+   * of the times nothing at all (false calm). Not while a scare runs. Jo is told of none of it (the lamp's dip is
+   * the picture's only: main.js `scareLamp`).
+   */
+  ambient(dt, run) {
+    const h = this.her();
+    if (this.dipUntil && performance.now() >= this.dipUntil) {
+      this.dipUntil = null;
+      if (!this.running && !this.miniOn) h.lamp?.(0);
+    }
+    if (!run || this.running || this.calm || this.miniOn) {
+      this.tell = null;
+      return;
+    }
+    const [least, most, quiet] = Scare3D.PRETELL;
+    if (this.tell === null || this.tell === undefined) this.tell = least + Math.random() * (most - least);
+    this.tell -= dt;
+    if (this.tell > 0) return;
+    this.tell = null;
+    let kind = 'calm';
+    if (Math.random() >= quiet) {
+      const kinds = ['lamp', 'tv', 'duck'].filter((k) => k !== this.lastTell);
+      kind = kinds[Math.floor(Math.random() * kinds.length)];
+    }
+    if (kind === 'lamp' && !(typeof h.lamp === 'function' && h.lamp())) kind = 'duck';
+    this.lastTell = kind;
+    (this.tells ??= []).push({ kind, at: performance.now() });
+    if (this.tells.length > 200) this.tells.splice(0, 100);
+    if (kind === 'lamp') {
+      h.lamp(Scare3D.DIP[0]);
+      this.dipUntil = performance.now() + Scare3D.DIP[1] * 1000;
+    } else if (kind === 'tv') h.tv?.('drop');
+    else if (kind === 'duck') h.sound?.duck?.(Scare3D.DUCK[0], Scare3D.DUCK[1]);
+  }
+}
+Scare3D.SHOWN = 1 / 120;          // the hit is drawn on the first frame at or after its moment, half a frame after it on the average: the scream's onset is put there
+Scare3D.FLICKER = [[0.03, 0.1], [0.06, 0.85], [0.1, 0], [0.12, 0.4], [0.14, 0]];   // at the glass, the lamp dying as she is snapped in: until when (seconds from the tap) how much of it is lit; out from the last on
+Scare3D.SNAP = [0, 0.38, 0.74];  // at the glass: the jumps she is snapped in by, before her face (`T.HIT`, shared out evenly), each held until the next
+Scare3D.TWIST = [25, 70, 25, 18, 16, -12, 0.6];   // her head wrenched: least and most roll (degrees, to either side), how far from the one before at least, most yaw either way, most pitch up and down, how likely a second wrench while held
+Scare3D.TWIST_OVER = 0.25;       // and how far past it the hit throws it, back in a few hundredths of a second
+Scare3D.TICK = [0.16, 0.45, 5];  // held: the small jerks of her head: about how long each stays (seconds), how likely one is in each, how far at most (degrees)
+Scare3D.KEY = 1.6;               // the television's light on her face, by its colour of the moment as the room is lit by it
+Scare3D.BOUNCE = [0.05, 0.034, 0.022];   // and the room's, given back, warm
+Scare3D.BLUR = 0.007;            // the room behind her at the glass, out of focus: by the shorter side of the page, with her face full on it
+Scare3D.OVERSHOOT = 0.07;        // the push goes this much past her face, and comes back
+Scare3D.GLASS = 2.4;             // the lens's light on her face when she is at it (as the room's lights are measured)
+Scare3D.FLASH = 5.0;             // and the flash, on top, as the scream begins
+Scare3D.PALE = 1.5;              // in the room: how pale her bared face is of itself, in the same measure
+Scare3D.PALE_FLASH = 2.2;        // and how much more as the scream begins
+Scare3D.COLD = [0.84, 0.95, 1.12];
+Scare3D.WARM = [1.12, 0.96, 0.8];   // the lamp's share of it
+Scare3D.ROOM = 0.34;              // how much of the lens's light takes the room's colour of the moment
+Scare3D.VEIL = 0.3;               // how much of the flash is laid over the whole page
+Scare3D.SHADE = [0.78, 0.74, 1];  // the dark round her face: how wide and how tall its clear middle is (of her face's height on the page), and how dark
+Scare3D.DIM = 0.86;              // how dark the page behind her goes
+Scare3D.REST = 0;                // how much of her face is drawn when no scare runs (her hair hides it; 0 costs nothing)
+Scare3D.AT_GLASS = 0.3;          // she has arrived at the glass when she is within this of as far out as she can be walked (metres; main.js says "She is at the glass" by the same)
+Scare3D.TO_JO = 0.6;             // she is turned to Jo when he is within this of straight before her (a cosine: about 53 degrees to either side)
+Scare3D.LET_DOWN = 0.1;          // held: how long after the scream her layers are let down under the page's pads (seconds)
+Scare3D.BREATH = 2.3;            // held: one breath of hers, in and out (seconds)
+Scare3D.JAW_HELD = [0.58, 0.24]; // held: how far open her jaw hangs, and how much farther at the top of a breath (a head modelled in the scream shuts far for little: she stays gaping)
+Scare3D.TWITCH = [0.62, 0.5, 0.2];   // held: one jerk at most in every so many seconds, how likely one is in each, and how long one lasts
+Scare3D.JERK = 0.56;             // held: how far a jerk of her head lets `stare` off the lens (her head goes a few degrees; live.js snaps it)
+// ---- the start and the end (docs/proof/scare-research.md; docs/proof/scare3d/CONTROLS.md)
+Scare3D.WINDUP = [0.25, 0.9, 1.4, 0.15];   // at the glass, tap to hit: least and most seconds, how far it leans to the short end (a power of the draw), and how far from the one before at least
+Scare3D.ROOM_WINDUP = [0, 0.11];           // in the room: the beds' drop-out before her face, least and most seconds (her scream, the hit, 0.09 s after: 0.09..0.20 s from the tap)
+Scare3D.NO_WINDUP = typeof location !== 'undefined' && new URLSearchParams(location.search).get('windup') === '0';   // ?windup=0: the hit at the tap, as before
+Scare3D.ARM_TWITCH = [3, 6];     // the twitch of her head on the tap, least and most degrees
+Scare3D.ROOM_TWITCH = 1 / 60;    // in the room it lasts one frame (seconds)
+Scare3D.BUZZ = 0.2;              // armed at the glass: the lamp buzzes for this long (seconds; sound.js `buzz` is as long)
+Scare3D.BUZZ_DIP = 0.3;          // and dips by at most this much as it does
+Scare3D.WAIT_SOUND = 0.4;        // how often something faint is heard in the wait (else nothing at all)
+Scare3D.WAIT_GAIN = 0.032;       // and how faint (-30 dB)
+Scare3D.JOLT = [0.6, 1.0, 6, 10, 0.25];   // the camera's jolt at the hit: least and most roll (degrees), least and most offset (px), how long (seconds)
+Scare3D.END_STARE = [0.5, 1.0];  // let go at the glass: her silent stare, least and most seconds
+Scare3D.ROOM_STARE = [0.6, 1.2]; // in the room: her stare when the scream is over
+Scare3D.CRACK_FRAMES = 2;        // her head cracks back to where it was in this many frames (of 60 a second)
+Scare3D.OUT = 0.12;              // at the glass she glitches out in this long (seconds)
+Scare3D.OUT_STEPS = [0.62, 0.3, 0];   // in these jumps (of how near she was), each held until the next
+Scare3D.LAMP_BACK = [[0.06, 0.8], [0.13, 0.1], [0.2, 0.95], [0.28, 0.25], [0.36, 1], [0.5, 1]];   // then the lamp comes back: until when (seconds) how much of it is lit; three uneven pulses
+Scare3D.BEDS_BACK = [2.0, 1.5];  // the beds come back over this long: at the glass (from the glitch-out), in the room (from the crack)
+Scare3D.SLIDE = [0.3, 0.6, 0.5]; // in the room she slides back, feet still: least and most metres, over how long (in 3 or 4 jumps)
+Scare3D.FALL = 0.35;             // and then her hair falls shut and she comes up, over this long
+Scare3D.MINI = [0.25, 2, 6, 0.033, 0.105];   // the second fright at the glass: how likely, least and most seconds after, how long her face is there, its crack's gain (12 dB under the stinger's)
+Scare3D.PRETELL = [4, 12, 1 / 3];   // the ambient pre-tells: least and most seconds apart, and how many are false calm
+Scare3D.DIP = [0.15, 0.1];       // a pre-tell of the lamp: how far it dips, for how long (seconds)
+Scare3D.DUCK = [-6, 0.5];        // a pre-tell of the beds: how far they dip (dB), for how long (seconds)

@@ -1,0 +1,86 @@
+<title>Scary Game Room Proof</title>
+<style>
+  /* A single dark look: the room is shown at night. */
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; background: #05070c; }
+</style>
+<link rel="stylesheet" href="style.css">
+<div id="app" data-loading="true">
+      <canvas id="view" aria-label="The living room at night"></canvas>
+
+      <p id="label">
+        <b>Scary Scary Game</b>
+        <span id="built">loading</span>
+      </p>
+
+      <!-- Where she stands while she is hidden: a ring on the floor, so that she can be put somewhere unseen. -->
+      <div id="spot" aria-hidden="true">
+        <i></i>
+        <svg viewBox="0 0 24 24"><path d="M12 3c-3.5 0-6 2.7-6 6.4v10.8l2.2-1.8 1.9 1.8 1.9-1.8 1.9 1.8 1.9-1.8 2.2 1.8V9.4C18 5.7 15.5 3 12 3z" /><circle cx="9.7" cy="10" r="1.2" /><circle cx="14.3" cy="10" r="1.2" /></svg>
+      </div>
+
+      <!-- The count before a run: one big number over the room. -->
+      <div id="countdown" role="timer" aria-live="assertive" hidden><b></b><span>Esc or Cancel calls it off</span></div>
+
+      <p id="caption" aria-live="polite"></p>
+
+      <!-- Where the page is: Prepare (try everything, nobody reacts), the count, the run. -->
+      <div id="stage" role="group" aria-label="Prepare and start">
+        <p id="phase"><b id="phase-name">Prepare</b><span id="phase-line">Try every pad and put her where you want her. Nobody reacts yet.</span></p>
+        <button id="ready" type="button"><span id="ready-name">Ready</span><kbd id="ready-key">Enter</kbd></button>
+      </div>
+
+      <div id="deck" role="group" aria-label="Disturbances">
+        <!-- Jo's meter, as in the whole game (meter.js fills it): over the pads. -->
+        <div id="jo-meter"></div>
+        <button class="pad" id="pad-lamp" type="button" aria-pressed="false" data-key="1">
+          <span class="pad-key">1</span>
+          <span class="pad-glyph">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M8.2 3.4h7.6l3 8.4H5.2z" /><path d="M12 11.8v7M8 20.4h8" /><path class="strike" d="M4.2 4.2l15.6 15.6" /></svg>
+          </span>
+          <span class="pad-name">Lamp</span>
+        </button>
+        <button class="pad" id="pad-ghost" type="button" aria-pressed="false" data-key="2">
+          <span class="pad-key">2</span>
+          <span class="pad-glyph">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c-3.5 0-6 2.7-6 6.4v10.8l2.2-1.8 1.9 1.8 1.9-1.8 1.9 1.8 1.9-1.8 2.2 1.8V9.4C18 5.7 15.5 3 12 3z" /><circle class="f" cx="9.7" cy="10" r="1.2" /><circle class="f" cx="14.3" cy="10" r="1.2" /></svg>
+          </span>
+          <span class="pad-name">Ghost</span>
+        </button>
+        <button class="pad" id="pad-scare" type="button" data-key="3">
+          <span class="pad-key">3</span>
+          <span class="pad-glyph">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.9c-4.1 0-6.9 2.9-6.9 6.9 0 2.2.5 3.7 1 5.6.6 2.6 2.3 5.7 5.9 5.7s5.3-3.1 5.9-5.7c.5-1.9 1-3.4 1-5.6 0-4-2.8-6.9-6.9-6.9z" /><path class="f" d="M7.7 8.5l3 1.3c-.2 1.1-.9 1.7-1.8 1.7-1 0-1.6-.8-1.6-1.8 0-.4.1-.8.4-1.2zM16.3 8.5l-3 1.3c.2 1.1.9 1.7 1.8 1.7 1 0 1.6-.8 1.6-1.8 0-.4-.1-.8-.4-1.2z" /><ellipse class="f" cx="12" cy="16.3" rx="2.1" ry="3" /></svg>
+          </span>
+          <span class="pad-name">Scare</span>
+        </button>
+        <button class="pad" id="pad-again" type="button" data-key="r">
+          <span class="pad-key">R</span>
+          <span class="pad-glyph">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.4 12a7.6 7.6 0 1 0 2.5-5.6" /><path d="M4.2 3.8V9h5.2" /></svg>
+          </span>
+          <span class="pad-name">Start over</span>
+        </button>
+        <button class="pad" id="pad-sound" type="button" aria-pressed="true" data-key="m">
+          <span class="pad-key">M</span>
+          <span class="pad-glyph">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M3.6 9.4v5.2h3.2l5.4 4.2V5.2L6.8 9.4z" /><path class="waves" d="M15.8 9a4.2 4.2 0 0 1 0 6M18.4 6.2a8.2 8.2 0 0 1 0 11.6" /><path class="strike" d="M4.2 4.2l15.6 15.6" /></svg>
+          </span>
+          <span class="pad-name">Sound</span>
+        </button>
+      </div>
+
+      <!-- The door: what this is, in one line, and the way in (with sound, or without). -->
+      <div id="door">
+        <button id="begin" type="button">
+          <span class="begin-title">Scary Scary Game</span>
+          <span class="begin-line">You are the ghost. Scare Jo off his couch.</span>
+          <span class="begin-bar"><i id="bar"></i></span>
+          <span class="begin-go" id="begin-go">Loading the room</span>
+          <span class="begin-note" id="begin-note">With sound. The Scare pad is loud.</span>
+        </button>
+        <button id="begin-quiet" type="button">Begin without sound</button>
+      </div>
+      <p id="failed" hidden></p>
+    </div>
+    <script type="module" src="main.js"></script>

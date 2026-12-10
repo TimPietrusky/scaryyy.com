@@ -1,0 +1,1106 @@
+/* The proof's interface: the game's cream cards (design/ui-look.md, src/ui/style.css), by hand, with the same
+   colours, keylines, pad shape and press. No font files: a locked-down host may refuse them, so the system's
+   rounded face stands in for the game's. */
+:root {
+  --paper: #f3ead6;
+  --paper-lo: #e6d8b8;
+  --void: #05070c;
+  --ink: #1c1d4a;
+  --ink-dim: #4e4b70;
+  --ink-soft: #b9b0c9;
+  --gold: #f6c46a;
+  --gold-hi: #ffd98a;
+  --shade: rgba(10, 10, 40, 0.4);
+  --glow: rgba(246, 196, 106, 0.85);
+  --font: ui-rounded, 'Arial Rounded MT Bold', 'Trebuchet MS', 'Segoe UI', system-ui, sans-serif;
+  --r-pad: 14px;
+  --dip: 2px;
+  --dip-time: 0.16s;
+  --shadow-pad: inset 0 0 0 2.5px var(--paper), inset 0 0 0 3.5px var(--ink-soft), 0 2px 0 rgba(28, 29, 74, 0.3);
+  --halo: inset 0 0 0 2.5px var(--gold-hi), 0 0 0 2px var(--gold-hi), 0 0 18px 3px var(--glow);
+  --hover: 0 0 0 2.5px var(--gold), 0 4px 10px -3px var(--shade);
+  --pad: 74px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--void);
+  color: var(--paper);
+  font-family: var(--font);
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#app {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+/* (The picture and the count's number share the one cell: the number sits over the middle of the room.) */
+#view,
+#countdown {
+  grid-area: 1 / 1;
+}
+
+#view {
+  display: block;
+  /* The picture is 16:9 and is shown whole. */
+  width: min(100vw, calc(100vh * 16 / 9));
+  height: min(100vh, calc(100vw * 9 / 16));
+  background: var(--void);
+  touch-action: manipulation;
+}
+
+/* She, out before the room (front.js): a canvas over the whole page, over the room's picture and under
+   everything else; nothing is pressed on it. */
+#front {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+#front[hidden] {
+  display: none;
+}
+
+/* ---- the quiet label */
+#label {
+  position: fixed;
+  left: max(10px, env(safe-area-inset-left));
+  top: max(8px, env(safe-area-inset-top));
+  margin: 0;
+  padding: 5px 10px 6px;
+  display: grid;
+  gap: 1px;
+  background: rgba(5, 7, 12, 0.72);
+  border-radius: 9px;
+  font-size: 11.5px;
+  line-height: 1.25;
+  color: #e9e2cf;
+  pointer-events: none;
+}
+
+#label b {
+  font-size: 13px;
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: 0.01em;
+}
+
+/* (The card that starts it carries the name until it is begun. The build line is ours: only with ?debug.) */
+#app[data-begun='false']:not([data-debug]) #label,
+#app:not([data-debug]) #built {
+  display: none;
+}
+
+#label span {
+  color: #cfc9e6;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- what just happened: for a screen reader only (main.js `caption`); nothing of it is drawn */
+#caption {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---- where the page is: Prepare, the count, the run. A card of its own in the top right corner (over the wall,
+   never over the floor she walks on); on a phone held upright, a strip over the pads. */
+#stage {
+  position: fixed;
+  right: max(10px, env(safe-area-inset-right));
+  top: max(8px, env(safe-area-inset-top));
+  width: 204px;
+  display: grid;
+  gap: 9px;
+  padding: 12px;
+  background: url('ui/wash.png') top right / 180px no-repeat, url('ui/paper.png');
+  background-color: var(--paper);
+  color: var(--ink);
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 4px var(--paper), inset 0 0 0 5.5px var(--ink), 0 8px 22px -6px var(--shade);
+  transition: opacity 0.4s ease-out;
+}
+
+#app[data-loading='true'] #stage,
+#app[data-begun='false'] #stage {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#phase {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--ink-dim);
+}
+
+#phase b {
+  padding: 2px 10px 3px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+#app[data-phase='run'] #phase b {
+  background: var(--gold);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+
+#ready {
+  position: relative;
+  height: 44px;
+  padding: 0 14px;
+  display: grid;
+  grid-auto-flow: column;
+  place-content: center;
+  align-items: center;
+  gap: 9px;
+  background: var(--gold) url('ui/paper.png');
+  background-blend-mode: multiply;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  border: 2px solid var(--ink);
+  border-radius: var(--r-pad);
+  box-shadow: inset 0 0 0 2.5px var(--gold-hi), 0 2px 0 rgba(28, 29, 74, 0.3);
+  cursor: pointer;
+  transition: box-shadow var(--dip-time) ease-out, background-color var(--dip-time) ease-out, transform var(--dip-time) ease-out;
+}
+
+#ready kbd {
+  padding: 1px 6px 2px;
+  border: 1.5px solid var(--ink);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  text-transform: none;
+}
+
+#ready:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+
+#ready:active {
+  transform: translateY(var(--dip));
+  box-shadow: none;
+}
+
+@media (hover: hover) {
+  #ready:hover {
+    box-shadow: var(--hover);
+  }
+}
+
+/* While it counts the same button calls it off: paper, not gold. */
+#app[data-phase='count'] #ready {
+  background-color: var(--paper);
+  background-blend-mode: normal;
+  box-shadow: var(--shadow-pad);
+}
+
+/* In the run there is nothing to make ready: Start over goes back to Prepare. */
+#app[data-phase='run'] #ready {
+  display: none;
+}
+
+/* A touch screen has no Enter and no Escape, and no keys for the pads. */
+@media (pointer: coarse) {
+  #ready kbd,
+  #countdown span,
+  .pad-key {
+    display: none;
+  }
+}
+
+/* ---- where she stands while hidden: a dashed ring on the floor and a small outline of her over it. Pale gold
+   with a dark edge, so it reads on the lit boards and in the dark alike. */
+#spot {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.25s ease-out;
+  filter: drop-shadow(0 0 1.5px rgba(5, 7, 12, 0.95)) drop-shadow(0 1px 2px rgba(5, 7, 12, 0.7));
+}
+
+#spot.is-shown {
+  opacity: 0.92;
+}
+
+#spot i {
+  position: absolute;
+  left: calc(var(--w, 60px) / -2);
+  top: calc(var(--w, 60px) * -0.13);
+  width: var(--w, 60px);
+  height: calc(var(--w, 60px) * 0.26);
+  border: 2px dashed var(--gold-hi);
+  border-radius: 50%;
+}
+
+#spot svg {
+  position: absolute;
+  left: -13px;
+  top: calc(var(--h, 120px) * -0.6 - 13px);
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: var(--gold-hi);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+#spot svg circle {
+  fill: var(--gold-hi);
+  stroke: none;
+}
+
+/* ---- the count: one big number over the room (as the game's own, src/ui/style.css) */
+#countdown {
+  z-index: 2;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  pointer-events: none;
+  text-align: center;
+}
+
+#countdown[hidden] {
+  display: none;
+}
+
+#countdown b {
+  font-style: italic;
+  font-weight: 900;
+  font-size: clamp(96px, 26vmin, 240px);
+  line-height: 0.9;
+  color: var(--gold);
+  -webkit-text-stroke: 5px var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 0 6px 0 var(--ink), 0 0 42px rgba(0, 0, 0, 0.7);
+  font-variant-numeric: tabular-nums;
+}
+
+#countdown span {
+  padding: 4px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+#countdown.beat b {
+  animation: count-beat 0.5s ease-out;
+}
+
+@keyframes count-beat {
+  from {
+    transform: scale(1.35);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+/* ---- the pads: one card, down the right edge (a row under the picture on a phone held upright) */
+#deck {
+  position: fixed;
+  right: max(10px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  display: grid;
+  grid-template-columns: repeat(2, var(--pad));
+  gap: 8px;
+  padding: 12px;
+  background: url('ui/wash.png') top right / 180px no-repeat, url('ui/paper.png');
+  background-color: var(--paper);
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 4px var(--paper), inset 0 0 0 5.5px var(--ink), 0 8px 22px -6px var(--shade);
+  transition: opacity 0.4s ease-out;
+}
+
+#app[data-loading='true'] #deck,
+#app[data-begun='false'] #deck {
+  opacity: 0.0;
+  pointer-events: none;
+}
+
+.pad {
+  position: relative;
+  width: var(--pad);
+  height: var(--pad);
+  padding: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 2px;
+  background: var(--paper) url('ui/paper.png');
+  color: var(--ink);
+  font: inherit;
+  border: 2px solid var(--ink);
+  border-radius: var(--r-pad);
+  box-shadow: var(--shadow-pad);
+  cursor: pointer;
+  transition: box-shadow var(--dip-time) ease-out, background-color var(--dip-time) ease-out, transform var(--dip-time) ease-out;
+}
+
+.pad:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.pad-glyph svg {
+  display: block;
+  width: 27px;
+  height: 27px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pad-glyph svg .f {
+  fill: currentColor;
+  stroke-width: 1.2;
+}
+
+.pad-glyph .strike {
+  display: none;
+}
+
+.pad-name {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+#pad-again .pad-name {
+  font-size: 9px;
+  letter-spacing: 0.03em;
+}
+
+/* The scare is the wide one: two pads across, under the lamp and the ghost. */
+#pad-scare {
+  grid-column: span 2;
+  width: auto;
+  grid-auto-flow: column;
+  align-items: center;
+  gap: 9px;
+}
+
+#pad-scare .pad-glyph svg {
+  width: 34px;
+  height: 34px;
+}
+
+#pad-scare .pad-name {
+  font-size: 13px;
+}
+
+.pad-key {
+  position: absolute;
+  top: 3px;
+  left: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+@media (hover: hover) {
+  .pad:hover {
+    box-shadow: var(--hover);
+  }
+}
+
+/* Pressed: it sinks and darkens. `is-hit` replays the dip for a key press. */
+.pad:active {
+  transform: translateY(var(--dip));
+  background-color: var(--paper-lo);
+  background-blend-mode: multiply;
+  box-shadow: none;
+}
+
+.pad.is-hit {
+  animation: dip var(--dip-time) ease-out;
+}
+
+@keyframes dip {
+  35% {
+    transform: translateY(var(--dip));
+    background-color: var(--paper-lo);
+  }
+}
+
+/* On: lamp gold, with a halo. (The lamp pad is on while the lamp is CUT, the ghost pad while she shows.) */
+.pad.is-on {
+  background-color: var(--gold);
+  background-blend-mode: multiply;
+  box-shadow: var(--halo);
+}
+
+#pad-lamp.is-on .strike,
+#pad-lamp.is-broken .strike,
+#pad-sound[aria-pressed='false'] .strike {
+  display: block;
+}
+
+#pad-sound[aria-pressed='false'] .waves {
+  display: none;
+}
+
+/* ---- the card that starts it (sound only ever starts with a tap) */
+#door {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 12px;
+  pointer-events: none;
+  /* (On a wide screen the card stands before the bookcase, to the right: Jo and his television are not behind it.) */
+  --door-x: calc(min(100vw, 100vh * 16 / 9) * 0.23);
+  transform: translateX(var(--door-x));
+  transition: opacity 0.35s ease-out, transform 0.35s ease-out;
+}
+
+#begin,
+#begin-quiet {
+  pointer-events: auto;
+}
+
+#begin {
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+  max-width: min(330px, calc(100vw - 24px));
+  padding: 18px 24px 14px;
+  background: url('ui/wash.png') top left / 220px no-repeat, url('ui/paper.png');
+  background-color: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  border: 0;
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 4px var(--paper), inset 0 0 0 5.5px var(--ink), 0 8px 22px -6px var(--shade);
+  cursor: pointer;
+  transition: transform var(--dip-time) ease-out;
+}
+
+#begin:active,
+#begin-quiet:active {
+  transform: translateY(var(--dip));
+}
+
+#begin:focus-visible,
+#begin-quiet:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.begin-title {
+  font-size: 26px;
+  font-weight: 800;
+  font-style: italic;
+  line-height: 1.1;
+}
+
+/* (what this is and what you do, in one line) */
+.begin-line {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+/* (while it loads: how far; once it has: the way in, gold, as Ready is) */
+.begin-go {
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+#app[data-loading='false'] .begin-go {
+  margin-top: 6px;
+  min-width: 180px;
+  padding: 10px 22px 11px;
+  background: var(--gold) url('ui/paper.png');
+  background-blend-mode: multiply;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  border: 2px solid var(--ink);
+  border-radius: var(--r-pad);
+  box-shadow: inset 0 0 0 2.5px var(--gold-hi), 0 2px 0 rgba(28, 29, 74, 0.3);
+}
+
+#app[data-loading='false'] .begin-bar {
+  display: none;
+}
+
+.begin-note {
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-dim);
+}
+
+/* (the other way in: a small cream card under the first) */
+#begin-quiet {
+  padding: 7px 14px 8px;
+  background: var(--paper) url('ui/paper.png');
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  border: 0;
+  border-radius: 11px;
+  box-shadow: inset 0 0 0 1.5px var(--ink), 0 3px 8px -3px var(--shade);
+  cursor: pointer;
+  transition: transform var(--dip-time) ease-out;
+}
+
+#app[data-loading='true'] #begin-quiet,
+#begin-quiet[hidden] {
+  display: none;
+}
+
+.begin-bar {
+  width: 180px;
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 3px;
+  background: var(--paper-lo);
+  box-shadow: inset 0 0 0 1px var(--ink);
+  overflow: hidden;
+}
+
+.begin-bar i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--gold);
+  transform-origin: left;
+  transform: scaleX(0);
+  transition: transform 0.2s ease-out;
+}
+
+/* (a large screen: the card a size up) */
+@media (min-width: 700px) and (min-height: 640px) {
+  #begin {
+    max-width: 420px;
+    gap: 8px;
+    padding: 24px 34px 18px;
+  }
+
+  .begin-title {
+    font-size: 36px;
+  }
+
+  .begin-line {
+    font-size: 18px;
+  }
+
+  #app[data-loading='false'] .begin-go {
+    min-width: 220px;
+    font-size: 18px;
+  }
+
+  .begin-note,
+  #begin-quiet {
+    font-size: 14px;
+  }
+}
+
+/* (while it loads there is no room yet: the card in the middle of the dark) */
+#app[data-loading='true'] #door {
+  --door-x: 0px;
+}
+
+#app[data-begun='true'] #door {
+  opacity: 0;
+  transform: translate(var(--door-x), 8px);
+}
+
+#app[data-begun='true'] #begin,
+#app[data-begun='true'] #begin-quiet {
+  pointer-events: none;
+}
+
+#app[data-loading='true'] #begin {
+  cursor: progress;
+}
+
+#app[data-ui='0'] #label,
+#app[data-ui='0'] #stage,
+#app[data-ui='0'] #spot,
+#app[data-ui='0'] #countdown,
+#app[data-ui='0'] #deck,
+#app[data-ui='0'] #caption,
+#app[data-ui='0'] #door {
+  display: none;
+}
+
+#failed {
+  position: fixed;
+  left: 10px;
+  right: 10px;
+  top: 52px;
+  margin: 0;
+  padding: 8px 12px;
+  background: #b23a26;
+  color: #fff;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 700;
+  z-index: 3;
+  cursor: pointer;
+}
+
+/* (what it was that failed: for us, when a visitor sends a picture of it) */
+#failed small {
+  display: block;
+  margin-top: 3px;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: #ffd9d0;
+  overflow-wrap: anywhere;
+}
+
+/* (Nothing to begin if the page stopped while it was loading.) */
+#app[data-failed][data-loading='true'] #door {
+  display: none;
+}
+
+/* A phone held upright: the picture is a strip across the top; the pads are one row under it. */
+@media (max-aspect-ratio: 1/1) {
+  /* (The room stands on the strip and the pads: its floor is right over them, a thumb away.) */
+  #app {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    place-items: end center;
+    padding-bottom: calc(var(--pad) + 150px + var(--jo-meter, 0px));
+  }
+
+  /* The room is as tall as what is left of the screen, and so wider than the screen: a part of its width is
+     seen (never less than --part of it), and main.js moves the canvas so that part goes with her (`follow`). */
+  #view {
+    --part: 0.46;
+    width: auto;
+    height: clamp(56.25vw, 100%, calc(56.25vw / var(--part)));
+    aspect-ratio: 16 / 9;
+    will-change: transform;
+  }
+
+  /* (a strip over the pads: what it is on the left, the button on the right) */
+  #stage {
+    top: auto;
+    right: auto;
+    left: 50%;
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--pad) + 32px + var(--jo-meter, 0px));
+    transform: translateX(-50%);
+    width: calc(5 * var(--pad) + 56px);
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    padding: 10px 12px;
+  }
+
+  #ready {
+    min-width: 104px;
+    height: 48px;
+  }
+
+  #deck {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    grid-template-columns: repeat(5, var(--pad));
+  }
+
+  /* (five in the row: each as wide as a narrow phone leaves it) */
+  :root {
+    --pad: min(74px, calc((100vw - 60px) / 5));
+  }
+
+  #pad-scare {
+    grid-column: auto;
+    width: var(--pad);
+    grid-auto-flow: row;
+    gap: 2px;
+  }
+
+  #pad-scare .pad-glyph svg {
+    width: 27px;
+    height: 27px;
+  }
+
+  #pad-scare .pad-name {
+    font-size: 10.5px;
+  }
+
+  #pad-again .pad-name {
+    font-size: 8px;
+    letter-spacing: 0;
+  }
+
+  /* (The card that starts it stands where the pads will: the room over it is seen whole, as on a poster.) */
+  #door {
+    --door-x: 0px;
+    place-content: end center;
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+  }
+}
+
+/* A phone on its side or a small window: smaller pads, so they stay off the people. */
+@media (max-height: 520px) and (min-aspect-ratio: 1/1) {
+  :root {
+    --pad: 54px;
+  }
+
+  /* (The room at the left edge: what the screen has over is on the right, under the pads, not half on each side.) */
+  #app {
+    justify-items: start;
+    padding-left: env(safe-area-inset-left);
+  }
+
+  #countdown {
+    width: min(100vw, calc(100vh * 16 / 9));
+  }
+
+  /* (the card before the bookcase of a room that is at the left edge) */
+  #door {
+    --door-x: calc(min(100vw, 100vh * 16 / 9) * 0.73 - 50vw + env(safe-area-inset-left));
+  }
+
+  #deck {
+    padding: 9px;
+    gap: 6px;
+  }
+
+  #stage {
+    width: 176px;
+    padding: 9px;
+    gap: 6px;
+  }
+
+  #phase {
+    font-size: 10.5px;
+  }
+
+  #phase b {
+    font-size: 10.5px;
+  }
+
+  #ready {
+    height: 36px;
+    font-size: 13px;
+  }
+
+  .pad-key {
+    top: 2px;
+    left: 5px;
+    font-size: 10px;
+  }
+
+  .pad-glyph svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  .pad-name {
+    font-size: 8.5px;
+  }
+
+  #pad-again .pad-name {
+    font-size: 7px;
+    letter-spacing: 0;
+  }
+
+  #pad-scare .pad-glyph svg {
+    width: 26px;
+    height: 26px;
+  }
+
+  #pad-scare .pad-name {
+    font-size: 10.5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pad,
+  #ready,
+  #door,
+  #begin {
+    transition: none;
+  }
+
+  #countdown.beat b {
+    animation: none;
+  }
+}
+
+/* The lamp, kicked over: its pad does nothing until Start over (main.js, jo.js). */
+.pad.is-broken {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ---- Jo's meter (meter.js): the whole game's resident card, re-made here. Every rule is the game's
+   (src/ui/style.css: `.person`, `.portrait`, `.who`, `.mood`, `.mood-bar`, `.gone`, and the colours of its :root
+   that this page's :root does not have), in the first row of the pads' card: over the pads. Dark ink on the
+   card's cream, as there. It is not pressed: the game's card opens a dossier, and there is none here. */
+#jo-meter {
+  --paper-pale: #f8f3e6; /* the bar's empty track */
+  --gold-ink: #8a5a00; /* gold as words on paper: an uneasy mood */
+  --vermilion: #d9472b; /* fear, as a shape */
+  --vermilion-ink: #b23a26; /* the same as words on paper */
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  /* (6px and 6px: the game's card in its wide layout, the panel down the right; on a phone 7px and 8px, below) */
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 6px 4px 4px;
+  text-align: left;
+  background: var(--paper) url('ui/paper.png');
+  color: var(--ink);
+  border: 1.5px solid var(--ink);
+  border-radius: 11px;
+}
+
+/* (until meter.js has filled it, there is nothing to show) */
+#jo-meter:empty {
+  display: none;
+}
+
+#jo-meter .portrait {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink);
+  overflow: hidden;
+  display: block;
+  background: var(--ink-dim);
+}
+
+/* (ui/jo.png: the game's public/ui/jo.png, its painting of him on blue, at 132 px) */
+#jo-meter .portrait img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+#jo-meter .who {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+/* (14.5px and 3px: the game's own numbers on a wide screen, where its card is about this wide) */
+#jo-meter .who b {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+#jo-meter .who b i {
+  font-style: normal;
+}
+
+#jo-meter .mood {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The mood bar: indigo while calm, gold when uneasy, vermilion when scared. Its length is the fill's ink end. */
+#jo-meter .mood-bar {
+  display: block;
+  height: 9px;
+  border: 1.5px solid var(--ink);
+  border-radius: 5px;
+  background: var(--paper-pale);
+  overflow: hidden;
+}
+
+#jo-meter .mood-bar i {
+  display: block;
+  height: 100%;
+  width: 12%;
+  background: var(--ink);
+  border-right: 1.5px solid var(--ink);
+  transition: width 0.3s ease-out;
+}
+
+#jo-meter[data-mood='uneasy'] .mood {
+  color: var(--gold-ink);
+}
+
+#jo-meter[data-mood='uneasy'] .mood-bar i {
+  background: var(--gold);
+}
+
+#jo-meter[data-mood='scared'] {
+  border-color: var(--vermilion-ink);
+}
+
+#jo-meter[data-mood='scared'] .mood,
+#jo-meter[data-mood='gone'] .mood {
+  color: var(--vermilion-ink);
+}
+
+#jo-meter[data-mood='scared'] .mood-bar i {
+  background: var(--vermilion);
+}
+
+/* Gone: the portrait fades, and the bar gives way to the words. */
+#jo-meter .gone {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#jo-meter .gone svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#jo-meter .gone svg .f {
+  fill: currentColor;
+  stroke-width: 1.2;
+}
+
+#jo-meter[data-mood='gone'] .gone {
+  display: flex;
+}
+
+#jo-meter[data-mood='gone'] .mood-bar {
+  display: none;
+}
+
+#jo-meter[data-mood='gone'] .portrait img {
+  opacity: 0.45;
+}
+
+/* A phone held upright: the card is a row of its own over the five pads, and the strip and the room stand that
+   much higher (--jo-meter: the card and the gap under it; the strip's and the room's own rules add it). */
+@media (max-aspect-ratio: 1/1) {
+  :root {
+    --jo-meter: 52px;
+  }
+
+  /* (the game's numbers on a phone: 15px, 4px; the card's 7px and 8px) */
+  #jo-meter {
+    gap: 7px;
+    padding-right: 8px;
+  }
+
+  #jo-meter .who b {
+    gap: 4px;
+    font-size: 15px;
+  }
+}
+
+/* A phone on its side: the pads' card is two small pads wide, and the meter is as small as that. */
+@media (max-height: 520px) and (min-aspect-ratio: 1/1) {
+  #jo-meter {
+    min-height: 34px;
+    gap: 4px;
+    padding: 3px 5px 3px 3px;
+  }
+
+  #jo-meter .portrait {
+    width: 24px;
+    height: 24px;
+  }
+
+  #jo-meter .who {
+    gap: 3px;
+  }
+
+  /* (the longest of his words, "wants out", still whole beside his name) */
+  #jo-meter .who b {
+    gap: 2px;
+    font-size: 11px;
+  }
+
+  #jo-meter .mood-bar {
+    height: 8px;
+  }
+
+  /* (the words alone: the card is too narrow here for the door beside them) */
+  #jo-meter .gone {
+    font-size: 10px;
+  }
+
+  #jo-meter .gone svg {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #jo-meter .mood-bar i {
+    transition: none;
+  }
+}

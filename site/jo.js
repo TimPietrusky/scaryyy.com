@@ -1,0 +1,1592 @@
+// Jo, live. He is the game's own figure on the game's own skeleton (scripts/proof/11-live-jo.py), drawn and lit
+// as she is (live.js draws him: this file gives it his bones). What he does is here: he sits with his programme;
+// when the lamp goes out he wonders, and if it stays out he gets up, walks over and switches it on, walks back and
+// sits down; each time it goes out again he has less patience, and the third time he kicks it over. If she shows
+// herself where he can see her, that takes over: he starts, and leaves the room. If he only hears her scream
+// (the Scare pad out of his sight, or at the glass behind him), he jolts, turns to it, stares and looks round the
+// room, and goes back to what he was doing (`hear`); if he sees her while he looks, that is the start.
+//
+// What moves him is captured where a capture exists (getting up and sitting down, the walk, the turn, the kick,
+// the start: CMU, see scripts/proof/README.md). On top of that, here: his head and chest turn to what he looks at
+// (head first, chest a few frames after, a little past and back), a foot that is down stays where it is (two-bone
+// IK), and an arm reaches for the lamp's switch.
+import { twoBone } from './live.js';
+
+// ------------------------------------------------------------------ small mathematics
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const smooth = (x, a = 0, b = 1) => {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+const qmul = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+const qrot = (q, v) => {
+  const [x, y, z, w] = q;
+  const tx = 2 * (y * v[2] - z * v[1]);
+  const ty = 2 * (z * v[0] - x * v[2]);
+  const tz = 2 * (x * v[1] - y * v[0]);
+  return [v[0] + w * tx + y * tz - z * ty, v[1] + w * ty + z * tx - x * tz, v[2] + w * tz + x * ty - y * tx];
+};
+const qaxis = (ax, angle) => {
+  const s = Math.sin(angle / 2);
+  return [ax[0] * s, ax[1] * s, ax[2] * s, Math.cos(angle / 2)];
+};
+const qyaw = (a) => [0, Math.sin(a / 2), 0, Math.cos(a / 2)];
+const qnorm = (q) => {
+  const l = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
+  return [q[0] / l, q[1] / l, q[2] / l, q[3] / l];
+};
+const qmix = (a, b, t) => {
+  const s = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0 ? -1 : 1;
+  return qnorm([a[0] + (b[0] * s - a[0]) * t, a[1] + (b[1] * s - a[1]) * t, a[2] + (b[2] * s - a[2]) * t, a[3] + (b[3] * s - a[3]) * t]);
+};
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const len = (a) => Math.hypot(a[0], a[1], a[2]);
+const unit = (a) => {
+  const l = len(a) || 1;
+  return [a[0] / l, a[1] / l, a[2] / l];
+};
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+/** The shortest turn that takes one direction to another. */
+function between(a, b) {
+  a = unit(a);
+  b = unit(b);
+  const d = dot(a, b);
+  if (d > 0.999999) return [0, 0, 0, 1];
+  if (d < -0.999999) {
+    const o = Math.abs(a[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    return qaxis(unit(cross(a, o)), Math.PI);
+  }
+  const c = cross(a, b);
+  return qnorm([c[0], c[1], c[2], 1 + d]);
+}
+const angleTo = (from, to) => {
+  let d = (to - from) % (2 * Math.PI);
+  if (d > Math.PI) d -= 2 * Math.PI;
+  if (d < -Math.PI) d += 2 * Math.PI;
+  return d;
+};
+const TYPES = { float32: Float32Array, uint16: Uint16Array, uint32: Uint32Array, uint8: Uint8Array, int8: Int8Array, int16: Int16Array };
+function unpack(b64, table) {
+  const s = atob(b64);
+  const bytes = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+  const out = {};
+  for (const [name, a] of Object.entries(table)) out[name] = new TYPES[a.type](bytes.buffer, a.offset, a.count);
+  return out;
+}
+
+/** A value that goes to where it is sent like a weight on a spring: a little past, and back (for where he looks). */
+class Spring {
+  constructor(stiff = 13, damp = 0.55) {
+    this.x = 0;
+    this.v = 0;
+    this.stiff = stiff;
+    this.damp = damp;
+  }
+  step(dt, to) {
+    const n = Math.max(1, Math.ceil(dt / 0.008));
+    const h = dt / n;
+    for (let i = 0; i < n; i++) {
+      this.v += ((to - this.x) * this.stiff * this.stiff - 2 * this.damp * this.stiff * this.v) * h;
+      this.x += this.v * h;
+    }
+    return this.x;
+  }
+}
+
+let current = null;
+/** Jo back to how a run starts: seated, his patience whole, the lamp standing and on. (The page's flow calls this.) */
+export function resetJo() {
+  if (current) current.reset();
+}
+
+/** How long he wonders before he does something about it, by how many times the lamp has gone out on him (seconds). */
+const WAIT = [4.0, 4.0, 2.0, 0.9];
+/** How fast he walks, by the same (times his captured stride's own speed). */
+const HASTE = [0.82, 0.82, 0.98, 1.2];
+/** The cut at which he has had enough. */
+const ENOUGH = 3;
+
+export class Man {
+  /**
+   * `live`: the page's live figure (her), which draws him and knows the room. `hooks`: what he can do to the page
+   * and what it tells him: lamp(on) switches the lamp, kick() sends it over, sound(name, gain), caption(text).
+   */
+  constructor(gl, live, hooks) {
+    this.gl = gl;
+    this.live = live;
+    this.hooks = hooks;
+    this.ready = false;
+    current = this;
+  }
+
+  async load() {
+    const gl = this.gl;
+    const live = this.live;
+    // (the rebuilt Jo of scripts/proof/26-jo-rebuild.py, jo-next.js; `?jobody=old` for step 11's, jo.js, to compare;
+    // Man.ASSET overrides both)
+    const asked = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('jobody') : null;
+    const { JO, JO_DATA } = await import(Man.ASSET ?? (asked === 'old' ? './assets/live/jo.js' : './assets/live/jo-next.js'));
+    const D = unpack(JO_DATA, JO.arrays);
+    this.meta = JO;
+    this.D = D;
+    await Promise.all([live.picture('jo_colour', 'jo_colour.webp', true), live.picture('jo_normal', 'jo_normal.webp', true), live.picture('jo_face', 'jo_face.webp', true), JO.hairMap ? live.picture('jo_hair', 'jo_hair.webp', true) : null]);
+    const flat = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, flat);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB8, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array([128, 128, 255]));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    const attr = (loc, data, size, type, normalised, stride = 0, offset = 0) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, size, type, normalised, stride, offset);
+    };
+    const parts = JO.parts.map((name) => {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      attr(0, D[`${name}_pos`], 3, gl.UNSIGNED_SHORT, true);
+      attr(1, D[`${name}_nor`], 3, gl.BYTE, true);
+      attr(2, D[`${name}_uv`], 2, gl.UNSIGNED_SHORT, true);
+      attr(3, D[`${name}_joints`], 4, gl.UNSIGNED_BYTE, false);
+      attr(4, D[`${name}_weights`], 4, gl.UNSIGNED_BYTE, true);
+      attr(5, D[`${name}_shade`], 2, gl.UNSIGNED_BYTE, true);
+      const index = D[`${name}_index`];
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, index, gl.STATIC_DRAW);
+      const body = name === 'jo_body';
+      return { vao, count: index.length, type: index instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, colour: body ? live.pictures.jo_colour : live.pictures.jo_face, normal: body ? live.pictures.jo_normal : flat, bump: body ? 1 : 0, hairMap: !body && JO.hairMap ? live.pictures.jo_hair : null };
+    });
+    // his hair's tufts: all on his head's bone
+    const hairVao = gl.createVertexArray();
+    gl.bindVertexArray(hairVao);
+    attr(0, D.hair_pos, 3, gl.UNSIGNED_SHORT, true);
+    attr(1, D.hair_tan, 3, gl.BYTE, true);
+    attr(2, D.hair_nor, 3, gl.BYTE, true);
+    attr(5, D.hair_par, 4, gl.UNSIGNED_BYTE, false, 5, 0);
+    gl.enableVertexAttribArray(6);
+    gl.vertexAttribPointer(6, 1, gl.UNSIGNED_BYTE, true, 5, 4);
+    gl.disableVertexAttribArray(3);
+    gl.vertexAttrib4f(3, JO.headBone, 0, 0, 0);
+    gl.disableVertexAttribArray(4);
+    gl.vertexAttrib4f(4, 1, 0, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, D.hair_index, gl.STATIC_DRAW);
+    const hair = { vao: hairVao, count: D.hair_index.length, type: D.hair_index instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT };
+    gl.bindVertexArray(null);
+    const nb = (this.nb = JO.bones.length);
+    const bones = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, bones);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 4, nb, 0, gl.RGBA, gl.FLOAT, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    const shadow = live.shadowTarget();
+    // His outline from the lamp and from the television, for his shadow on the room (as hers).
+    const mask = () => {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, live.maskSize, live.maskSize, 0, gl.RG, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      const f = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      return { t, f };
+    };
+    this.lampMask = mask();
+    this.tvMask = mask();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    // (What live.js draws him from: the same shape its own first Jo had.)
+    this.drawn = { meta: JO, hair, parts, nb, bones, boneData: new Float32Array(nb * 16), shadowTex: shadow.t, shadowFbo: shadow.f, frame: null, centre: [JO.seat.x, 0.6, JO.seat.z + 0.5], sh: new Float32Array(70 * 3) };
+
+    // His skeleton.
+    this.parents = JO.parents;
+    this.B = Object.fromEntries(JO.bones.map((n, i) => [n, i]));
+    this.restT = [];
+    this.restQ = [];
+    for (let i = 0; i < nb; i++) {
+      this.restT.push([D.rest_t[i * 3], D.rest_t[i * 3 + 1], D.rest_t[i * 3 + 2]]);
+      this.restQ.push([D.rest_q[i * 4], D.rest_q[i * 4 + 1], D.rest_q[i * 4 + 2], D.rest_q[i * 4 + 3]]);
+    }
+    this.below = JO.bones.map(() => []);
+    for (let i = 0; i < nb; i++) for (let p = this.parents[i]; p >= 0; p = this.parents[p]) this.below[p].push(i);
+    this.pelvis = this.B.pelvis;
+    this.underPelvis = new Uint8Array(nb);
+    for (const i of this.below[this.pelvis]) this.underPelvis[i] = 1;
+    this.wp = JO.bones.map(() => [0, 0, 0]);
+    this.wr = JO.bones.map(() => [0, 0, 0, 1]);
+    this.clips = JO.clips;
+    this.seat = { x: JO.seat.x, y: JO.seat.y ?? 0, z: JO.seat.z, yaw: JO.seat.yaw };
+    this.legs = ['l', 'r'].map((s) => ({ s, thigh: this.B[`thigh_${s}`], calf: this.B[`calf_${s}`], foot: this.B[`foot_${s}`], ball: this.B[`ball_${s}`], lock: null, w: 0, step: null, down: true, pivot: null }));
+    this.pivoting = !!JO.clips.run;
+    this.look = { yaw: new Spring(13, 0.5), pitch: new Spring(13, 0.6), chest: 0, to: null, much: 0 };
+    this.trace = [];
+    this.reset();
+    this.ready = true;
+    return this;
+  }
+
+  // ---------------------------------------------------------------- what he is doing
+  reset() {
+    this.state = 'sit';
+    this.t = 0;                 // seconds in this state
+    this.root = { x: this.seat.x, y: this.seat.y, z: this.seat.z, yaw: this.seat.yaw };
+    this.anger = 0;             // how many times the lamp has gone out on him
+    this.lampWas = true;
+    this.broken = false;        // the lamp, kicked over
+    this.gone = false;
+    this.wait = 0;
+    this.from = null;           // the pose a change of what he does started from, and how far the change has got
+    this.blend = 1;
+    this.blendFor = 0.3;
+    this.walk = null;
+    this.turn = null;
+    this.next = null;
+    this.sitFrom = null;
+    this.restored = false;
+    this.sight = 0;
+    this.clipT = 0;
+    this.sitT = 0;
+    this.reach = 0;
+    this.reachTo = null;
+    this.fright = null;
+    this.alarm = null;
+    this.jolt = null;
+    this.voice?.stop?.(); // (a scream does not go on over a start over)
+    this.voice = null;
+    this.breath = 0;
+    this.sounded = {};
+    for (const leg of this.legs) Object.assign(leg, { lock: null, w: 0, step: null, down: true, pivot: null });
+    this.look.to = null;
+    this.look.much = 0;
+    this.look.chest = 0;
+    this.look.yaw.x = this.look.yaw.v = this.look.pitch.x = this.look.pitch.v = 0;
+    this.cur = null;
+    this.pose(0);
+  }
+
+  /** Goes on to something else: the pose he is in is kept, and what comes is blended in over `over` seconds. */
+  go(state, over = 0.3) {
+    this.from = this.cur ? { q: this.cur.q.slice(), pp: [...this.cur.pp], pr: [...this.cur.pr] } : null;
+    this.blend = this.from ? 0 : 1;
+    this.blendFor = over;
+    this.state = state;
+    this.t = 0;
+    this.clipT = 0;
+    this.sounded = {};
+  }
+
+  /** Where the lamp's switch is (on its stem, under the shade), and where he stands to reach it or to kick it. */
+  get lamp() {
+    const L = this.live.meta.lamp.at;
+    return { foot: [L[0], 0, L[2]], bulb: L, switch: [L[0] - 0.03, 1.22, L[2] + 0.04], stand: Man.LAMP_STAND };
+  }
+  /** Where he is on his feet in front of the couch when he has got up, and which way he faces there. */
+  get up() {
+    const e = this.clips.rise.end;
+    const c = Math.cos(this.seat.yaw);
+    const s = Math.sin(this.seat.yaw);
+    return { x: this.seat.x + e.x * c + e.z * s, z: this.seat.z - e.x * s + e.z * c, yaw: this.seat.yaw + e.yaw };
+  }
+  get head() {
+    return this.wp[this.B.head];
+  }
+  /** Can he see a place on the floor? What is before him and to either side, not what is behind him. */
+  sees(x, z) {
+    if (this.gone) return false;
+    const h = this.head;
+    const d = angleTo(this.headYaw ?? this.root.yaw, Math.atan2(x - h[0], z - h[2]));
+    return Math.abs(d) < 1.3 && Math.hypot(x - h[0], z - h[2]) > 0.25;
+  }
+  get seated() {
+    return this.state === 'sit' || this.state === 'wonder' || this.state === 'recoil' || this.state === 'heard';
+  }
+  get standing() {
+    return ['stand', 'ponder', 'reach', 'fume', 'halt', 'listen'].includes(this.state);
+  }
+
+  /** A way across the floor, as points to walk to; the last is the place itself. */
+  wayTo(x, z) {
+    const way = this.live.floor ? this.live.floor.way(this.root.x, this.root.z, x, z) : [];
+    if (!way.length) return [[x, z]];
+    way[way.length - 1] = [x, z];
+    return way;
+  }
+  walkTo(x, z, then, faceYaw = null) {
+    this.walk = { way: this.wayTo(x, z), speed: 0, dist: this.walk?.dist ?? 0, then, face: faceYaw, stopping: false };
+    this.go('walk', 0.32);
+  }
+  toLamp() {
+    if (Man.KICKS && this.anger >= ENOUGH) {
+      const k = this.kickFrom();
+      if (k) return this.walkTo(k.x, k.z, 'kick', k.yaw);
+    }
+    const s = this.lamp.stand;
+    this.walkTo(s[0], s[1], 'reach', Math.atan2(this.lamp.foot[0] - s[0], this.lamp.foot[2] - s[1]));
+  }
+  /** Every bone's place for a sample of a clip, in his own space (at the origin, facing +z): nothing of him is changed. */
+  fkOwn(s) {
+    const nb = this.nb;
+    const P = this.pelvis;
+    const wp = new Array(nb);
+    const wr = new Array(nb);
+    const q = (n) => [s.q[n * 4], s.q[n * 4 + 1], s.q[n * 4 + 2], s.q[n * 4 + 3]];
+    let pr = this.meta.root;
+    let pp = [0, 0, 0];
+    const chain = [];
+    for (let p = this.parents[P]; p >= 0; p = this.parents[p]) chain.unshift(p);
+    for (const n of chain) {
+      pp = add(pp, qrot(pr, this.restT[n]));
+      pr = qmul(qmul(pr, this.restQ[n]), q(n));
+    }
+    const base = qmul(pr, this.restQ[P]);
+    for (let n = 0; n < nb; n++) {
+      if (n === P) {
+        wp[n] = add(add(pp, qrot(pr, this.restT[P])), qrot(base, s.move));
+        wr[n] = qmul(base, q(P));
+        continue;
+      }
+      const p = this.parents[n];
+      const prt = p < 0 ? this.meta.root : wr[p];
+      const ppos = p < 0 ? [0, 0, 0] : wp[p];
+      if (!prt) continue;
+      wp[n] = add(ppos, qrot(prt, this.restT[n]));
+      wr[n] = qmul(qmul(prt, this.restQ[n]), q(n));
+    }
+    return wp;
+  }
+  /**
+   * The captured kick, read once, in his own space from where he stood when he began: which leg kicks, the moment
+   * its foot is farthest out in front of him (that is where it meets the lamp: by then his body is 70 cm from it,
+   * and his head half a metre from where the shade is), and the way his hips go through the whole of it.
+   */
+  get kickPlan() {
+    if (this.kickRead) return this.kickRead;
+    const c = this.clips.kick;
+    const frames = [];
+    for (let f = 0; f < c.frames; f++) {
+      const wp = this.fkOwn(this.sample('kick', f / c.fps));
+      frames.push({ hips: [wp[this.pelvis][0], wp[this.pelvis][2]], feet: this.legs.map((l) => wp[l.foot]) });
+    }
+    let fast = { v: 0, f: 0, leg: 0 };
+    for (let f = 1; f < c.frames; f++) {
+      for (let i = 0; i < 2; i++) {
+        const v = len(sub(frames[f].feet[i], frames[f - 1].feet[i])) * c.fps;
+        if (v > fast.v) fast = { v, f, leg: i };
+      }
+    }
+    let reach = { d: 0, f: fast.f };
+    for (let f = fast.f; f < c.frames; f++) {
+      const k = frames[f].feet[fast.leg];
+      const d = Math.hypot(k[0] - frames[f].hips[0], k[2] - frames[f].hips[1]);
+      if (d > reach.d) reach = { d, f };
+    }
+    const k = frames[reach.f].feet[fast.leg];
+    this.kickRead = { leg: fast.leg, speed: fast.v, f: reach.f, t: reach.f / c.fps, x: k[0], y: k[1], z: k[2], path: frames.map((fr) => fr.hips) };
+    return this.kickRead;
+  }
+  /**
+   * Where he stands to kick the lamp and which way he faces, so that his foot at its farthest is at the lamp's
+   * pole. The capture strides a metre on through the kick, and the lamp goes over the way it was rendered going
+   * over: so every way of standing is tried, and the one kept has every step of his hips on the open floor and
+   * the lamp falling most nearly away from him. None such: no kick (null).
+   */
+  kickFrom() {
+    if (this.kickAt !== undefined) return this.kickAt;
+    const k = this.kickPlan;
+    const L = this.lamp.foot;
+    const fl = this.live.floor;
+    const falls = this.hooks.falls ?? Man.LAMP_FALLS;
+    let best = null;
+    for (let deg = 0; deg < 360 && fl; deg += 2.5) {
+      const yaw = (deg * Math.PI) / 180;
+      const c = Math.cos(yaw);
+      const sn = Math.sin(yaw);
+      const at = (x, z) => [x * c + z * sn, -x * sn + z * c];
+      const o = at(k.x, k.z);
+      const from = [L[0] - o[0], L[2] - o[1]];
+      let open = true;
+      for (let f = 0; f < k.path.length && open; f++) {
+        const p = at(k.path[f][0], k.path[f][1]);
+        const w = [from[0] + p[0], from[1] + p[1]];
+        // (once the lamp is kicked, where it stood is floor)
+        if (f > k.f && Math.hypot(w[0] - L[0], w[1] - L[2]) < 0.5) continue;
+        const n = fl.nearest(w[0], w[1]);
+        if (Math.hypot(n[0] - w[0], n[1] - w[1]) > (f > k.f ? 0.1 : 0.02)) open = false;
+      }
+      if (!open) continue;
+      const h = at(k.path[k.f][0], k.path[k.f][1]);
+      const rel = [from[0] + h[0] - L[0], from[1] + h[1] - L[2]];
+      const away = -(rel[0] * falls[0] + rel[1] * falls[1]) / (Math.hypot(rel[0], rel[1]) * Math.hypot(falls[0], falls[1]));
+      if (!best || away > best.away) best = { x: from[0], z: from[1], yaw, away };
+    }
+    // (the lamp must go over to one side of him or away from him: never at him)
+    this.kickAt = best && best.away > 0.15 ? best : null;
+    return this.kickAt;
+  }
+  toCouch() {
+    const u = this.up;
+    this.walkTo(u.x, u.z, 'sitdown', u.yaw);
+  }
+
+  /**
+   * A step of his time. `world`: lampOn, run (he reacts only in a run), her: { shown, x, z } or null.
+   */
+  step(dt, world) {
+    if (!this.ready || this.gone) return;
+    this.t += dt;
+    this.breath += dt;
+    const say = (name, gain = 0.5, delay = 0) => this.hooks.sound?.(name, gain, delay);
+    const once = (key, fn) => {
+      if (!this.sounded[key]) {
+        this.sounded[key] = true;
+        fn();
+      }
+    };
+    const run = world.run !== false;
+    // ---- she shows herself where he can see her: that takes over everything
+    if (run && !this.fright && world.her?.shown && this.sees(world.her.x, world.her.z)) {
+      this.sight = (this.sight ?? 0) + dt;
+      if (this.sight > 0.35) this.startle(world.her);
+    } else this.sight = 0;
+    // ---- the lamp
+    const lampOn = !!world.lampOn;
+    if (run && !this.fright && !this.broken && lampOn !== this.lampWas) {
+      if (!lampOn) {
+        this.anger++;
+        this.wait = WAIT[Math.min(this.anger, WAIT.length - 1)];
+        this.noticed = 0;
+      } else this.restored = true;
+    }
+    this.lampWas = lampOn;
+    const lamp = this.lamp;
+    const lookLamp = [lamp.bulb[0], lamp.bulb[1] - 0.05, lamp.bulb[2]];
+    this.look.over = 1;
+    this.look.body = 0.22;
+
+    switch (this.state) {
+      case 'sit': {
+        this.look.to = null;
+        if (run && !lampOn && !this.broken && !this.fright) {
+          this.go('wonder', 0.25);
+          this.hooks.caption?.(this.anger <= 1 ? 'Jo looks up at the lamp.' : this.anger === 2 || !Man.KICKS ? 'Again? Jo looks at the lamp.' : 'Jo has had enough of that lamp.');
+        }
+        break;
+      }
+      case 'wonder': {
+        // Seated: his head goes to the lamp (then back to the screen, then to the lamp again), and he waits.
+        const first = this.anger <= 1;
+        const glance = first && this.t > 1.5 && this.t < 2.3;
+        this.look.to = glance ? null : lookLamp;
+        this.look.much = 1;
+        this.look.over = 1.9;
+        this.look.body = 0.34;
+        once('hm', () => say(this.anger <= 1 ? 'hm' : this.anger === 2 ? 'sigh' : 'grunt', this.anger <= 1 ? 0.5 : 0.6, 0.35));
+        if (lampOn) {
+          this.restored = false;
+          if (this.t > 0.5) this.go('sit', 0.4);
+        } else if (this.t > this.wait) {
+          this.go('rise', 0.2);
+          say('couch', 0.4, 0.15);
+        }
+        break;
+      }
+      case 'rise': {
+        const c = this.clips.rise;
+        const rate = this.fright ? 1.5 : this.alarm ? 1.25 : 1 + 0.18 * Math.max(0, this.anger - 1);
+        this.clipT += dt * rate;
+        this.look.to = this.fright ? this.fright.at : this.alarm ? this.alarm.at : this.clipT > 0.5 ? lookLamp : null;
+        if (this.alarm && !this.fright) {
+          this.look.much = 1;
+          this.look.over = 1.6;
+        }
+        if (this.clipT >= (c.frames - 1) / c.fps) {
+          // on his feet: from here he stands where the capture left him
+          const u = this.up;
+          this.rebase(u.x, u.z, u.yaw);
+          if (this.fright) this.flee();
+          else if (this.alarm) {
+            // (up to see where the scream came from)
+            if (!this.alarm.beats.length || this.alarm.i > 0) this.alarm.beats = this.lookRound(this.alarm.at, 0.8 + Math.random() * 0.9);
+            this.alarm.i = 0;
+            this.alarm.t = 0;
+            this.go('listen', 0.25);
+          } else if (lampOn && this.restored) {
+            this.restored = false;
+            this.go('halt', 0.3);
+          } else this.toLamp();
+        }
+        break;
+      }
+      case 'walk': {
+        if (!this.walk) {
+          // (a walk with nowhere to go cannot be: he stands, and goes back to his seat)
+          this.go('halt', 0.2);
+          break;
+        }
+        this.look.to = this.walk.then === 'reach' || this.walk.then === 'kick' ? lookLamp : null;
+        this.look.much = 0.5;
+        const to = this.walk.then;
+        if (!this.fright && run) {
+          if ((to === 'reach' || to === 'kick') && lampOn && this.restored) {
+            // the lamp came back on by itself before he got there: he stops and looks at it
+            this.restored = false;
+            this.walk.stopping = true;
+            this.walk.then = 'halt';
+          } else if (to === 'sitdown' && !lampOn && !this.broken) {
+            // it has gone out again behind him
+            this.walk.stopping = true;
+            this.walk.then = 'ponder';
+          }
+        }
+        if (this.advance(dt)) this.arrive();
+        break;
+      }
+      case 'halt': {
+        // He stands and looks at the lamp that has come back on, then goes back to his seat.
+        this.look.to = lookLamp;
+        this.look.much = 1;
+        if (!lampOn && run) this.go('ponder', 0.2);
+        else if (this.t > 1.3) this.back();
+        break;
+      }
+      case 'ponder': {
+        // On his feet, the lamp out again: he looks round at it over his shoulder, and then goes to it.
+        this.look.to = lookLamp;
+        this.look.much = 1;
+        once('hm', () => {
+          say(this.anger >= ENOUGH ? 'grunt' : 'sigh', 0.6, 0.25);
+          this.hooks.caption?.(Man.KICKS && this.anger >= ENOUGH ? 'Jo has had enough of that lamp.' : 'Again? Jo turns back to the lamp.');
+        });
+        if (lampOn && this.restored) {
+          this.restored = false;
+          this.go('halt', 0.2);
+        } else if (this.t > Math.min(this.wait, 1.6)) this.turnThen(() => this.toLamp(), Math.atan2(lamp.stand[0] - this.root.x, lamp.stand[1] - this.root.z));
+        break;
+      }
+      case 'turn': {
+        const c = this.clips.turn;
+        this.clipT += dt * this.turn.rate;
+        this.look.to = this.turn.look ?? null;
+        if (this.clipT >= (c.frames - 1) / c.fps) {
+          const e = this.clipEnd('turn');
+          this.rebase(e.x, e.z, e.yaw);
+          const then = this.turn.then;
+          this.turn = null;
+          then();
+        }
+        break;
+      }
+      case 'reach': {
+        // His arm goes up to the switch under the shade; a click; the lamp is on; his arm comes down.
+        this.look.to = lamp.switch;
+        this.look.much = 1;
+        const quick = 1 + 0.25 * Math.max(0, this.anger - 1);
+        const t = this.t * quick;
+        this.reachTo = lamp.switch;
+        this.reach = t < 0.75 ? smooth(t, 0.12, 0.62) : 1 - smooth(t, 0.9, 1.45);
+        if (t > 0.72) {
+          once('click', () => {
+            this.lampWas = true;
+            this.restored = false;
+            this.hooks.lamp?.(true);
+          });
+        }
+        if (t > 1.5) {
+          this.reach = 0;
+          this.back();
+        }
+        break;
+      }
+      case 'kick': {
+        const c = this.clips.kick;
+        this.clipT += dt * 1.08;
+        this.look.to = lamp.foot;
+        this.look.much = 0.7;
+        const meets = this.kickPlan.t;
+        if (this.clipT > meets - 0.45) once('effort', () => say('grunt', 0.55));
+        if (this.clipT > meets - 0.03) {
+          once('kick', () => {
+            this.broken = true;
+            this.hooks.kick?.();
+          });
+        }
+        if (this.clipT >= (c.frames - 1) / c.fps) {
+          const e = this.clipEnd('kick');
+          this.rebase(e.x, e.z, e.yaw);
+          this.go('fume', 0.3);
+        }
+        break;
+      }
+      case 'fume': {
+        this.look.to = [lamp.foot[0] + 0.7, 0.3, lamp.foot[2] + 0.6];
+        this.look.much = 1;
+        once('rage', () => say('rage', 0.55, 0.15));
+        if (this.t > 1.5) this.back();
+        break;
+      }
+      case 'sitdown': {
+        const c = this.clips.rise;
+        this.clipT += dt * 0.95;
+        this.look.to = null;
+        const all = (c.frames - 1) / c.fps;
+        // (the last of the way to exactly where his seat is, while he lowers himself)
+        const k = smooth(this.clipT / all, 0, 0.45);
+        if (this.sitFrom) {
+          this.root.x = this.sitFrom.x + (this.seat.x - this.sitFrom.x) * k;
+          this.root.z = this.sitFrom.z + (this.seat.z - this.sitFrom.z) * k;
+          this.root.yaw = this.sitFrom.yaw + angleTo(this.sitFrom.yaw, this.seat.yaw) * k;
+        }
+        if (this.clipT > all - 0.55) once('couch', () => say('couch_sit', 0.45));
+        if (this.clipT >= all) {
+          this.root = { ...this.seat };
+          this.sitFrom = null;
+          this.go('sit', 0.35);
+        }
+        break;
+      }
+      case 'heard': {
+        // On the couch, a scream behind him: he stares at where it came from, then looks round, then back to his
+        // programme. 'shrink': part of the way into his start, pulled back into the couch, held, and let go.
+        const A = this.alarm;
+        if (A?.way === 'shrink') this.clipT = Math.min(this.clipT + dt * 1.15, A.hold * ((this.clips.recoil.frames - 1) / this.clips.recoil.fps));
+        if (this.alarmLook(dt)) {
+          if (A?.way === 'stand') {
+            // (he gets up to see)
+            A.beats = this.lookRound(A.at, 0.9 + Math.random() * 0.9);
+            A.i = 0;
+            A.t = 0;
+            this.go('rise', 0.2);
+            say('couch', 0.4, 0.1);
+          } else {
+            if (A?.sigh) say('sigh', 0.4, 0.1);
+            this.alarm = null;
+            this.go('sit', A?.way === 'shrink' ? 0.9 : 0.5);
+          }
+        }
+        break;
+      }
+      case 'listen': {
+        // On his feet, a scream: he comes round toward it (part of the way, or all of it), looks, looks round, and
+        // goes back to what he was about: the lamp, if it is still out; else his seat.
+        const A = this.alarm;
+        if (A) {
+          // (the way he ends up facing is fixed once: that share of the turn to the sound)
+          A.face ??= this.root.yaw + angleTo(this.root.yaw, Math.atan2(A.at[0] - this.root.x, A.at[2] - this.root.z)) * A.turn;
+          const off = angleTo(this.root.yaw, A.face);
+          if (Math.abs(off) > 0.02) this.root.yaw += clamp(off, -dt * 3.2, dt * 3.2);
+        }
+        if (this.alarmLook(dt)) {
+          this.alarm = null;
+          if (!lampOn && !this.broken && run) this.go('ponder', 0.25);
+          else {
+            if (A?.sigh) say('sigh', 0.4, 0.1);
+            this.back();
+          }
+        }
+        break;
+      }
+      case 'recoil': {
+        const c = this.clips.recoil;
+        this.clipT += dt;
+        this.look.to = this.fright.at;
+        this.look.much = 1;
+        if (this.clipT >= (c.frames - 1) / c.fps) {
+          this.go('rise', 0.12);
+          say('couch', 0.45, 0.05);
+        }
+        break;
+      }
+      case 'scared': {
+        const c = this.clips.scared;
+        this.clipT += dt * 1.1;
+        this.look.to = this.fright.at;
+        this.look.much = 1;
+        // (his body comes round to her as he starts: his feet step to keep under him)
+        const want = Math.atan2(this.fright.at[0] - this.root.x, this.fright.at[2] - this.root.z);
+        if (this.clipT < 0.45) this.root.yaw += clamp(angleTo(this.root.yaw, want), -dt * 3, dt * 3);
+        if (this.clipT >= Math.min((c.frames - 1) / c.fps, 1.25)) {
+          const e = this.clipEnd('scared');
+          this.rebase(e.x, e.z, e.yaw);
+          this.flee();
+        }
+        break;
+      }
+      default:
+        break;
+    }
+    if (this.gone) return;
+    this.pose(dt);
+  }
+
+  /** She is there, where he can see her. */
+  startle(her) {
+    this.fright = { at: [her.x, 1.45, her.z] };
+    this.reach = 0;
+    // (pulled back into the couch at a scream already: his start goes on from there)
+    const shrunk = this.state === 'heard' && this.alarm?.way === 'shrink' ? this.clipT : 0;
+    this.alarm = null;
+    this.hooks.caption?.('Jo has seen her.');
+    // His voice (the cues are sound.js's): seated or half up, the gasp, the scream, and panic all the way out;
+    // on his feet already, the gasp, one sharp shout, and the panic.
+    this.voice = this.hooks.sound?.(['sit', 'wonder', 'rise', 'sitdown'].includes(this.state) ? 'jo_fright' : 'jo_shock', 1, 0.04);
+    this.hooks.flinch?.();
+    if (this.state === 'sit' || this.state === 'wonder' || this.state === 'heard') {
+      this.go('recoil', 0.12);
+      this.clipT = shrunk;
+    } else if (this.state === 'rise' || this.state === 'recoil') {
+      // (he goes on getting up, faster)
+    } else if (this.state === 'sitdown') {
+      // (he was lowering himself: he comes up again from where he had got to)
+      const c = this.clips.rise;
+      const at = (c.frames - 1) / c.fps - this.clipT;
+      this.root = { ...this.seat };
+      this.sitFrom = null;
+      this.go('rise', 0.15);
+      this.clipT = Math.max(0, at);
+    } else {
+      if (this.state === 'turn') {
+        const e = this.clipEnd('turn', this.clipT);
+        this.rebase(e.x, e.z, e.yaw);
+      }
+      this.turn = null;
+      this.walk = null;
+      this.go('scared', 0.14);
+    }
+  }
+  /**
+   * A scream he hears without seeing her face (main.js: the Scare pad with her out of his sight, or at the glass,
+   * which is behind him). `from`: { x, z, y } where it came from. He jolts, turns to it and stares, and looks round
+   * the room, uneasy: on the couch he stays sat ('stare'), pulls back into it ('shrink') or gets up ('stand'); on
+   * his feet he stops and comes round to it ('listen'). Never the way he took the one before. If he sees her while
+   * he looks, that is `startle`, from the sight check in `step`. True if he took it (not gone, not in a fright).
+   */
+  hear(from) {
+    if (!this.ready || this.gone || this.fright) return false;
+    const at = [from.x, from.y ?? 1.35, from.z];
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    this.heardN = (this.heardN ?? 0) + 1;
+    this.heardAt = typeof performance !== 'undefined' ? performance.now() : 0;
+    // (the jolt: how hard, and which shoulder comes up first)
+    this.jolt = { t: 0, size: rnd(0.75, 1.25), side: Math.random() < 0.5 ? -1 : 1, shudder: rnd(30, 44) };
+    this.hooks.flinch?.();
+    this.voice = this.hooks.sound?.('gasp', rnd(0.36, 0.56), rnd(0.02, 0.09));
+    const seatedNow = this.state === 'sit' || this.state === 'wonder' || (this.state === 'heard' && this.alarm?.way !== 'stand');
+    let way = 'listen';
+    if (this.state === 'kick') {
+      // (in the kick he cannot stop: the jolt, and the kick goes on)
+      return true;
+    }
+    if (seatedNow) {
+      const ways = ['stare', 'shrink', 'stand'].filter((w) => w !== Man.lastHeard);
+      way = ways[Math.floor(Math.random() * ways.length)];
+    }
+    Man.lastHeard = way;
+    this.alarm = { at, way, beats: [], i: 0, t: 0, n: this.heardN, turn: rnd(0.45, 1), hold: rnd(0.38, 0.62), sigh: Math.random() < 0.5 };
+    const A = this.alarm;
+    // what he looks at, and how long: first the sound, then about the room
+    if (way === 'stand') A.beats = [{ to: at, for: rnd(0.45, 0.9), over: 1.8, body: 0.5 }];
+    else A.beats = this.lookRound(at, way === 'listen' ? rnd(1.0, 1.7) : rnd(1.3, 2.4));
+    this.reach = 0;
+    if (seatedNow) {
+      const clip = this.state === 'heard' ? this.clipT : 0;
+      this.go('heard', way === 'shrink' ? 0.1 : 0.2);
+      this.clipT = way === 'shrink' ? Math.min(clip, 0.2) : 0;
+    } else if (this.state === 'rise') {
+      // (he was getting up already: he goes on, and stands and looks)
+      A.way = 'stand';
+      A.beats = [];
+    } else if (this.state === 'sitdown') {
+      // (he was lowering himself: up again from where he had got to)
+      const c = this.clips.rise;
+      const back = (c.frames - 1) / c.fps - this.clipT;
+      this.root = { ...this.seat };
+      this.sitFrom = null;
+      this.go('rise', 0.15);
+      this.clipT = Math.max(0, back);
+      A.way = 'stand';
+      A.beats = [];
+    } else {
+      if (this.state === 'turn') {
+        const e = this.clipEnd('turn', this.clipT);
+        this.rebase(e.x, e.z, e.yaw);
+      }
+      this.turn = null;
+      this.walk = null;
+      this.next = null;
+      this.go('listen', 0.22);
+    }
+    return true;
+  }
+  /** Where his eyes go after a sound: `at` for `stare` seconds, then two or three places about the room, and maybe back to it. */
+  lookRound(at, stare) {
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    const h = this.head ?? [this.root.x, 1.2, this.root.z];
+    const toward = Math.atan2(at[0] - h[0], at[2] - h[2]);
+    const beats = [{ to: at, for: stare, over: 1.8, body: 0.5 }];
+    let side = Math.random() < 0.5 ? -1 : 1;
+    const n = Math.random() < 0.5 ? 2 : 3;
+    for (let i = 0; i < n; i++) {
+      // (away from the sound, one side and then the other: the corners, the door, the dark over the couch)
+      const a = toward + side * rnd(0.7, 2.0);
+      const d = rnd(1.6, 3.0);
+      beats.push({ to: [h[0] + Math.sin(a) * d, rnd(0.7, 2.3), h[2] + Math.cos(a) * d], for: rnd(0.5, 1.15), over: 1.5, body: 0.35 });
+      side = -side;
+    }
+    if (Math.random() < 0.55) beats.push({ to: at, for: rnd(0.5, 1.0), over: 1.8, body: 0.45 });
+    return beats;
+  }
+  /** The look of the beat he is on; true when the last is over. */
+  alarmLook(dt) {
+    const A = this.alarm;
+    if (!A) return true;
+    A.t += dt;
+    while (A.i < A.beats.length && A.t >= A.beats[A.i].for) {
+      A.t -= A.beats[A.i].for;
+      A.i++;
+    }
+    const b = A.beats[A.i];
+    if (!b) return true;
+    this.look.to = b.to;
+    this.look.much = 1;
+    this.look.over = b.over;
+    this.look.body = b.body;
+    return false;
+  }
+  /** Out of the room, by the door, as fast as he walks. */
+  flee() {
+    const d = this.live.meta.door;
+    const dz = (d.az + d.bz) / 2;
+    this.anger = Math.max(this.anger, 3);
+    this.walk = { way: [...this.wayTo(d.ax - 0.35, dz).slice(0, -1), [d.ax - 0.35, dz], [d.ax + 0.9, dz]], speed: 0, dist: 0, then: 'gone', face: null, stopping: false, haste: 1.35 };
+    this.go('walk', 0.25);
+  }
+  /** Back to the couch: round on the spot first, if it is behind him. */
+  back() {
+    const u = this.up;
+    this.reach = 0;
+    this.turnThen(() => this.toCouch(), Math.atan2(u.x - this.root.x, u.z - this.root.z));
+  }
+  /** Turns round (the captured turn) if where he is to go is behind him, and then does what follows. */
+  turnThen(then, toYaw) {
+    const off = angleTo(this.root.yaw, toYaw);
+    if (Math.abs(off) < 1.9) return then();
+    const e = this.clips.turn.end;
+    // (The captured turn carries him a third of a metre on, the way he faced when he began it. Where that would
+    // take him off the open floor (at the lamp he faces the wall) he comes round on the spot instead, stepping.)
+    const c = Math.cos(this.root.yaw);
+    const sn = Math.sin(this.root.yaw);
+    const fl = this.live.floor;
+    const ends = [this.root.x + e.x * c + e.z * sn, this.root.z - e.x * sn + e.z * c];
+    if (fl && (fl.shut(ends[0], ends[1]) || fl.shut((ends[0] + this.root.x) / 2, (ends[1] + this.root.z) / 2))) {
+      this.next = { then, face: toYaw };
+      this.go('settle', 0.3);
+      return;
+    }
+    // (The capture turns one way: it is mirrored in time for the other? No: he turns the way it turns, a little
+    // more or less of it by how fast it is played against how he is turned while it plays.)
+    this.turn = { then, rate: 1.05 + 0.12 * Math.max(0, this.anger - 1), extra: angleTo(e.yaw, off), look: null };
+    this.go('turn', 0.28);
+  }
+  /** Where a one-off clip leaves him (its end, or where it has got to), in the room. */
+  clipEnd(name, t = null) {
+    const c = this.clips[name];
+    const e = c.end;
+    const k = t === null ? 1 : clamp(t / ((c.frames - 1) / c.fps), 0, 1);
+    const extra = name === 'turn' && this.turn ? this.turn.extra * k : 0;
+    // (his hips, over the floor, as the clip has them at that moment; his heading, the clip's own end's)
+    const p = this.wp[this.pelvis];
+    return { x: p[0], z: p[2], yaw: this.root.yaw + (e.yaw + extra) * k };
+  }
+  /** He is henceforth reckoned from here: where his feet are under him, and the way he faces. */
+  rebase(x, z, yaw) {
+    this.root.x = x;
+    this.root.z = z;
+    this.root.yaw = yaw;
+    this.root.y = this.seat.y;
+  }
+
+  /** A step along his way. True when he is there (and has stopped, if he was to stop). */
+  advance(dt) {
+    const W = this.walk;
+    const c = this.clips.walk;
+    const haste = W.haste ?? HASTE[Math.min(this.anger, HASTE.length - 1)];
+    // (a rebuilt Jo walks at his walk's own pace times the same haste, and runs from her at his run's)
+    const run = W.haste && this.clips.run;
+    const top = run ? this.clips.run.speed * Man.RUN_PACE : this.clips.run ? Math.min(c.speed * haste * Man.WALK_PACE, c.speed * Man.WALK_MOST) : c.speed * haste;
+    let [tx, tz] = W.way[0];
+    let dx = tx - this.root.x;
+    let dz = tz - this.root.z;
+    let far = Math.hypot(dx, dz);
+    // (he makes for a point of his way a hand's breadth on: farther on, he cut the corners of the furniture)
+    while (W.way.length > 1 && far < 0.16) {
+      W.way.shift();
+      [tx, tz] = W.way[0];
+      dx = tx - this.root.x;
+      dz = tz - this.root.z;
+      far = Math.hypot(dx, dz);
+    }
+    const last = W.way.length === 1;
+    // (he slows into the place he is going to, and for a tight corner)
+    const want = Math.atan2(dx, dz);
+    const off = angleTo(this.root.yaw, want);
+    // (running, he turns before he gets up speed: at a run's pace the same turn would swing him wide, off the floor)
+    let goal = top * (W.stopping ? 0 : 1) * (run ? clamp(1.25 - Math.abs(off) * Man.RUN_TURN, 0.25, 1) : clamp(1.25 - Math.abs(off) * 0.7, 0.35, 1));
+    if (last && W.then !== 'gone') goal = Math.min(goal, Math.max(0.25, far * 2.6));
+    W.speed += clamp(goal - W.speed, -dt * 3.2, dt * (run && Math.abs(off) < 0.35 ? Man.RUN_PUSH : 2.6));
+    this.root.yaw += clamp(off, -dt * 3.4, dt * 3.4) * (W.speed > 0.05 ? 1 : 0);
+    const move = W.speed * dt;
+    this.root.x += Math.sin(this.root.yaw) * move;
+    this.root.z += Math.cos(this.root.yaw) * move;
+    W.dist += move;
+    if (W.stopping) return W.speed < 0.06;
+    if (last && far < 0.07 + move) return true;
+    return false;
+  }
+  arrive() {
+    const W = this.walk;
+    const then = W.then;
+    if (then === 'gone') {
+      // (out of the door: nothing more is asked of him until the run starts over; his walk is kept as it was, so
+      // that anything that still asks for his pose finds one)
+      this.gone = true;
+      this.voice?.fade?.(1.6); // (his voice goes down the hall with him)
+      this.hooks.caption?.('Jo has left the room.');
+      return;
+    }
+    this.walk = null;
+    if (then === 'reach' || then === 'kick' || then === 'sitdown') {
+      this.next = { state: then, face: W.face };
+      this.go('settle', 0.3);
+      return;
+    }
+    this.go(then, 0.3);
+  }
+
+  // ---------------------------------------------------------------- his pose
+  /** A clip's pose at a time: every bone's own turn, and how his hips are moved (in their rest's axes). */
+  sample(name, t, loop = false) {
+    const c = this.clips[name];
+    const nb = this.nb;
+    let f = t * c.fps;
+    if (loop) f = ((f % c.frames) + c.frames) % c.frames;
+    else f = clamp(f, 0, c.frames - 1);
+    const i = Math.floor(f);
+    const k = f - i;
+    const a = (c.at + i) * nb * 4;
+    const b = (c.at + (loop ? (i + 1) % c.frames : Math.min(c.frames - 1, i + 1))) * nb * 4;
+    const Q = this.D.clip_q;
+    const q = new Float32Array(nb * 4);
+    for (let n = 0; n < nb; n++) {
+      const o = n * 4;
+      const s = Q[a + o] * Q[b + o] + Q[a + o + 1] * Q[b + o + 1] + Q[a + o + 2] * Q[b + o + 2] + Q[a + o + 3] * Q[b + o + 3] < 0 ? -1 : 1;
+      let x = Q[a + o] + (Q[b + o] * s - Q[a + o]) * k;
+      let y = Q[a + o + 1] + (Q[b + o + 1] * s - Q[a + o + 1]) * k;
+      let z = Q[a + o + 2] + (Q[b + o + 2] * s - Q[a + o + 2]) * k;
+      let w = Q[a + o + 3] + (Q[b + o + 3] * s - Q[a + o + 3]) * k;
+      const l = Math.hypot(x, y, z, w) || 1;
+      q[o] = x / l;
+      q[o + 1] = y / l;
+      q[o + 2] = z / l;
+      q[o + 3] = w / l;
+    }
+    const P = this.D.clip_p;
+    const pa = (c.at + i) * 3;
+    const pb = (c.at + (loop ? (i + 1) % c.frames : Math.min(c.frames - 1, i + 1))) * 3;
+    return { q, move: [P[pa] + (P[pb] - P[pa]) * k, P[pa + 1] + (P[pb + 1] - P[pa + 1]) * k, P[pa + 2] + (P[pb + 2] - P[pa + 2]) * k], frame: f };
+  }
+  /** Which of his feet a clip has on the floor at a frame (left, right). */
+  downAt(name, frame) {
+    const table = this.D[`${name}_down`];
+    if (!table) return [true, true];
+    const n = table.length / 2;
+    const i = clamp(Math.round(frame), 0, n - 1) % n;
+    return [table[i * 2] === 1, table[i * 2 + 1] === 1];
+  }
+
+  /** What he is doing, as a pose: bones' own turns, his hips' place and turn in the room, which feet are down. */
+  target(dt) {
+    const rootRot = qmul(qyaw(this.root.yaw), this.meta.root);
+    const rootPos = [this.root.x, this.root.y, this.root.z];
+    let s;
+    let down = [true, true];
+    const stand = () => this.sample('rise', 1e9);
+    switch (this.state) {
+      case 'sit':
+      case 'wonder':
+        this.sitT += dt;
+        s = this.sample('sit', this.sitT, true);
+        break;
+      case 'recoil':
+        s = this.sample('recoil', this.clipT);
+        break;
+      case 'heard':
+        // (stared or stood up from: seated as ever; pulled back: as far into his start as he has got)
+        if (this.alarm?.way === 'shrink') s = this.sample('recoil', this.clipT);
+        else {
+          this.sitT += dt;
+          s = this.sample('sit', this.sitT, true);
+        }
+        break;
+      case 'rise':
+        s = this.sample('rise', this.clipT);
+        break;
+      case 'sitdown': {
+        const c = this.clips.rise;
+        s = this.sample('rise', (c.frames - 1) / c.fps - this.clipT);
+        break;
+      }
+      case 'walk': {
+        if (this.clips.run) {
+          ({ s, down } = this.striding());
+          break;
+        }
+        const c = this.clips.walk;
+        // (How far he has gone says where in his stride he is, evenly: a stride of the capture to a stride of
+        // floor. Read off the capture's own table of how far its planted foot had gone, his stride stood still
+        // wherever both feet were down and then leapt on by frames at once: his hips jumped two centimetres. The
+        // foot that is down is held where it came down, below, so nothing is lost by the even reading.)
+        const n = c.frames;
+        const W = this.walk ?? { dist: 0, speed: 0 };
+        const f = ((((W.dist / c.stride) % 1) + 1) % 1) * n;
+        s = this.sample('walk', f / c.fps, true);
+        down = this.downAt('walk', f);
+        // (slow, he is nearly standing: the stride is taken out of him by how slow)
+        const slow = 1 - smooth(W.speed, 0.0, 0.45);
+        if (slow > 0.001) {
+          const st = stand();
+          for (let i = 0; i < s.q.length; i += 4) {
+            const m = qmix([s.q[i], s.q[i + 1], s.q[i + 2], s.q[i + 3]], [st.q[i], st.q[i + 1], st.q[i + 2], st.q[i + 3]], slow);
+            s.q.set(m, i);
+          }
+          s.move = mix3(s.move, this.standMove(), slow);
+          if (slow > 0.6) down = [true, true];
+        }
+        break;
+      }
+      case 'turn':
+        s = this.sample('turn', this.clipT);
+        down = this.downAt('turn', s.frame);
+        break;
+      case 'kick':
+        s = this.sample('kick', this.clipT);
+        down = this.downAt('kick', s.frame);
+        break;
+      case 'scared':
+        s = this.sample('scared', this.clipT);
+        down = this.downAt('scared', s.frame);
+        break;
+      default:
+        s = stand();
+        s.move = this.standMove();
+        break;
+    }
+    // his hips in the room
+    const P = this.pelvis;
+    let pr = rootRot;
+    let pp = rootPos;
+    const chain = [];
+    for (let p = this.parents[P]; p >= 0; p = this.parents[p]) chain.unshift(p);
+    for (const n of chain) {
+      pp = add(pp, qrot(pr, this.restT[n]));
+      pr = qmul(qmul(pr, this.restQ[n]), [s.q[n * 4], s.q[n * 4 + 1], s.q[n * 4 + 2], s.q[n * 4 + 3]]);
+    }
+    const base = qmul(pr, this.restQ[P]);
+    let at = add(add(pp, qrot(pr, this.restT[P])), qrot(base, s.move));
+    let rot = qmul(base, [s.q[P * 4], s.q[P * 4 + 1], s.q[P * 4 + 2], s.q[P * 4 + 3]]);
+    // (the captured turn, turned a little more or less than it was captured, so that he ends facing where he is going)
+    if (this.state === 'turn' && this.turn?.extra) {
+      const c = this.clips.turn;
+      const k = smooth(this.clipT / ((c.frames - 1) / c.fps), 0.15, 0.85);
+      const add_ = qyaw(this.turn.extra * k);
+      const rel = sub(at, rootPos);
+      at = add(rootPos, qrot(add_, rel));
+      rot = qmul(add_, rot);
+    }
+    return { q: s.q, pp: at, pr: rot, down };
+  }
+  /** How his hips are moved when he stands (in their rest's axes): over his feet. */
+  standMove() {
+    if (!this.standAt) {
+      const c = this.clips.rise;
+      const e = this.sample('rise', 1e9);
+      // (the end of getting up has his hips forward of the seat: taken back to over where he is reckoned from)
+      this.standAt = sub(e.move, this.axisOf(this.pelvis, [c.end.x, 0, c.end.z]));
+    }
+    return this.standAt;
+  }
+
+  /**
+   * The walk and the run (a rebuilt Jo has both): where he is in his stride goes on by how far he has gone, one
+   * stride of floor to a stride of the clip, the stride's length the walk's or the run's by how fast he goes, both
+   * clips read at the same moment of the stride (from his left heel coming down), blended by speed. Slow, he is
+   * nearly standing, as before.
+   */
+  striding() {
+    const W = this.walk ?? { dist: 0, speed: 0 };
+    const cw = this.clips.walk;
+    const cr = this.clips.run;
+    if (!this.strikeAt) {
+      // (where in each clip his left heel comes down, as a share of the stride)
+      const at = (name, n) => {
+        for (let i = 0; i < n; i++) if (this.downAt(name, i)[0] && !this.downAt(name, (i + n - 1) % n)[0]) return i / n;
+        return 0;
+      };
+      this.strikeAt = { walk: at('walk', cw.frames), run: at('run', cr.frames) };
+    }
+    // (only running from her: an angry walk to the lamp stays a walk)
+    const k = W.haste ? smooth(W.speed, Man.RUN_FROM, Man.RUN_AT) : 0;
+    const stride = cw.stride + (cr.stride - cw.stride) * k;
+    if (W.phase === undefined) W.phase = (W.dist ?? 0) / cw.stride;
+    W.phase += (W.dist - (W.phaseDist ?? W.dist)) / stride;
+    W.phaseDist = W.dist;
+    const u = ((W.phase % 1) + 1) % 1;
+    const fw = ((u + this.strikeAt.walk) % 1) * cw.frames;
+    const fr = ((u + this.strikeAt.run) % 1) * cr.frames;
+    const s = this.sample('walk', fw / cw.fps, true);
+    let down = this.downAt('walk', fw);
+    if (k > 0.001) {
+      const r = this.sample('run', fr / cr.fps, true);
+      for (let i = 0; i < s.q.length; i += 4) s.q.set(qmix([s.q[i], s.q[i + 1], s.q[i + 2], s.q[i + 3]], [r.q[i], r.q[i + 1], r.q[i + 2], r.q[i + 3]], k), i);
+      s.move = mix3(s.move, r.move, k);
+      if (k > 0.5) down = this.downAt('run', fr);
+    }
+    const slow = 1 - smooth(W.speed, 0.0, 0.45);
+    if (slow > 0.001) {
+      const st = this.sample('rise', 1e9);
+      for (let i = 0; i < s.q.length; i += 4) s.q.set(qmix([s.q[i], s.q[i + 1], s.q[i + 2], s.q[i + 3]], [st.q[i], st.q[i + 1], st.q[i + 2], st.q[i + 3]], slow), i);
+      s.move = mix3(s.move, this.standMove(), slow);
+      if (slow > 0.6) down = [true, true];
+    }
+    this.running = k;
+    return { s, down };
+  }
+
+  /** His bones for this moment, into the picture live.js skins him from. */
+  pose(dt) {
+    if (!this.meta || this.gone) return;
+    const nb = this.nb;
+    // 'settle': on his feet where he has arrived, he comes round to face what he has come for, and then does it.
+    if (this.state === 'settle') {
+      const off = angleTo(this.root.yaw, this.next.face ?? this.root.yaw);
+      this.root.yaw += clamp(off, -dt * 2.6, dt * 2.6);
+      if (Math.abs(off) < 0.05 && this.t > 0.3 && !this.legs.some((l) => l.step)) {
+        const n = this.next;
+        this.next = null;
+        if (n.then) n.then();
+        else {
+          if (n.state === 'sitdown') this.sitFrom = { ...this.root };
+          this.go(n.state, n.state === 'sitdown' ? 0.3 : 0.22);
+        }
+      }
+    }
+    const T = this.target(dt);
+    // from what he was doing into what he is doing
+    this.blend = Math.min(1, this.blend + dt / Math.max(0.01, this.blendFor));
+    const k = this.from ? smooth(this.blend) : 1;
+    let q = T.q;
+    let pp = T.pp;
+    let pr = T.pr;
+    if (k < 1) {
+      const F = this.from;
+      q = new Float32Array(nb * 4);
+      for (let i = 0; i < nb * 4; i += 4) q.set(qmix([F.q[i], F.q[i + 1], F.q[i + 2], F.q[i + 3]], [T.q[i], T.q[i + 1], T.q[i + 2], T.q[i + 3]], k), i);
+      pp = mix3(F.pp, T.pp, k);
+      pr = qmix(F.pr, T.pr, k);
+    } else this.from = null;
+    this.cur = { q, pp, pr };
+
+    // every bone in the room
+    const rootRot = qmul(qyaw(this.root.yaw), this.meta.root);
+    const rootPos = [this.root.x, this.root.y, this.root.z];
+    const wp = this.wp;
+    const wr = this.wr;
+    for (let n = 0; n < nb; n++) {
+      if (n === this.pelvis) {
+        wp[n] = [...pp];
+        wr[n] = [...pr];
+        continue;
+      }
+      const p = this.parents[n];
+      const prt = p < 0 ? rootRot : wr[p];
+      const ppos = p < 0 ? rootPos : wp[p];
+      wp[n] = add(ppos, qrot(prt, this.restT[n]));
+      wr[n] = qmul(qmul(prt, this.restQ[n]), [q[n * 4], q[n * 4 + 1], q[n * 4 + 2], q[n * 4 + 3]]);
+    }
+    this.looking(dt);
+    this.jolting(dt);
+    this.reaching();
+    this.feet(dt, T.down);
+    this.breathing();
+
+    // to the picture
+    const out = this.drawn.boneData;
+    const IB = this.D.inv_bind;
+    for (let n = 0; n < nb; n++) {
+      const [x, y, z, w] = wr[n];
+      // the bone in the room, as a matrix
+      const r00 = 1 - 2 * (y * y + z * z), r01 = 2 * (x * y - z * w), r02 = 2 * (x * z + y * w);
+      const r10 = 2 * (x * y + z * w), r11 = 1 - 2 * (x * x + z * z), r12 = 2 * (y * z - x * w);
+      const r20 = 2 * (x * z - y * w), r21 = 2 * (y * z + x * w), r22 = 1 - 2 * (x * x + y * y);
+      const o = n * 12;
+      const b = n * 16;
+      for (let c = 0; c < 4; c++) {
+        const b0 = IB[o + c], b1 = IB[o + 4 + c], b2 = IB[o + 8 + c];
+        out[b + c * 4] = r00 * b0 + r01 * b1 + r02 * b2 + (c === 3 ? wp[n][0] : 0);
+        out[b + c * 4 + 1] = r10 * b0 + r11 * b1 + r12 * b2 + (c === 3 ? wp[n][1] : 0);
+        out[b + c * 4 + 2] = r20 * b0 + r21 * b1 + r22 * b2 + (c === 3 ? wp[n][2] : 0);
+        out[b + c * 4 + 3] = c === 3 ? 1 : 0;
+      }
+    }
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.drawn.bones);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, nb, gl.RGBA, gl.FLOAT, out);
+    const c = wp[this.B.spine_02 ?? this.pelvis];
+    this.drawn.centre = [c[0], c[1], c[2]];
+    const hf = qrot(wr[this.B.head], this.headAxis ?? (this.headAxis = this.axisOf(this.B.head, [0, 0, 1])));
+    this.headYaw = Math.atan2(hf[0], hf[2]);
+    if (dt > 0) this.record(dt);
+  }
+  /** A direction of his own space (he faces +z, up is y), in a bone's own axes at rest. */
+  axisOf(bone, dir) {
+    // the bone's turn at rest, in his own space
+    let r = this.meta.root;
+    const chain = [];
+    for (let p = bone; p >= 0; p = this.parents[p]) chain.unshift(p);
+    for (const n of chain) r = qmul(r, this.restQ[n]);
+    return qrot([-r[0], -r[1], -r[2], r[3]], dir);
+  }
+  /** Where a bone's head is at rest in his own space (feet on the floor at y = 0). */
+  restAt(bone) {
+    let p = [0, 0, 0];
+    let r = this.meta.root;
+    const chain = [];
+    for (let b = bone; b >= 0; b = this.parents[b]) chain.unshift(b);
+    for (const n of chain) {
+      p = add(p, qrot(r, this.restT[n]));
+      r = qmul(r, this.restQ[n]);
+    }
+    return p;
+  }
+  /** Turns a bone, and everything that hangs on it, about the bone's own place. */
+  turnAt(n, q) {
+    const at = this.wp[n];
+    this.wr[n] = qnorm(qmul(q, this.wr[n]));
+    for (const d of this.below[n]) {
+      this.wr[d] = qnorm(qmul(q, this.wr[d]));
+      this.wp[d] = add(at, qrot(q, sub(this.wp[d], at)));
+    }
+  }
+
+  /** His head and chest go to what he looks at: head first and most, his chest a few frames after and less. */
+  looking(dt) {
+    const L = this.look;
+    const B = this.B;
+    const chestQ = this.wr[B.spine_03 ?? this.pelvis];
+    const fwd = qrot(chestQ, this.chestAxis ?? (this.chestAxis = this.axisOf(B.spine_03 ?? this.pelvis, [0, 0, 1])));
+    const chestYaw = Math.atan2(fwd[0], fwd[2]);
+    this.chestFacing = chestYaw;
+    let yaw = 0;
+    let pitch = 0;
+    if (L.to) {
+      const h = this.wp[B.head];
+      const d = sub(L.to, h);
+      // (`over`: seen from behind, a look of twenty degrees is no look at all: seated, he turns farther than his
+      // eyes need, as a man does who wants to know what a lamp is playing at)
+      yaw = clamp(angleTo(chestYaw, Math.atan2(d[0], d[2])) * (L.over ?? 1), -1.9, 1.9) * (L.much || 1);
+      pitch = clamp(Math.atan2(d[1], Math.hypot(d[0], d[2])) * (L.over ?? 1), -0.6, 0.5) * (L.much || 1);
+    }
+    const y = dt > 0 ? L.yaw.step(dt, yaw) : L.yaw.x;
+    const p = dt > 0 ? L.pitch.step(dt, pitch) : L.pitch.x;
+    // (his chest follows his head a tenth of a second behind, and takes more of the turn the farther it is)
+    if (dt > 0) L.chest += (y - L.chest) * (1 - Math.exp(-dt / 0.11));
+    const body = L.chest * ((L.body ?? 0.22) + 0.2 * smooth(Math.abs(L.chest), 0.6, 1.6));
+    this.chestFacing = chestYaw + body;
+    if (Math.abs(y) < 1e-4 && Math.abs(p) < 1e-4 && Math.abs(body) < 1e-4) return;
+    const up = [0, 1, 0];
+    if (B.spine_02 !== undefined) this.turnAt(B.spine_02, qaxis(up, body * 0.5));
+    if (B.spine_03 !== undefined) this.turnAt(B.spine_03, qaxis(up, body * 0.5));
+    const rest = y - body;
+    const side = unit(cross(up, [Math.sin(chestYaw + y), 0, Math.cos(chestYaw + y)]));
+    if (B.neck_01 !== undefined) this.turnAt(B.neck_01, qmul(qaxis(up, rest * 0.4), qaxis(side, -p * 0.35)));
+    this.turnAt(B.head, qmul(qaxis(up, rest * 0.6), qaxis(side, -p * 0.65)));
+  }
+
+  /**
+   * The jolt at a scream: his chest snaps back and his head ducks in 60 ms, one shoulder first, and it lets go
+   * over half a second with a shudder in it. On top of whatever he is doing.
+   */
+  jolting(dt) {
+    const J = this.jolt;
+    const B = this.B;
+    if (!J || B.spine_03 === undefined) return;
+    if (dt > 0) J.t += dt;
+    const t = J.t;
+    if (t > 1.4) {
+      this.jolt = null;
+      return;
+    }
+    const k = J.size * (t < 0.06 ? smooth(t / 0.06) : Math.exp(-(t - 0.06) / 0.24) * (1 + 0.22 * Math.sin((t - 0.06) * J.shudder)));
+    const f = this.chestFacing ?? this.root.yaw;
+    const up = [0, 1, 0];
+    const side = [Math.cos(f), 0, -Math.sin(f)];
+    if (B.spine_02 !== undefined) this.turnAt(B.spine_02, qaxis(side, -0.07 * k));
+    this.turnAt(B.spine_03, qmul(qaxis(side, -0.06 * k), qaxis(up, 0.05 * J.side * k)));
+    if (B.neck_01 !== undefined) this.turnAt(B.neck_01, qaxis(side, 0.05 * k));
+    this.turnAt(B.head, qaxis(side, 0.08 * k));
+    // (his shoulders come up)
+    for (const s of ['l', 'r']) {
+      const c = B[`clavicle_${s}`];
+      if (c === undefined) continue;
+      const out = sub(this.wp[B[`upperarm_${s}`]], this.wp[c]);
+      const lift = unit(cross(out, up));
+      // (a turn about out × up takes the shoulder's end up, on either side)
+      this.turnAt(c, qaxis(lift, 0.12 * k * (J.side === (s === 'l' ? 1 : -1) ? 1.2 : 0.8)));
+    }
+  }
+  /** An arm up to something (the lamp's switch): the nearer arm, by how far the reach has got. */
+  reaching() {
+    if (this.reach <= 0.001 || !this.reachTo) return;
+    const B = this.B;
+    const to = this.reachTo;
+    const sides = ['l', 'r'].map((s) => ({ s, d: len(sub(this.wp[B[`upperarm_${s}`]], to)) }));
+    const s = sides[0].d < sides[1].d ? 'l' : 'r';
+    const up = B[`upperarm_${s}`];
+    const low = B[`lowerarm_${s}`];
+    const hand = B[`hand_${s}`];
+    const w = this.reach;
+    // (he leans to it a little from the hips up)
+    const lean = unit(cross([0, 1, 0], [to[0] - this.wp[this.pelvis][0], 0, to[2] - this.wp[this.pelvis][2]]));
+    if (B.spine_01 !== undefined) this.turnAt(B.spine_01, qaxis(lean, 0.16 * w));
+    const root = this.wp[up];
+    const l1 = len(sub(this.wp[low], root));
+    const l2 = len(sub(this.wp[hand], this.wp[low]));
+    const aim = mix3(this.wp[hand], to, w);
+    const reachable = add(root, mul(unit(sub(aim, root)), Math.min(len(sub(aim, root)), (l1 + l2) * 0.985)));
+    // (his elbow out and down from the line, as an arm lifts)
+    const bend = add(this.wp[low], [s === 'l' ? 0.1 : -0.1, -0.25, 0]);
+    const { mid, end } = twoBone(root, reachable, bend, l1, l2);
+    this.turnAt(up, between(sub(this.wp[low], root), sub(mid, root)));
+    this.turnAt(low, between(sub(this.wp[hand], this.wp[low]), sub(end, this.wp[low])));
+  }
+
+  /** A foot that is down stays where it came down; one that is left far from where it should be steps there. */
+  feet(dt, down) {
+    const floor = this.root.y + this.meta.footHeight;
+    const seated = this.state === 'sit' || this.state === 'wonder' || this.state === 'recoil' || this.state === 'heard';
+    for (let i = 0; i < 2; i++) {
+      const leg = this.legs[i];
+      const fk = this.wp[leg.foot];
+      const footRot = [...this.wr[leg.foot]];
+      const isDown = down[i];
+      // a step sound when a foot comes down on its way somewhere
+      if (isDown && !leg.down && dt > 0 && !seated && (this.state === 'walk' || this.state === 'turn')) this.hooks.sound?.(`step_${'abc'[Math.floor(Math.random() * 3)]}`, 0.16 + 0.07 * Math.min(3, this.anger) + (this.walk?.haste ? 0.08 : 0));
+      leg.down = isDown;
+      if (isDown) {
+        if (this.pivoting && !leg.step) {
+          // (a rebuilt Jo: what stays where it came down is the part of the foot on the floor, the heel and then the
+          // ball once the heel is up, and the ankle rolls over it as the capture rolls it)
+          const heel = add(fk, qrot(footRot, leg.heel ?? (leg.heel = this.axisOf(leg.foot, [0, -this.meta.footHeight, -Man.HEEL_BACK]))));
+          const ball = this.wp[leg.ball];
+          const ballFloor = this.root.y + (leg.ballY ?? (leg.ballY = this.restAt(leg.ball)[1]));
+          const onBall = ball[1] - ballFloor < heel[1] - this.root.y;
+          const P = onBall ? ball : heel;
+          if (!leg.pivot) {
+            leg.pivot = [P[0], onBall ? ballFloor : this.root.y, P[2]];
+            leg.on = onBall;
+          } else if (leg.on !== onBall) {
+            leg.pivot = add(leg.pivot, sub(P, leg.on ? ball : heel));
+            leg.on = onBall;
+          }
+          leg.lock = add(fk, sub(leg.pivot, P));
+        } else if (!leg.lock) leg.lock = [fk[0], Math.min(fk[1], floor + 0.02), fk[2]];
+        // (held from the moment it is down, wholly: eased in, it went on with the capture's foot for a few frames
+        // and then came back to where it had landed)
+        leg.w = 1;
+        // (left behind by more than a short step while he stands: it steps to where it should be)
+        const off = Math.hypot(fk[0] - leg.lock[0], fk[2] - leg.lock[2]);
+        const other = this.legs[1 - i];
+        if (!leg.step && !other.step && off > (this.state === 'walk' ? 0.3 : 0.11) && dt > 0) {
+          leg.step = { from: [...leg.lock], t: 0, over: 0.26 };
+          leg.pivot = null;
+        }
+      } else {
+        leg.w = Math.max(0, leg.w - dt / 0.1);
+        if (leg.w <= 0) leg.lock = null;
+        leg.step = null;
+        leg.pivot = null;
+      }
+      if (leg.step && leg.lock) {
+        const st = leg.step;
+        st.t += dt / st.over;
+        const u = smooth(st.t);
+        leg.lock = [st.from[0] + (fk[0] - st.from[0]) * u, floor + 0.055 * Math.sin(Math.PI * clamp(st.t, 0, 1)), st.from[2] + (fk[2] - st.from[2]) * u];
+        if (st.t >= 1) {
+          leg.lock = [fk[0], floor, fk[2]];
+          leg.step = null;
+          if (dt > 0 && !seated) this.hooks.sound?.(`step_${'abc'[Math.floor(Math.random() * 3)]}`, 0.14);
+        }
+      }
+      if (!leg.lock || leg.w <= 0.001) continue;
+      // two bones to where the foot is held
+      const hip = this.wp[leg.thigh];
+      const knee = this.wp[leg.calf];
+      const l1 = len(sub(knee, hip));
+      const l2 = len(sub(fk, knee));
+      const want = mix3(fk, leg.lock, leg.w);
+      const reach = sub(want, hip);
+      // (a rebuilt Jo's knee may come nearly straight, as a walking man's does: held to 0.995 of the leg it never
+      // came straighter than 11 degrees, a crouch in every step)
+      const aim = add(hip, mul(unit(reach), Math.min(len(reach), (l1 + l2) * (this.pivoting ? 0.9995 : 0.995))));
+      const { mid, end } = twoBone(hip, aim, knee, l1, l2);
+      this.turnAt(leg.thigh, between(sub(knee, hip), sub(mid, hip)));
+      this.turnAt(leg.calf, between(sub(this.wp[leg.foot], this.wp[leg.calf]), sub(end, this.wp[leg.calf])));
+      // (the foot itself keeps the way it lay)
+      const now = this.wr[leg.foot];
+      this.turnAt(leg.foot, qmul(footRot, [-now[0], -now[1], -now[2], now[3]]));
+    }
+  }
+  /** He breathes: a little, in his chest, always; harder when he is angry. */
+  breathing() {
+    const B = this.B;
+    if (B.spine_03 === undefined || this.state === 'sit' || this.state === 'wonder' || this.state === 'heard') return;
+    const hard = this.state === 'fume' ? 1 : 0.25 + 0.2 * Math.min(3, this.anger);
+    const a = Math.sin(this.breath * (this.state === 'fume' ? 7.5 : 3.1)) * 0.012 * hard;
+    const side = qrot(this.wr[B.spine_03], this.sideAxis ?? (this.sideAxis = this.axisOf(B.spine_03, [1, 0, 0])));
+    this.turnAt(B.spine_03, qaxis(unit(side), a));
+  }
+
+  // ---------------------------------------------------------------- for the page
+  /** His outline from the lamp and from the television, for his shadow on the room. After live.maps(). */
+  maps(lampOn) {
+    const live = this.live;
+    const gl = this.gl;
+    const J = this.drawn;
+    const L = live.meta.lamp.at;
+    const T = live.meta.tv.at;
+    // what bounds him: his head, his hips, his hands and his feet, with room about each
+    const pts = [];
+    for (const b of [this.B.head, this.pelvis, this.legs[0].foot, this.legs[1].foot, this.B.hand_l, this.B.hand_r]) {
+      const p = b === undefined ? null : this.wp[b];
+      if (!p) continue;
+      for (const [x, y, z] of Man.ABOUT) pts.push([p[0] + x * 0.3, p[1] + y * 0.3, p[2] + z * 0.3]);
+    }
+    if (!pts.length) pts.push([J.centre[0], J.centre[1] - 0.1, J.centre[2]]);
+    this.castL = live.castFrame(L, pts);
+    this.castT = live.castFrame([T[0], T[1], T[2] - 0.45], pts);
+    // (his outline, and how near the light he is in it: kept as the greater of what is drawn)
+    const pr = live.prog.cast;
+    gl.disable(gl.DEPTH_TEST);
+    gl.colorMask(true, true, true, true);
+    gl.enable(gl.BLEND);
+    gl.blendEquation(gl.MAX);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.useProgram(pr.p);
+    gl.uniformMatrix4fv(pr.u.uPlace, false, Man.IDENTITY);
+    gl.uniform3fv(pr.u.uBoxLo, J.meta.box.lo);
+    gl.uniform3fv(pr.u.uBoxHi, J.meta.box.hi);
+    gl.uniform3f(pr.u.uLagHair, 0, 0, 0);
+    gl.uniform3f(pr.u.uLagGown, 0, 0, 0);
+    if (pr.u.uDQ) gl.uniform1f(pr.u.uDQ, J.meta.dqs ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, J.bones);
+    gl.uniform1i(pr.u.uBones, 0);
+    for (const [mask, frame, on] of [[this.lampMask, this.castL, lampOn], [this.tvMask, this.castT, true]]) {
+      if (!on) continue;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, mask.f);
+      gl.viewport(0, 0, live.maskSize, live.maskSize);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniformMatrix4fv(pr.u.uVP, false, frame.vp);
+      gl.uniform3fv(pr.u.uCastFrom, frame.at);
+      gl.uniform2f(pr.u.uCastRange, frame.mid - frame.span / 2, 1 / frame.span);
+      for (const part of J.parts) {
+        gl.bindVertexArray(part.vao);
+        gl.drawElements(gl.TRIANGLES, part.count, part.type, 0);
+      }
+      gl.bindTexture(gl.TEXTURE_2D, mask.t);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.bindTexture(gl.TEXTURE_2D, J.bones);
+    }
+    if (pr.u.uDQ) gl.uniform1f(pr.u.uDQ, 0);
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+  /** What the room's shader is told, so that it takes his shadow. `unit`: the first texture unit that is free. */
+  roomUniforms(pr, unit, show) {
+    const gl = this.gl;
+    const live = this.live;
+    const bind = (name, t) => {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.uniform1i(pr.u[name], unit++);
+    };
+    bind('uJoLamp', this.lampMask.t);
+    bind('uJoTv', this.tvMask.t);
+    // (No shadow on the room until it is known where the lights' straight light is in it: live.js, `seenOf`.)
+    const seen = !!live.seen?.get(live.pictures.depth16);
+    if (!show || !this.castL) {
+      gl.uniform4f(pr.u.uJoL, 1, 0, 0, 0);
+      gl.uniform4f(pr.u.uJoT, 1, 0, 0, 0);
+      gl.uniform4f(pr.u.uJoFoot0, 0, 0, 0, 0);
+      gl.uniform4f(pr.u.uJoFoot1, 0, 0, 0, 0);
+      gl.uniform4f(pr.u.uJoUnder, 0, 0, 0, 0);
+      return unit;
+    }
+    gl.uniformMatrix4fv(pr.u.uJoLampVP, false, this.castL.vp);
+    gl.uniformMatrix4fv(pr.u.uJoTvVP, false, this.castT.vp);
+    // (from each light: how far the middle of him is, how deep he is, texels of his outline's map across a slope of one, how much his shadow takes)
+    gl.uniform4f(pr.u.uJoL, this.castL.mid, this.castL.span, this.castL.perSlope, seen ? Man.LAMP_TAKES : 0);
+    gl.uniform4f(pr.u.uJoT, this.castT.mid, this.castT.span, this.castT.perSlope, seen ? Man.TV_TAKES : 0);
+    // (his feet on the boards, when he is on them; seated, his feet are under the couch's edge from here)
+    const fh = this.root.y + this.meta.footHeight;
+    const foot = (i) => {
+      const f = this.wp[this.legs[i].foot];
+      return [f[0], 0, f[2] + 0.05, clamp(1 - (f[1] - fh - 0.02) / 0.07, 0, 1) * Man.FOOT_DARK];
+    };
+    gl.uniform4fv(pr.u.uJoFoot0, foot(0));
+    gl.uniform4fv(pr.u.uJoFoot1, foot(1));
+    const p = this.wp[this.pelvis];
+    gl.uniform4f(pr.u.uJoUnder, p[0], 0, p[2], Man.UNDER_DARK * clamp((p[1] - 0.7) / 0.2, 0, 1));
+    return unit;
+  }
+
+  /** What he has been doing, moment by moment (for measuring him): the last minute of it. */
+  record(dt) {
+    const f = (i) => [...this.wp[this.legs[i].foot]];
+    this.clock = (this.clock ?? 0) + dt;
+    this.trace.push({ t: this.clock, state: this.state, pelvis: [...this.wp[this.pelvis]], l: f(0), r: f(1), down: this.legs.map((l) => l.down && !l.step), head: this.headYaw, chest: this.chestFacing, root: [this.root.x, this.root.z, this.root.yaw], anger: this.anger });
+    const keep = this.traceMax ?? 4000;
+    if (this.trace.length > keep) this.trace.splice(0, this.trace.length - keep);
+  }
+}
+Man.IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+Man.LAMP_STAND = [2.2, 0.83];   // where he stands by the lamp (x, z): at arm's length from its switch, the television's side of it
+// (The kick: false, and he goes on switching the lamp on. scripts/proof/17-jo-room.mjs shows he stays in the room through it.)
+Man.KICKS = true;
+Man.LAMP_FALLS = [0.777, 0.629];      // the way the lamp goes over (x, z), as it was rendered going over
+// (How wide the lights are is the room's: Live.LAMP_WIDE, SHADE_WIDE, TV_WIDE.)
+Man.LAMP_TAKES = 1.0;     // how much of the lamp's straight light his shadow takes away at its darkest
+Man.TV_TAKES = 0.9;
+Man.ABOUT = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+Man.FOOT_DARK = 0.6;
+// (A rebuilt Jo, with a run: scripts/proof/26-jo-rebuild.py.)
+Man.ASSET = null;       // which of his packed numbers to load (null: ./assets/live/jo-next.js, or jo.js with ?jobody=old)
+Man.WALK_PACE = 1.0;    // his walk's pace against the captured walk's (times HASTE; the capture is a brisk walk, 1.95 m/s)
+Man.WALK_MOST = 0.97;   // and never faster than this share of it: faster than that, a walk is a race
+Man.RUN_PACE = 1.0;     // fleeing, his run's pace against the captured run's
+Man.RUN_PUSH = 4.2;     // how fast he gets up to it (m/s each second), once he faces the way he runs (turning: 2.6, as walking)
+Man.RUN_TURN = 1.2;     // running, how much a turn still to make holds his speed back (walking: 0.7)
+Man.RUN_FROM = 1.7;     // from this speed (m/s) his walk turns into his run,
+Man.RUN_AT = 2.6;       // and from this it is all run
+Man.HEEL_BACK = 0.045;  // how far behind his ankle his heel meets the floor (m)
+Man.UNDER_DARK = 0.3;
