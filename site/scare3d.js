@@ -524,6 +524,7 @@ export const SCARE_CLIP = {
     rewind: 0.08,           // OUT: rewound fast to this share of what was heard
     ceiling: -3,            // no sample over this (dBFS)
     truePeak: -2.2,         // and no true peak over this (dBTP, 4x over-sampled; the limit is -1.5)
+    lead: 1,                // frames from the clip's first frame (the picture as it was) to its sound's start: on the first frame that shows anything new
     fade: 0.0015,           // a jump in it, faded out and in over this (seconds): a stutter, not a click
     tearDrop: 0.5,          // how often a tear's sound is a dropout (else a stutter)
   },
@@ -1847,7 +1848,8 @@ export class Scare3D {
     const P = this.pose ?? { roll: 0, yaw: 0, pitch: 0 };
     this.ticks++;
     // (she leaves first (`leaveAt`), then is gone until the hit)
-    const lv = armed && this.leave && raw < this.leave.len ? raw / this.leave.len : null;
+    // (`raw` may be a little under 0: a frame's time is when it began, which may be before the tap that began this)
+    const lv = armed && this.leave && raw < this.leave.len ? clamp(raw / this.leave.len, 0, 1) : null;
     this.hidden = armed && lv === null;
     this.leaving = lv !== null ? this.leave.kind : null;
     if (armed && raw >= hunt.cueAt)
@@ -2007,6 +2009,7 @@ export class Scare3D {
    * stands does not change. `u`: 0..1 through it.
    */
   leaveAt(u) {
+    u = clamp(u, 0, 1);
     const h = this.her();
     const { live, front } = h;
     const Lv = this.leave;

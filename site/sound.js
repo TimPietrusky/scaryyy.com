@@ -630,12 +630,16 @@ export class Sound {
     const drops = [];
     let was = null;
     let chunk = null;
-    for (let k = 0; k < plan.outEnd; k++) {
-      const x0 = plan.d[k];
-      const x1 = plan.d[k + 1];
+    // (the clip's first frame is the picture as it was, nothing new in it yet: its sound comes `lead` frames in, on
+    // the first frame that is (the trailer's measure: the scream had led it by 1.3-1.4 frames). The cut stays on the
+    // frame she is gone.)
+    const lead = Math.max(0, Math.round(S.lead ?? 0));
+    for (let k = lead; k < plan.outEnd; k++) {
+      const x0 = plan.d[k - lead];
+      const x1 = plan.d[k - lead + 1];
       let a0 = plan.audioAt(x0);
       let a1 = x1 === x0 ? a0 + (plan.audioAt(x0 + 1) - a0) : plan.audioAt(x1);
-      const tear = plan.tears.find((q) => q[0] === k);
+      const tear = plan.tears.find((q) => q[0] === k - lead);
       const i0 = Math.round(k * per);
       const i1 = Math.min(n, Math.round((k + 1) * per));
       if (tear && tear[4] === 'drop') {
@@ -680,8 +684,9 @@ export class Sound {
       const cl = b.getChannelData(0);
       const cr = b.getChannelData(Math.min(1, b.numberOfChannels - 1));
       const from = this.onsetOf(name) * b.sampleRate;
-      for (let i = 0; i < n; i++) {
-        const p = from + i * rate * (b.sampleRate / sr);
+      const i00 = Math.round(lead * per);
+      for (let i = i00; i < n; i++) {
+        const p = from + (i - i00) * rate * (b.sampleRate / sr);
         const j = Math.floor(p);
         if (j >= b.length - 1) break;
         const fr = p - j;
@@ -769,7 +774,7 @@ export class Sound {
       this.screaming.push({ src, g, end: when + buf.duration });
       this.lastClip = buf;
       this.log.push({ call: 'clip', take: plan.take, t: when, semis: plan.semis, gainDb: plan.gainDb, hot: plan.hot, drive: plan.drive, start: plan.start, peak: buf.peak, peakBefore: buf.peakBefore, ms: performance.now() - made, into });
-      if (!this.rendering) this.scareAt = { ctx: when, now: performance.now() + (when - now + late) * 1000, seconds: buf.duration, name: plan.take, onset: 0, rate: plan.rate, clip: true, cut: plan.outEnd / 60 };
+      if (!this.rendering) this.scareAt = { ctx: when, now: performance.now() + (when - now + late) * 1000, seconds: buf.duration, name: plan.take, onset: Math.max(0, Math.round(plan.sound?.lead ?? 0)) / 60, rate: plan.rate, clip: true, cut: plan.outEnd / 60 };
     };
     if (this.rendering) go();
     else requestAnimationFrame(() => setTimeout(go, 0));
