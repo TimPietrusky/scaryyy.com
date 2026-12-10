@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 20 20">
+  <!-- A screw in the rack (style.css #app::after): the same as the plates' screws. -->
+  <defs>
+    <radialGradient id="g" cx="0.38" cy="0.34" r="0.75">
+      <stop offset="0" stop-color="#e6e7e4" />
+      <stop offset="0.55" stop-color="#8e908c" />
+      <stop offset="1" stop-color="#3e403d" />
+    </radialGradient>
+  </defs>
+  <circle cx="10" cy="10.4" r="9.4" fill="#000" fill-opacity="0.45" />
+  <circle cx="10" cy="10" r="9" fill="#141514" fill-opacity="0.8" />
+  <circle cx="10" cy="10" r="7.9" fill="url(#g)" />
+  <path d="M4.6 13.1l10.8-6.2" stroke="#1b1c1b" stroke-width="2" stroke-linecap="round" />
+  <path d="M5 14.2l10-5.8" stroke="#fff" stroke-opacity="0.3" stroke-width="0.7" stroke-linecap="round" />
+</svg>

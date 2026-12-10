@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800" viewBox="0 0 200 200">
+  <!-- The name's plate, a 9-slice (style.css #label): slices 40 top, 32 sides, 12 bottom (x4 in the file's pixels).
+       A deep brushed band at the top with a screw in each corner, thin steel round the amber window under it. -->
+  <defs>
+    <linearGradient id="st" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eceeeb" />
+      <stop offset="0.25" stop-color="#b3b5b2" />
+      <stop offset="0.55" stop-color="#d9dbd8" />
+      <stop offset="0.8" stop-color="#999b98" />
+      <stop offset="1" stop-color="#6d6f6c" />
+    </linearGradient>
+    <linearGradient id="sd" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#c9cbc8" />
+      <stop offset="0.5" stop-color="#9c9e9b" />
+      <stop offset="1" stop-color="#c2c4c1" />
+    </linearGradient>
+    <pattern id="brush" width="200" height="2" patternUnits="userSpaceOnUse"><rect width="200" height="0.7" fill="#fff" fill-opacity="0.09" /></pattern>
+    <radialGradient id="screw" cx="0.38" cy="0.34" r="0.75">
+      <stop offset="0" stop-color="#f2f3f0" />
+      <stop offset="0.55" stop-color="#9fa19d" />
+      <stop offset="1" stop-color="#4b4d4a" />
+    </radialGradient>
+    <g id="s">
+      <circle r="10.4" fill="#1a1b1a" fill-opacity="0.7" />
+      <circle r="9.2" fill="url(#screw)" />
+      <path d="M-6.4 3.7l12.8-7.4" stroke="#232422" stroke-width="2.3" stroke-linecap="round" />
+      <path d="M-5.9 4.9l11.8-6.8" stroke="#fff" stroke-opacity="0.35" stroke-width="0.6" stroke-linecap="round" />
+    </g>
+  </defs>
+  <path fill="url(#st)" d="M8 0h184a8 8 0 0 1 8 8v32H0V8a8 8 0 0 1 8-8z" />
+  <path fill="url(#brush)" d="M8 0h184a8 8 0 0 1 8 8v32H0V8a8 8 0 0 1 8-8z" />
+  <path fill="url(#sd)" d="M0 40h12v148h176V40h12v152a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8z" />
+  <path fill="url(#st)" d="M0 188h200v4a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8z" />
+  <path fill="none" stroke="#141514" stroke-opacity="0.85" stroke-width="1.2" d="M8 0.6h184a7.4 7.4 0 0 1 7.4 7.4v184a7.4 7.4 0 0 1-7.4 7.4H8A7.4 7.4 0 0 1 0.6 192V8A7.4 7.4 0 0 1 8 0.6z" />
+  <path fill="none" stroke="#101110" stroke-opacity="0.9" stroke-width="2" d="M12 41v148h176V41z" />
+  <path fill="none" stroke="#fff" stroke-opacity="0.55" stroke-width="0.8" d="M1 1.6h198" />
+  <use href="#s" x="20" y="20" />
+  <use href="#s" x="180" y="20" />
+</svg>

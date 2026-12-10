@@ -26,6 +26,16 @@
   --desk: #e4d5b2;
   --bezel: #d3c19a;
   --screen-r: 14px;
+  /* (the screen's bezel, outside edge to the room's: heavier on a larger screen; 8px and 10px on a phone, below) */
+  --bezel-w: clamp(12px, 3vmin, 72px);
+  --k: 1;
+}
+
+/* (a length, so that what reads it, here and in the checks, gets pixels and not the formula) */
+@property --bezel-w {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 10px;
 }
 
 * {
@@ -638,17 +648,18 @@ body {
     --pb: calc(var(--pad) + 150px + var(--jo-meter, 0px) + var(--finish-row));
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: end center;
-    padding-top: 46px;
-    padding-bottom: var(--pb);
+    /* (room round the screen for its bezel: the name over it, the goal card under it) */
+    padding-top: calc(32px + var(--bezel-w));
+    padding-bottom: calc(var(--pb) + var(--bezel-w));
   }
 
   /* (the screen: what is seen of the room, 10px in from the sides, its foot where the room's is; the name over it,
      on the desk. The room is wider than the screen here and goes with her under the frame, `follow`.) */
-  #app::before {
-    left: 12px;
-    right: 12px;
-    bottom: var(--pb);
-    height: clamp(56.25vw, calc(100vh - var(--pb) - 46px), calc(56.25vw / 0.46));
+  #app {
+    --scr-x: 12px;
+    --scr-w: calc(100vw - 24px);
+    --scr-h: clamp(56.25vw, calc(100vh - var(--pb) - 32px - 2 * var(--bezel-w)), calc(56.25vw / 0.46));
+    --scr-y: calc(100vh - var(--pb) - var(--bezel-w) - var(--scr-h));
   }
 
   /* The room is as tall as what is left of the screen, and so wider than the screen: a part of its width is
@@ -691,6 +702,7 @@ body {
   :root {
     --pad: min(74px, calc((100vw - 84px) / 6));
     --finish-row: calc(var(--pad) + 8px);
+    --bezel-w: 10px;
   }
 
   #pad-finish {
@@ -1119,31 +1131,31 @@ body {
    ring, the count) measures where it is (main.js boxes(), front.js). */
 @media (min-height: 521px) and (min-aspect-ratio: 1/1) {
   :root {
-    --edge: 22px;
-    --col: 280px;
-    --col-gap: 26px;
-    --room-w: min(calc(100vw - var(--col) - var(--col-gap) - 2 * var(--edge)), calc((100vh - 2 * var(--edge)) * 16 / 9));
+    /* (--k: the column's scale, 1 up to a 4K screen, where it is drawn larger: style.css's end) */
+    --edge: calc(22px * var(--k));
+    --col: calc(280px * var(--k));
+    --col-gap: calc(26px * var(--k));
+    /* (the room as large as it fits with its bezel round it; --pair-x is the bezel's outer edge, both sides) */
+    --room-w: min(calc(100vw - var(--col) - var(--col-gap) - 2 * var(--edge) - 2 * var(--bezel-w)), calc((100vh - 2 * var(--edge) - 2 * var(--bezel-w)) * 16 / 9));
     --room-h: calc(var(--room-w) * 9 / 16);
-    --pair-x: calc((100vw - var(--room-w) - var(--col-gap) - var(--col)) / 2);
+    --pair-x: calc((100vw - var(--room-w) - 2 * var(--bezel-w) - var(--col-gap) - var(--col)) / 2);
+    --scr-x: calc(var(--pair-x) + var(--bezel-w));
+    --scr-y: calc((100vh - var(--room-h)) / 2);
+    --scr-w: var(--room-w);
+    --scr-h: var(--room-h);
     /* (the column is exactly as tall as the screen's bezel, outside edge to outside edge, Tim: the name's top at its
-       top, the pads' foot at its foot. 10.5px: the bezel's width, #app::before's outer ring) */
-    --bez-y: calc((100vh - var(--room-h)) / 2 - 10.5px);
+       top, the pads' foot at its foot. --bezel-w: the bezel's width, #app::before's outer ring) */
+    --bez-y: calc((100vh - var(--room-h)) / 2 - var(--bezel-w));
     /* (three pads across the column; smaller where the bezel is not tall enough for the name, the card and three
        rows: 316px is the name, the goal card, the gap and the pad card's own frame and meter) */
-    --pad: min(calc((var(--col) - 40px) / 3), calc((var(--room-h) - 316px) / 3));
+    --pad: min(calc((280px - 40px) / 3), calc((var(--room-h) / var(--k) - var(--col-budget)) / 3));
+    --col-budget: 316px;
     --title-h: 54px;
-  }
-
-  #app::before {
-    left: var(--pair-x);
-    top: calc((100vh - var(--room-h)) / 2);
-    width: var(--room-w);
-    height: var(--room-h);
   }
 
   #app {
     justify-items: start;
-    padding-left: var(--pair-x);
+    padding-left: var(--scr-x);
   }
 
   #view,
@@ -1208,21 +1220,26 @@ body {
 /* A phone on its side: two columns as well, the screen on the left and the narrow column of cards on the right. */
 @media (max-height: 520px) and (min-aspect-ratio: 1/1) {
   :root {
-    --edge: 14px;
+    --edge: 10px;
     --col: 174px;
     --col-gap: 16px;
-    --room-w: min(calc(100vw - var(--col) - var(--col-gap) - 2 * var(--edge)), calc((100vh - 2 * var(--edge)) * 16 / 9));
+    --bezel-w: 8px;
+    --room-w: min(calc(100vw - var(--col) - var(--col-gap) - 2 * var(--edge) - 2 * var(--bezel-w)), calc((100vh - 2 * var(--edge) - 2 * var(--bezel-w)) * 16 / 9));
     --room-h: calc(var(--room-w) * 9 / 16);
-    --pair-x: calc((100vw - var(--room-w) - var(--col-gap) - var(--col)) / 2);
+    --pair-x: calc((100vw - var(--room-w) - 2 * var(--bezel-w) - var(--col-gap) - var(--col)) / 2);
+    --scr-x: calc(var(--pair-x) + var(--bezel-w));
+    --scr-y: calc((100vh - var(--room-h)) / 2);
+    --scr-w: var(--room-w);
+    --scr-h: var(--room-h);
     /* (as on a wide screen: the column as tall as the bezel; the pads smaller where it is short) */
-    --bez-y: calc((100vh - var(--room-h)) / 2 - 10.5px);
+    --bez-y: calc((100vh - var(--room-h)) / 2 - var(--bezel-w));
     --pad: min(48px, calc((var(--room-h) - 170px) / 3));
     --title-h: 24px;
   }
 
   #app {
     justify-items: start;
-    padding-left: var(--pair-x);
+    padding-left: var(--scr-x);
   }
 
   #view,
@@ -1232,14 +1249,6 @@ body {
 
   #view {
     height: var(--room-h);
-  }
-
-  #app::before {
-    left: var(--pair-x);
-    top: calc((100vh - var(--room-h)) / 2);
-    width: var(--room-w);
-    height: var(--room-h);
-    --screen-r: 10px;
   }
 
   #label {
@@ -1270,3 +1279,545 @@ body {
 
 /* Tim, 2026-12-10: no Prepare badge or line in the goal card: only the goal and BEGIN. */
 #phase { display: none !important; }
+
+/* ==== The rack (Tim's pick, 2026-12-10: docs/proof/ui-metal/concept-3.png). The page is a scuffed metal rack panel
+   with steel rails; the room is a screen in a heavy bezel; the name is an amber window on a steel plate, the goal
+   card a steel-framed window with a lit amber Begin, the pads chunky worn keys on a screwed plate. Nothing of it is
+   one picture: the frames are 9-slice vectors (ui/bezel.svg, title.svg, steel.svg, plate.svg), the paint a 512px
+   tile (ui/rack.webp), and the keys, meter and words are CSS in the system's monospace face, so it is sharp at any
+   size. Every word is light on dark (or dark on the lit amber), at least 4.5:1. */
+:root {
+  --font: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace;
+  --rack: #4e504e;
+  --amber: #ffb648;
+  --amber-hi: #ffd48a;
+  --amber-glow: rgba(255, 166, 50, 0.55);
+  --lcd: #150f07;
+  --well: #1b1c1a;
+  --key: #343532;
+  --key-ink: #eeede7;
+  --key-dim: #cfcdc5;
+  /* (where the rails cross the page: none unless a layout sets them, below) */
+  --rail-t: -200px;
+  --rail-b: calc(100vh + 200px);
+  --rail-h: 6px;
+  --screw: 14px;
+  /* (px per unit of the steel plates' drawings: their bands and screws as large as the column) */
+  --u: 0.5px;
+}
+
+html,
+body {
+  background: var(--rack) url('ui/rack.webp') 0 0 / 512px;
+  color: var(--key-ink);
+}
+
+/* The screen's bezel: a 9-slice round the room, its outside edge --bezel-w out, its rounded inner corners over
+   the room's. */
+#app::before {
+  left: var(--scr-x);
+  top: var(--scr-y);
+  right: auto;
+  bottom: auto;
+  width: var(--scr-w);
+  height: var(--scr-h);
+  border-radius: 0;
+  box-shadow: none;
+  border: 0 solid transparent;
+  border-image: url('ui/bezel.svg') 300 / calc(var(--bezel-w) * 1.5) / var(--bezel-w);
+}
+
+/* The rack itself, over the room's canvas everywhere but the screen (on a phone the canvas is wider than the
+   screen and moves under it): its paint, two steel rails across it over and under the screen, and a screw at each
+   end of the bands outside them (gone where a band is too narrow for one). */
+#app::after {
+  --top-band: calc(var(--rail-t));
+  --bot-band: calc(100vh - var(--rail-b) - var(--rail-h));
+  --sy1: min(calc((var(--top-band) - var(--screw)) / 2), calc((var(--top-band) - 26px) * 1000));
+  --sy2: max(calc(var(--rail-b) + var(--rail-h) + (var(--bot-band) - var(--screw)) / 2), calc(100vh + (26px - var(--bot-band)) * 1000));
+  --sx: clamp(10px, 1.4vw, 40px);
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    url('ui/screw.svg') var(--sx) var(--sy1) / var(--screw) no-repeat,
+    url('ui/screw.svg') calc(100% - var(--sx)) var(--sy1) / var(--screw) no-repeat,
+    url('ui/screw.svg') var(--sx) var(--sy2) / var(--screw) no-repeat,
+    url('ui/screw.svg') calc(100% - var(--sx)) var(--sy2) / var(--screw) no-repeat,
+    linear-gradient(#0d0e0d, #6f716e 16%, #dcdedb 40%, #a3a5a2 60%, #3c3e3b 84%, #111211) 0 var(--rail-t) / 100% var(--rail-h) no-repeat,
+    linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0)) 0 calc(var(--rail-t) + var(--rail-h)) / 100% 7px no-repeat,
+    linear-gradient(#0d0e0d, #6f716e 16%, #dcdedb 40%, #a3a5a2 60%, #3c3e3b 84%, #111211) 0 var(--rail-b) / 100% var(--rail-h) no-repeat,
+    linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0)) 0 calc(var(--rail-b) + var(--rail-h)) / 100% 7px no-repeat,
+    url('ui/rack.webp') 0 0 / 512px,
+    var(--rack);
+  mask-image: linear-gradient(#000, #000), linear-gradient(#000, #000);
+  mask-position: 0 0, var(--scr-x) var(--scr-y);
+  mask-size: 100% 100%, var(--scr-w) var(--scr-h);
+  mask-repeat: no-repeat;
+  mask-composite: exclude;
+}
+
+/* ---- the name: amber, lit, in a dark window */
+#label {
+  color: var(--amber);
+}
+
+#label b {
+  font-family: var(--font);
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: -0.02em;
+  color: var(--amber);
+  text-shadow: 0 0 6px var(--amber-glow), 0 0 1px rgba(255, 200, 120, 0.8);
+}
+
+#label span {
+  color: var(--key-dim);
+}
+
+/* ---- the goal card: a dark window in a steel frame, a deep band with two screws at its foot */
+#stage {
+  border: solid transparent;
+  border-width: calc(12 * var(--u)) calc(12 * var(--u)) calc(40 * var(--u));
+  border-image: url('ui/steel.svg') 48 128 160 / calc(12 * var(--u)) calc(32 * var(--u)) calc(40 * var(--u));
+  border-radius: calc(8 * var(--u));
+  background: linear-gradient(rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0) 14px), #1e1f1d;
+  background-clip: padding-box;
+  color: var(--key-ink);
+  box-shadow: 0 6px 14px -6px rgba(0, 0, 0, 0.7);
+}
+
+#goal {
+  font-family: var(--font);
+  font-weight: 700;
+  color: var(--key-ink);
+  letter-spacing: -0.01em;
+}
+
+.begin-go {
+  color: var(--key-dim);
+}
+
+.begin-bar {
+  height: 8px;
+  border-radius: 2px;
+  background: #0f0b05;
+  box-shadow: inset 0 0 0 1px #6b4a1c;
+}
+
+.begin-bar i {
+  background: repeating-linear-gradient(90deg, var(--amber) 0 8px, rgba(0, 0, 0, 0) 8px 10px);
+  box-shadow: 0 0 6px var(--amber-glow);
+}
+
+/* Begin: a lit amber key. */
+#ready {
+  font-family: var(--font);
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #1a1105;
+  background: linear-gradient(#ffd98c, #f6ae45 46%, #e08f22) #f4ab44;
+  background-blend-mode: normal;
+  border: 1px solid #2a1a06;
+  border-radius: 6px;
+  box-shadow: inset 0 1px 0 rgba(255, 245, 220, 0.85), inset 0 -2px 0 rgba(120, 60, 0, 0.45), 0 0 0 2px #121311, 0 0 16px 1px rgba(255, 160, 40, 0.45);
+}
+
+#ready kbd {
+  border-color: #2a1a06;
+  border-radius: 999px;
+  font-family: var(--font);
+}
+
+#ready:focus-visible,
+.pad:focus-visible {
+  outline: 2px solid var(--amber-hi);
+  outline-offset: 3px;
+}
+
+@media (hover: hover) {
+  #ready:hover {
+    box-shadow: inset 0 1px 0 rgba(255, 245, 220, 0.9), inset 0 -2px 0 rgba(120, 60, 0, 0.45), 0 0 0 2px #121311, 0 0 24px 4px rgba(255, 170, 50, 0.6);
+  }
+}
+
+#ready:active {
+  box-shadow: inset 0 2px 4px rgba(120, 60, 0, 0.6), 0 0 0 2px #121311;
+}
+
+/* (while it loads: unlit, its words still light on it) */
+#ready:disabled {
+  background: linear-gradient(#5e5442, #4b4335) #534a3b;
+  color: #f1e6cc;
+  border-color: #1a1105;
+  box-shadow: inset 0 1px 0 rgba(255, 240, 210, 0.18), 0 0 0 2px #121311;
+}
+
+#ready:disabled kbd {
+  border-color: #f1e6cc;
+}
+
+/* (while it counts it calls the count off: an unlit key) */
+#app[data-phase='count'] #ready {
+  background: linear-gradient(#474845, #30312e) var(--key);
+  color: var(--key-ink);
+  border-color: #0d0e0d;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 0 0 2px #121311;
+}
+
+#app[data-phase='count'] #ready kbd {
+  border-color: var(--key-ink);
+}
+
+/* ---- the pads: chunky worn keys set in wells on a dark screwed plate */
+#deck {
+  border: 0 solid transparent;
+  border-image: url('ui/plate.svg') 128 / calc(32 * var(--u));
+  border-radius: calc(10 * var(--u));
+  background: linear-gradient(rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.42)), url('ui/rack.webp') 0 0 / 512px, #2a2b29;
+  box-shadow: 0 8px 18px -8px rgba(0, 0, 0, 0.8);
+}
+
+.pad {
+  font-family: var(--font);
+  color: var(--key-ink);
+  background: linear-gradient(#484946, #343532 52%, #2b2c29) var(--key);
+  border: 1px solid #0c0d0c;
+  border-radius: 9px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.35),
+    inset 2px 0 0 rgba(255, 255, 255, 0.04),
+    0 3px 0 #0e0f0e,
+    0 0 0 2px var(--well),
+    0 4px 7px 1px rgba(0, 0, 0, 0.55);
+}
+
+.pad-name {
+  letter-spacing: 0.02em;
+  color: var(--key-ink);
+}
+
+.pad-key {
+  color: var(--key-dim);
+  font-weight: 700;
+}
+
+@media (hover: hover) {
+  .pad:hover {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.26),
+      inset 0 -3px 0 rgba(0, 0, 0, 0.35),
+      0 3px 0 #0e0f0e,
+      0 0 0 2px #6b4a1c,
+      0 4px 9px 1px rgba(0, 0, 0, 0.55);
+  }
+}
+
+/* Pressed: the key goes down into its well. */
+.pad:active {
+  transform: translateY(3px);
+  background: linear-gradient(#3d3e3b, #2d2e2b) #333431;
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.6), 0 0 0 2px var(--well);
+}
+
+@keyframes dip {
+  35% {
+    transform: translateY(3px);
+    background-color: #333431;
+  }
+}
+
+/* On: the key lit amber from inside. */
+.pad.is-on {
+  color: var(--amber-hi);
+  background: linear-gradient(#5a4523, #3d2f18 55%, #2f2412) #3a2d17;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 220, 160, 0.35),
+    inset 0 0 12px rgba(255, 170, 60, 0.35),
+    0 3px 0 #0e0f0e,
+    0 0 0 2px #b8781f,
+    0 0 16px 3px var(--amber-glow);
+}
+
+.pad.is-on .pad-name,
+.pad.is-on .pad-key {
+  color: var(--amber-hi);
+}
+
+/* Finish it: open, its words a warm red; locked, a dull key with its words still light enough to read. */
+#pad-finish {
+  --blood: #ff8a76;
+  color: var(--blood);
+  border-color: #0c0d0c;
+}
+
+#pad-finish .pad-name {
+  color: var(--blood);
+}
+
+#pad-finish.is-locked {
+  color: #b3b0a8;
+  border-color: #0c0d0c;
+  background: linear-gradient(#333431, #2a2b28) #2c2d2a;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 2px 0 #0e0f0e, 0 0 0 2px var(--well);
+}
+
+#pad-finish.is-locked .pad-name,
+#pad-finish.is-locked .pad-key {
+  color: #b3b0a8;
+}
+
+#pad-finish.is-on {
+  background: linear-gradient(#5c2219, #3e1610) #4a1b13;
+  box-shadow: inset 0 1px 0 rgba(255, 190, 170, 0.3), 0 3px 0 #0e0f0e, 0 0 0 2px #c74a3a, 0 0 18px 3px rgba(230, 80, 60, 0.55);
+}
+
+#pad-finish.is-on .pad-name {
+  color: #ffd2c8;
+}
+
+/* ---- Jo's meter: an amber readout over the keys */
+#jo-meter {
+  --paper-pale: #22180a;
+  --gold-ink: #ffd36a;
+  --vermilion: #ff5a3c;
+  --vermilion-ink: #ff8a76;
+  background: linear-gradient(rgba(255, 170, 60, 0.07), rgba(0, 0, 0, 0) 60%), var(--lcd);
+  color: var(--amber);
+  border: 1px solid #070604;
+  border-radius: 5px;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.8), 0 1px 0 rgba(255, 255, 255, 0.1);
+  font-family: var(--font);
+}
+
+#jo-meter .who b {
+  color: var(--amber);
+  font-weight: 700;
+  text-shadow: 0 0 5px var(--amber-glow);
+}
+
+#jo-meter .portrait {
+  border: 1.5px solid #d38a2a;
+  box-shadow: 0 0 6px var(--amber-glow);
+  background: #3a2a12;
+}
+
+#jo-meter .mood-bar {
+  height: 10px;
+  border: 1px solid #b8781f;
+  border-radius: 3px;
+  background: #22180a;
+  padding: 1px;
+}
+
+#jo-meter .mood-bar i {
+  border-right: 0;
+  border-radius: 1px;
+  background: repeating-linear-gradient(90deg, var(--amber) 0 9px, rgba(0, 0, 0, 0) 9px 11px);
+  box-shadow: 0 0 5px var(--amber-glow);
+}
+
+#jo-meter[data-mood='uneasy'] .mood-bar i {
+  background: repeating-linear-gradient(90deg, #ffd36a 0 9px, rgba(0, 0, 0, 0) 9px 11px);
+}
+
+#jo-meter[data-mood='scared'] {
+  border-color: #7a2015;
+}
+
+#jo-meter[data-mood='scared'] .mood-bar i {
+  background: repeating-linear-gradient(90deg, var(--vermilion) 0 9px, rgba(0, 0, 0, 0) 9px 11px);
+  box-shadow: 0 0 6px rgba(255, 80, 50, 0.6);
+}
+
+#jo-meter[data-mood='dead'] .mood {
+  color: #b3b0a8;
+}
+
+#jo-meter[data-mood='dead'] .mood-bar {
+  background: #1d1d1b;
+  border-color: #6d6a62;
+}
+
+#jo-meter[data-mood='dead'] .mood-bar::after {
+  background: #8f8c84;
+}
+
+/* ---- the count: amber numbers over the room */
+#countdown b {
+  font-family: var(--font);
+  font-style: normal;
+  color: var(--amber);
+  -webkit-text-stroke: 5px #120c05;
+  text-shadow: 0 0 28px rgba(255, 150, 30, 0.6), 0 6px 0 #120c05;
+}
+
+#countdown span {
+  font-family: var(--font);
+  background: #1e1f1d;
+  color: var(--key-ink);
+  border-color: #8f918e;
+}
+
+/* ---- each layout's own sizes */
+
+/* A wide screen: the name on a steel plate with two screws, the goal card under it the same steel, rails
+   across the rack over and under the screen. */
+@media (min-height: 521px) and (min-aspect-ratio: 1/1) {
+  :root {
+    --title-h: 64px;
+    --col-budget: 300px;
+    --rail-h: max(5px, calc(var(--bezel-w) * 0.26));
+    --rail-t: calc(var(--bez-y) - var(--bezel-w) * 0.7 - var(--rail-h));
+    --rail-b: calc(100vh - var(--bez-y) + var(--bezel-w) * 0.7);
+    --screw: clamp(12px, calc(var(--bezel-w) * 0.6), 30px);
+  }
+
+  #label,
+  #stage {
+    width: calc(var(--col) / var(--k));
+    transform: scale(var(--k));
+    transform-origin: right top;
+  }
+
+  #deck {
+    transform: scale(var(--k));
+    transform-origin: right bottom;
+  }
+
+  #stage {
+    top: calc(var(--bez-y) + var(--title-h) * var(--k));
+    padding: 12px 14px 10px;
+  }
+
+  #label {
+    height: calc(var(--title-h) - 4px);
+    padding: 0 14px;
+    align-content: center;
+    border: solid transparent;
+    border-width: calc(40 * var(--u)) calc(12 * var(--u)) calc(12 * var(--u));
+    border-image: url('ui/title.svg') 160 128 48 / calc(40 * var(--u)) calc(32 * var(--u)) calc(12 * var(--u));
+    border-radius: calc(8 * var(--u));
+    background: repeating-linear-gradient(rgba(255, 170, 60, 0.04) 0 1px, rgba(0, 0, 0, 0) 1px 3px), var(--lcd);
+    background-clip: padding-box;
+    box-shadow: 0 6px 14px -6px rgba(0, 0, 0, 0.7);
+  }
+
+  #label b {
+    font-size: 25px;
+    line-height: 1;
+  }
+
+  #goal {
+    font-size: 16px;
+  }
+
+  #ready {
+    height: 46px;
+    font-size: 16px;
+  }
+
+  /* (the long names as large as a small key leaves room for: ten letters of the monospace face across it) */
+  .pad-name {
+    font-size: min(10.5px, calc((var(--pad) - 8px) / 6.3));
+  }
+
+  #pad-again .pad-name,
+  #pad-finish .pad-name {
+    font-size: min(9.5px, calc((var(--pad) - 8px) / 6.3));
+    letter-spacing: 0;
+  }
+}
+
+/* A 4K screen (and a large one): the column drawn larger, so it keeps its share of the page. */
+@media (min-height: 1300px) and (min-width: 2400px) and (min-aspect-ratio: 1/1) {
+  :root {
+    --k: 1.5;
+  }
+}
+
+@media (min-height: 1750px) and (min-width: 3200px) and (min-aspect-ratio: 1/1) {
+  :root {
+    --k: 2;
+  }
+}
+
+/* A phone on its side: the plates smaller, the name in amber on the rack, no rails (no room for them). */
+@media (max-height: 520px) and (min-aspect-ratio: 1/1) {
+  :root {
+    --u: 0.3px;
+  }
+
+  #stage {
+    padding: 6px 7px 5px;
+  }
+
+  /* (one line across the narrow card) */
+  #goal {
+    font-size: 11px;
+    letter-spacing: -0.04em;
+    white-space: nowrap;
+  }
+
+  #label b {
+    font-size: 15px;
+  }
+
+  #ready {
+    grid-column: 1 / -1;
+    height: 32px;
+    font-size: 13px;
+  }
+
+  .pad {
+    border-radius: 7px;
+  }
+
+  .pad-name {
+    letter-spacing: 0;
+  }
+
+  /* ('Start over' on two lines, as 'Finish it') */
+  #pad-again .pad-name {
+    font-size: 8.5px;
+    white-space: normal;
+    line-height: 1;
+    text-align: center;
+  }
+}
+
+/* A phone held upright: the plates smaller; the name in amber on the rack over the screen. */
+@media (max-aspect-ratio: 1/1) {
+  :root {
+    --u: 0.36px;
+  }
+
+  #stage {
+    padding: 8px 10px 7px;
+  }
+
+  #goal {
+    font-size: 14px;
+  }
+
+  #label b {
+    font-size: 18px;
+  }
+
+  .pad-name {
+    letter-spacing: 0;
+  }
+}
+
+/* (on a phone the name has no plate: a small dark amber window of its own, so it reads 11:1, not on the bare rack) */
+@media (max-height: 520px) and (min-aspect-ratio: 1/1), (max-aspect-ratio: 1/1) {
+  #label {
+    padding: 1px 8px 2px;
+    background: var(--lcd);
+    border-radius: 4px;
+    box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8), 0 0 0 1px #8f918e, 0 1px 0 1px rgba(0, 0, 0, 0.4);
+  }
+}

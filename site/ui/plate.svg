@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800" viewBox="0 0 200 200">
+  <!-- The pads' plate, a 9-slice (style.css #deck): slice 32 a side (x4 in the file's pixels). Only its edge and its
+       screws: the plate's paint is the deck's own background. -->
+  <defs>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.3" />
+      <stop offset="0.5" stop-color="#fff" stop-opacity="0.08" />
+      <stop offset="1" stop-color="#000" stop-opacity="0.6" />
+    </linearGradient>
+    <radialGradient id="screw" cx="0.38" cy="0.34" r="0.75">
+      <stop offset="0" stop-color="#e3e4e1" />
+      <stop offset="0.55" stop-color="#8e908c" />
+      <stop offset="1" stop-color="#3e403d" />
+    </radialGradient>
+    <g id="s">
+      <circle r="9" fill="#0d0e0d" fill-opacity="0.75" />
+      <circle r="7.8" fill="url(#screw)" />
+      <path d="M-5.4 3.1l10.8-6.2" stroke="#1b1c1b" stroke-width="2" stroke-linecap="round" />
+      <path d="M-5 4.2l10-5.8" stroke="#fff" stroke-opacity="0.3" stroke-width="0.7" stroke-linecap="round" />
+    </g>
+  </defs>
+  <rect x="0.7" y="0.7" width="198.6" height="198.6" rx="9.3" fill="none" stroke="#0b0c0b" stroke-opacity="0.9" stroke-width="1.4" />
+  <rect x="2.2" y="2.2" width="195.6" height="195.6" rx="8" fill="none" stroke="url(#edge)" stroke-width="1.8" />
+  <use href="#s" x="16" y="16" />
+  <use href="#s" x="184" y="16" />
+  <use href="#s" x="16" y="184" />
+  <use href="#s" x="184" y="184" />
+</svg>
