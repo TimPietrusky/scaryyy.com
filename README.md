@@ -32,11 +32,6 @@ npx serve site
 python3 -m http.server -d site 8080
 ```
 
-## Deploys
-
-Pushes to `main` deploy to production on Vercel (root directory `site/`, no build step).
-`site/vercel.json` sets the CSP headers. Only builds that pass the checks are pushed here.
-
 ## Third-party notices
 
 Third-party parts and generated media: see `THIRD_PARTY.md`.
