@@ -1,16 +1,19 @@
-// The TV pad (Tim, 2026-12-10): her, for a moment, on Jo's television, then straight back to the programme.
+// The TV pad (Tim, 2026-12-10): the set loses its picture for half a second, and her face cuts in through it.
 //
-// Each press is one flash. A press while one is due waits its turn: mashing the pad gives flashes one after
-// another, each with at least GAP frames of the programme between. A flash is held for at least HOLD_FRAMES drawn
-// frames and at least HOLD_MS (Tim: 50 to 80 ms, so that it is seen: one frame of a dark picture, 8 ms on his
-// 120 Hz screen, was not).
+// Each press is one disturbance (Tim, after a flash of 66 ms went unseen: "maybe we flicker the tv or something,
+// and an error in the picture"): DURATION ms of a picture that has lost its hold: it rolls, tears in bands that
+// slip sideways, splits into its colours, drops to static in bands, flickers; twice inside it her face cuts in,
+// bright, for a few frames (FACE_AT); then it settles back to the programme. Time-based, so it is as long on a
+// 120 Hz screen as on a 60 Hz one. A press while one runs waits its turn: mashing the pad gives one after
+// another, each with at least GAP frames of the programme between.
 //
 // The picture is her face as it is at that moment (Tim: her FACE, from the front, bright, filling the screen):
 // live.js draws her (her pose, where she is) through a camera put close before her face, facing her, her hair
 // held parted (Live.PART_HOLD) and her face shown (scare3d.js `Face`, the scare's own head, while it is loaded)
 // under a hard cold light from the camera (the face's `glass` light). Nothing of the room is drawn behind her: the
-// field is near black, so her face pops. The frame is made grey and a little torn, and tv.js puts it on the
-// glass in the programme's place, with the glass, the bloom and the light the programme has (tv.js `flashing`).
+// field is near black, so her face pops. She is drawn once, on the disturbance's first frame (`faceTex`); every
+// frame of it the picture is made afresh from her and from the programme's own sheet (GLITCH), and tv.js puts it
+// on the glass in the programme's place, with the glass, the bloom and the light (tv.js `flashing`).
 //
 // What the page (main.js) does with it:
 //
@@ -19,8 +22,9 @@
 //   const rec = tvFlash.begin();                                    // every frame, before telly.light()
 //   if (rec) tvFlash.render(live, view, herLight, cold, enc, scene); // the same frame, before the room is drawn
 //
-// begin() gives the same record back for each frame the flash is held (it is drawn once, on its first); the first
-// frame after the hold ends it (`end`): the set has the programme again, and `hooks.shown(rec)` is told.
+// begin() gives the same record back for each frame of the disturbance (and says what that frame is: `rec.now`);
+// the first frame after it ends it (`end`): the set has the programme again, and `hooks.shown(rec)` is told.
+// `hooks.start(rec)`: on its first frame (main.js: the set's static, in its sound).
 
 /** Frames of the programme at least between two flashes. */
 const GAP = 5;
@@ -89,6 +93,49 @@ void main() {
   o = vec4(clamp(s, 0.0, 1.0), a);
 }`;
 
+// One frame of the disturbance: the programme's picture (its sheet, where tv.js has it) or her face (`uFaceOn`),
+// rolled, torn in bands that slip sideways, split into its colours, in bands of static, flickering. sRGB in and
+// out, the top row first (as the sheet and her picture are).
+const GLITCH = `#version 300 es
+precision highp float;
+uniform sampler2D uShow, uFace;
+uniform vec4 uShowAt;
+uniform vec2 uOut;
+uniform float uFaceOn, uAmt, uFrame, uSeed, uRollY, uFlick;
+out vec4 o;
+float hash(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+vec3 pick(vec2 q) {
+  q = clamp(q, vec2(0.001), vec2(0.999));
+  vec3 s = texture(uShow, uShowAt.xy + q * uShowAt.zw).rgb;
+  vec3 f = texture(uFace, q).rgb;
+  return mix(s, f, uFaceOn);
+}
+void main() {
+  vec2 f = gl_FragCoord.xy / uOut;
+  vec2 q = vec2(f.x, fract(f.y + uRollY));
+  float k = uFrame + uSeed;
+  // bands that slip sideways (new ones every frame), and a fine wobble down the lines
+  float band = floor(q.y * 22.0);
+  float hb = hash(vec2(band, k));
+  float slip = hb > 1.0 - 0.5 * uAmt ? (hash(vec2(band + 3.0, k)) - 0.5) * 0.4 * uAmt : 0.0;
+  q.x += slip + sin(q.y * 90.0 + k * 1.7) * 0.005 * uAmt;
+  // its colours apart
+  float split = (0.012 + 0.025 * hash(vec2(k, 9.0))) * uAmt;
+  vec3 c = vec3(pick(q + vec2(split, 0.0)).r, pick(q).g, pick(q - vec2(split, 0.0)).b);
+  // bands of static
+  float sb = step(1.0 - 0.4 * uAmt, hash(vec2(floor(q.y * 14.0), k * 1.3)));
+  float n = hash(gl_FragCoord.xy + k * 17.0);
+  c = mix(c, vec3(n), sb * mix(0.9, 0.35, uFaceOn));
+  c += (hash(gl_FragCoord.xy * 1.3 + k) - 0.5) * 0.2 * uAmt;
+  // the bar between two pictures, where it rolls
+  c *= mix(1.0, smoothstep(0.0, 0.05, q.y) * smoothstep(1.0, 0.95, q.y), step(0.001, abs(uRollY)));
+  o = vec4(clamp(c * uFlick, 0.0, 1.0), 1.0);
+}`;
+
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const norm = (a) => {
@@ -147,12 +194,25 @@ export class TvFlash {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.texture, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.prog = this.program(VERT, FRAG);
+    // her face, drawn once a disturbance, and kept for its frames
+    this.faceTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.faceTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.faceFb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.faceFb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.faceTex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.prog = this.program(VERT, FRAG, ['uLayer', 'uCrop', 'uPx', 'uOut', 'uEnc', 'uSeed', 'uGain']);
+    this.glitch = this.program(VERT, GLITCH, ['uShow', 'uFace', 'uShowAt', 'uOut', 'uFaceOn', 'uAmt', 'uFrame', 'uSeed', 'uRollY', 'uFlick']);
     // (for the checks: __tvFlash.constructor.MEASURE)
     if (typeof window !== 'undefined') window.__tvFlash = this;
   }
 
-  program(vs, fs) {
+  program(vs, fs, names) {
     const gl = this.gl;
     const p = gl.createProgram();
     for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
@@ -165,7 +225,7 @@ export class TvFlash {
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`tvflash program: ${gl.getProgramInfoLog(p)}`);
     const u = {};
-    for (const n of ['uLayer', 'uCrop', 'uPx', 'uOut', 'uEnc', 'uSeed', 'uGain']) u[n] = gl.getUniformLocation(p, n);
+    for (const n of names) u[n] = gl.getUniformLocation(p, n);
     return { p, u };
   }
 
@@ -183,21 +243,53 @@ export class TvFlash {
     this.drawn++;
     const now = performance.now();
     if (this.on) {
-      // (held: at least HOLD_FRAMES frames, and at least HOLD_MS since its first frame was drawn)
+      // (on for DURATION ms from its first frame, and never fewer than HOLD_FRAMES frames)
       const r = this.on;
-      if (r.frames < TvFlash.HOLD_FRAMES || now - r.t0 < TvFlash.HOLD_MS) {
+      const e = now - r.t0;
+      if (e < TvFlash.DURATION || r.frames < TvFlash.HOLD_FRAMES) {
         r.frames++;
+        this.stage(r, e);
         return r;
       }
       this.end();
     }
     if (this.queue <= 0 || this.drawn - this.lastAt <= GAP) return null;
     this.queue--;
-    const rec = { n: ++this.n, pressedAt: Math.round(this.presses.shift() ?? 0), frame: this.drawn, at: Math.round(now), t0: now, frames: 1, shot: 'face', seed: Math.random() * 97 };
+    const rnd = Math.random;
+    const rec = { n: ++this.n, pressedAt: Math.round(this.presses.shift() ?? 0), frame: this.drawn, at: Math.round(now), t0: now, frames: 1, faceFrames: 0, shot: 'face', seed: rnd() * 97, roll: rnd() < 0.5 ? -1 : 1, faceAt: TvFlash.FACE_AT.map(([a, b]) => { const j = rnd() * 30; return [a + j, b + j]; }) };
     this.on = rec;
-    this.telly.flashing = { texture: this.texture, light: LIGHT, n: rec.n };
     this.log.push(rec);
+    this.stage(rec, 0);
+    this.hooks.start?.(rec);
     return rec;
+  }
+
+  /** What frame `e` ms into a disturbance is: her face or the programme, how hard it is torn, its roll, its flicker; and the set is told. */
+  stage(rec, e) {
+    const D = TvFlash.DURATION;
+    const face = rec.faceAt.some(([a, b]) => e >= a && e < b);
+    const h = (k) => {
+      const x = Math.sin((rec.frames * 12.9898 + k * 78.233 + rec.seed) * 43758.5453);
+      return x - Math.floor(x);
+    };
+    // torn hard at once, and all through it, then settling over its last 150 ms
+    const settle = Math.max(0, Math.min(1, (D - e) / 150));
+    let amt = (0.8 + 0.2 * h(1)) * settle;
+    // (it rolls on the cut, and gives a jolt now and then after)
+    let roll = e < 160 ? rec.roll * (e / 160) * 0.7 : h(2) > 0.8 ? (h(3) - 0.5) * 0.25 * settle : 0;
+    let flick = e < D - 150 ? 0.55 + 0.75 * h(4) : 1;
+    if (face) {
+      // (her face: torn a little, not rolled, bright)
+      amt = 0.3;
+      roll = 0;
+      flick = 1.15;
+      rec.faceFrames++;
+    }
+    rec.now = { e: Math.round(e), face, amt: +amt.toFixed(2), roll: +roll.toFixed(3), flick: +flick.toFixed(2) };
+    const prog = this.telly.frame().light;
+    const light = face ? LIGHT : prog.map((c) => c * flick * (1 - 0.4 * amt));
+    const was = this.telly.flashing;
+    this.telly.flashing = { texture: this.texture, light, n: rec.n, face, bound: was?.n === rec.n ? was.bound : 0 };
   }
 
   /** The frame that showed it has been drawn: the set goes back to the programme on the next. */
@@ -221,9 +313,18 @@ export class TvFlash {
   render(live, view, light, cold, enc, scene, ensure) {
     const gl = this.gl;
     const rec = this.on;
-    // (drawn once, on its first frame, and held)
-    if (!rec || rec.rendered) return;
-    rec.rendered = true;
+    if (!rec) return;
+    // (her face: drawn once, on its first frame, and kept for the rest of it)
+    if (!rec.rendered) {
+      rec.rendered = true;
+      this.drawFace(live, view, light, cold, enc, scene, ensure, rec);
+    }
+    this.drawGlitch(rec);
+  }
+
+  /** Her face, into `faceTex`. */
+  drawFace(live, view, light, cold, enc, scene, ensure, rec) {
+    const gl = this.gl;
     let layer = null;
     if (live?.ready) {
       ensure?.();
@@ -257,7 +358,7 @@ export class TvFlash {
     const aspect = scene.w / scene.h;
     const A = W / H;
     const crop = aspect >= A ? [(1 - A / aspect) / 2, 0, A / aspect, 1] : [0, (1 - aspect / A) / 2, 1, aspect / A];
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.faceFb);
     gl.viewport(0, 0, W, H);
     gl.disable(gl.BLEND);
     gl.disable(gl.DEPTH_TEST);
@@ -298,10 +399,40 @@ export class TvFlash {
       rec.faceMean = face ? Math.round(faceLum / face) : 0;
       rec.level = Math.round(lum / (W * H));
     }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    rec.drawnHer = !!layer;
+  }
+
+  /** This frame of the disturbance, into the set's picture (`texture`). */
+  drawGlitch(rec) {
+    const gl = this.gl;
+    const n = rec.now;
+    const f = this.telly.frame();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb);
+    gl.viewport(0, 0, W, H);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.DEPTH_TEST);
+    const pr = this.glitch;
+    gl.useProgram(pr.p);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.telly.texture ?? this.empty);
+    gl.uniform1i(pr.u.uShow, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.faceTex);
+    gl.uniform1i(pr.u.uFace, 1);
+    gl.uniform4fv(pr.u.uShowAt, f.rect);
+    gl.uniform2f(pr.u.uOut, W, H);
+    gl.uniform1f(pr.u.uFaceOn, n.face ? 1 : 0);
+    gl.uniform1f(pr.u.uAmt, n.amt);
+    gl.uniform1f(pr.u.uFrame, rec.frames);
+    gl.uniform1f(pr.u.uSeed, rec.seed);
+    gl.uniform1f(pr.u.uRollY, n.roll);
+    gl.uniform1f(pr.u.uFlick, n.flick);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    rec.drawnHer = !!layer;
   }
 
   /** For the checks. */
@@ -331,6 +462,9 @@ TvFlash.GAIN = 2.6;
 /** How long a flash is held: at least this many drawn frames, and at least this long (ms; Tim: 50 to 80 ms, so
  * that it is seen: four frames at 60 Hz, eight at 120 Hz). */
 TvFlash.HOLD_FRAMES = 3;
-TvFlash.HOLD_MS = 60;
+/** How long a disturbance is (ms; Tim: 0.4 to 0.6 s), and when her face is in it (ms from its start; each moved
+ * on by up to 30 ms, a press at a time). */
+TvFlash.DURATION = 500;
+TvFlash.FACE_AT = [[80, 200], [290, 360]];
 /** For the checks: count how much of each flash's picture is her (a read-back: never on in play). */
 TvFlash.MEASURE = false;

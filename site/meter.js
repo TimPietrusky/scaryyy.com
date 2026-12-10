@@ -83,6 +83,7 @@ const DOING = {
   startled: 'Frozen',
   leave: 'Heading for the door',
   out: 'Outside, not looking back',
+  dead: 'Not moving',
 };
 /** The words under a resident who has gone (src/ui/hud.ts, the `.gone` line and the card's aria-label). */
 const GONE_LINE = 'left the house';
@@ -136,7 +137,7 @@ export class JoMeter {
    * jo.js's business, not this file's.)
    */
   stim(kind) {
-    if (this.activity === 'out') return;
+    if (this.activity === 'out' || this.activity === 'dead') return;
     const imp = IMPACT[kind];
     const seenBefore = kind in this.saw ? this.saw[kind] : 0;
     const rep = kind === 'tv' ? 1 / (1 + 0.5 * this.events.filter((e) => e.kind === 'tv' && (this.time || 0) - e.t < TV_RECENT).length) : TUNE.repeat[Math.min(seenBefore, TUNE.repeat.length - 1)];
@@ -175,6 +176,9 @@ export class JoMeter {
    */
   activityOf(man) {
     if (man.gone) return 'out';
+    // (Finish it: down under her, jo.js `fell`, he is in a fright; once it is over (main.js sets `killed`), dead.
+    // Start over brings him back)
+    if (man.dead) return man.killed ? 'dead' : 'startled';
     const st = man.state;
     const then = st === 'walk' ? man.walk?.then : st === 'settle' ? man.next?.state : null;
     if (man.fright) return then === 'gone' ? 'leave' : 'startled';
@@ -239,6 +243,12 @@ export class JoMeter {
     // (her voice, heard: jo.js counts the ones he took, as it does the screams)
     const voiced = !!man && (man.voiceN ?? 0) !== this.voiceWas && this.voiceWas !== null;
     if (man) this.voiceWas = man.voiceN ?? 0;
+    // (dead, Finish it: nothing lands on him and nothing wears off; the card says so until Start over)
+    if (man?.killed) {
+      this.activity = 'dead';
+      this.render();
+      return;
+    }
     if (!man || !world.run) {
       this.frightWas = !!man?.fright;
       return;
@@ -298,6 +308,7 @@ export class JoMeter {
   mood() {
     const a = this.activity;
     if (a === 'out') return { mood: 'gone', word: 'gone', level: 0 };
+    if (a === 'dead') return { mood: 'dead', word: 'dead', level: 0 };
     const level = Math.round(Math.min(1, Math.max(this.distress, this.suspicion * 0.7, this.curiosity * 0.45)) * 20) / 20;
     if (a === 'leave') return { mood: 'scared', word: 'leaving', level: 1 };
     if (this.wantsOut) return { mood: 'scared', word: 'wants out', level: 1 };

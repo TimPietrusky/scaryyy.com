@@ -20,6 +20,12 @@
   --halo: inset 0 0 0 2.5px var(--gold-hi), 0 0 0 2px var(--gold-hi), 0 0 18px 3px var(--glow);
   --hover: 0 0 0 2.5px var(--gold), 0 4px 10px -3px var(--shade);
   --pad: 74px;
+  /* (the name at the top of the right column, and the gap under it: the cards start below) */
+  --title-h: 42px;
+  /* The whole page is the game's desk (Tim, 2026-12-10): the room a screen set into it, the cards on it. */
+  --desk: #e4d5b2;
+  --bezel: #d3c19a;
+  --screen-r: 14px;
 }
 
 * {
@@ -30,7 +36,7 @@ html,
 body {
   margin: 0;
   height: 100%;
-  background: var(--void);
+  background: var(--desk);
   color: var(--paper);
   font-family: var(--font);
   overflow: hidden;
@@ -52,11 +58,32 @@ body {
 
 #view {
   display: block;
+  /* (under the screen's frame, #app::before, in every layout: a phone's moving canvas is a layer of its own) */
+  position: relative;
+  z-index: -1;
   /* The picture is 16:9 and is shown whole. */
   width: min(100vw, calc(100vh * 16 / 9));
   height: min(100vh, calc(100vw * 9 / 16));
   background: var(--void);
   touch-action: manipulation;
+}
+
+/* The room as a screen set into the desk: one frame over the canvas whose spread shadow is the desk all round it
+   (so nothing of the page's dark is seen), with an ink lip, a bezel, and a little depth inside its edge. It is drawn
+   over the picture only at its edges; her layer out before the room, the ring and the count are over it. Where it
+   stands is the room's place in each layout (below). */
+#app::before {
+  content: '';
+  position: fixed;
+  pointer-events: none;
+  border-radius: var(--screen-r);
+  box-shadow:
+    inset 0 0 0 2px rgba(5, 7, 12, 0.9),
+    inset 0 0 12px 2px rgba(0, 0, 0, 0.5),
+    0 0 0 2px var(--ink),
+    0 0 0 9px var(--bezel),
+    0 0 0 10.5px rgba(28, 29, 74, 0.45),
+    0 0 0 300vmax var(--desk);
 }
 
 /* She, out before the room (front.js): a canvas over the whole page, over the room's picture and under
@@ -80,32 +107,29 @@ body {
   top: max(8px, env(safe-area-inset-top));
   justify-items: end;
   margin: 0;
-  padding: 5px 10px 6px;
+  padding: 0 2px;
   display: grid;
   gap: 1px;
-  background: rgba(5, 7, 12, 0.72);
-  border-radius: 9px;
   font-size: 11.5px;
   line-height: 1.25;
-  color: #e9e2cf;
+  color: var(--ink);
   pointer-events: none;
 }
 
 #label b {
-  font-size: 13px;
+  font-size: 17px;
   font-weight: 800;
   font-style: italic;
   letter-spacing: 0.01em;
 }
 
-/* (The card that starts it carries the name until it is begun. The build line is ours: only with ?debug.) */
-#app[data-begun='false']:not([data-debug]) #label,
+/* (The name stands at the top of the right column from the first moment. The build line is ours: only with ?debug.) */
 #app:not([data-debug]) #built {
   display: none;
 }
 
 #label span {
-  color: #cfc9e6;
+  color: var(--ink-dim);
   font-variant-numeric: tabular-nums;
 }
 
@@ -127,7 +151,7 @@ body {
 #stage {
   position: fixed;
   right: max(10px, env(safe-area-inset-right));
-  top: max(8px, env(safe-area-inset-top));
+  top: calc(max(8px, env(safe-area-inset-top)) + var(--title-h));
   width: 204px;
   display: grid;
   gap: 9px;
@@ -140,10 +164,28 @@ body {
   transition: opacity 0.4s ease-out;
 }
 
-#app[data-loading='true'] #stage,
-#app[data-begun='false'] #stage {
-  opacity: 0;
-  pointer-events: none;
+/* (the goal: what to do, in one line, over everything else on the card) */
+#goal {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+/* (While it loads: the goal, how far, and Begin not yet pressable. Then where the page is, and Begin.) */
+#app[data-loading='true'] #phase {
+  display: none;
+}
+
+#ready:disabled {
+  cursor: progress;
+  background-color: var(--paper-lo);
+  background-blend-mode: normal;
+  box-shadow: none;
+  border-color: var(--ink-dim);
+  color: var(--ink-dim);
 }
 
 #phase {
@@ -356,9 +398,9 @@ body {
   transition: opacity 0.4s ease-out;
 }
 
-#app[data-loading='true'] #deck,
-#app[data-begun='false'] #deck {
-  opacity: 0.0;
+/* (While it loads the pads are seen where they will be, but quiet.) */
+#app[data-loading='true'] #deck {
+  opacity: 0.62;
   pointer-events: none;
 }
 
@@ -522,132 +564,22 @@ body {
   box-shadow: inset 0 0 0 2.5px #f6d6cf, 0 0 0 2px #c74a3a, 0 0 18px 3px rgba(199, 74, 58, 0.6);
 }
 
-/* ---- the card that starts it (sound only ever starts with a tap) */
-#door {
-  position: fixed;
-  inset: 0;
-  z-index: 2;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 12px;
-  padding: 12px;
-  pointer-events: none;
-  /* (On a wide screen the card stands before the bookcase, to the right: Jo and his television are not behind it.) */
-  --door-x: calc(min(100vw, 100vh * 16 / 9) * 0.23);
-  transform: translateX(var(--door-x));
-  transition: opacity 0.35s ease-out, transform 0.35s ease-out;
-}
-
-#begin,
-#begin-quiet {
-  pointer-events: auto;
-}
-
-#begin {
-  display: grid;
-  gap: 6px;
-  justify-items: center;
-  max-width: min(330px, calc(100vw - 24px));
-  padding: 18px 24px 14px;
-  background: url('ui/wash.png') top left / 220px no-repeat, url('ui/paper.png');
-  background-color: var(--paper);
-  color: var(--ink);
-  font: inherit;
-  border: 0;
-  border-radius: 16px;
-  box-shadow: inset 0 0 0 4px var(--paper), inset 0 0 0 5.5px var(--ink), 0 8px 22px -6px var(--shade);
-  cursor: pointer;
-  transition: transform var(--dip-time) ease-out;
-}
-
-#begin:active,
-#begin-quiet:active {
-  transform: translateY(var(--dip));
-}
-
-#begin:focus-visible,
-#begin-quiet:focus-visible {
-  outline: 3px solid var(--gold);
-  outline-offset: 2px;
-}
-
-.begin-title {
-  font-size: 26px;
-  font-weight: 800;
-  font-style: italic;
-  line-height: 1.1;
-}
-
-/* (what this is and what you do, in one line) */
-.begin-line {
-  font-size: 15px;
-  font-weight: 700;
-  line-height: 1.3;
-  color: var(--ink);
-  text-wrap: balance;
-}
-
-/* (while it loads: how far; once it has: the way in, gold, as Ready is) */
+/* ---- while it loads, on the goal card: how far, in words and a bar (main.js `progress`); gone once loaded */
 .begin-go {
-  margin-top: 2px;
   font-size: 12px;
   font-weight: 700;
   color: var(--ink-dim);
   font-variant-numeric: tabular-nums;
 }
 
-#app[data-loading='false'] .begin-go {
-  margin-top: 6px;
-  min-width: 180px;
-  padding: 10px 22px 11px;
-  background: var(--gold) url('ui/paper.png');
-  background-blend-mode: multiply;
-  color: var(--ink);
-  font-size: 16px;
-  font-weight: 800;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  border: 2px solid var(--ink);
-  border-radius: var(--r-pad);
-  box-shadow: inset 0 0 0 2.5px var(--gold-hi), 0 2px 0 rgba(28, 29, 74, 0.3);
-}
-
+#app[data-loading='false'] .begin-go,
 #app[data-loading='false'] .begin-bar {
   display: none;
 }
 
-.begin-note {
-  margin-top: 2px;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--ink-dim);
-}
-
-/* (the other way in: a small cream card under the first) */
-#begin-quiet {
-  padding: 7px 14px 8px;
-  background: var(--paper) url('ui/paper.png');
-  color: var(--ink);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 700;
-  border: 0;
-  border-radius: 11px;
-  box-shadow: inset 0 0 0 1.5px var(--ink), 0 3px 8px -3px var(--shade);
-  cursor: pointer;
-  transition: transform var(--dip-time) ease-out;
-}
-
-#app[data-loading='true'] #begin-quiet,
-#begin-quiet[hidden] {
-  display: none;
-}
-
 .begin-bar {
-  width: 180px;
+  width: 100%;
   height: 6px;
-  margin-top: 6px;
   border-radius: 3px;
   background: var(--paper-lo);
   box-shadow: inset 0 0 0 1px var(--ink);
@@ -664,59 +596,12 @@ body {
   transition: transform 0.2s ease-out;
 }
 
-/* (a large screen: the card a size up) */
-@media (min-width: 700px) and (min-height: 640px) {
-  #begin {
-    max-width: 420px;
-    gap: 8px;
-    padding: 24px 34px 18px;
-  }
-
-  .begin-title {
-    font-size: 36px;
-  }
-
-  .begin-line {
-    font-size: 18px;
-  }
-
-  #app[data-loading='false'] .begin-go {
-    min-width: 220px;
-    font-size: 18px;
-  }
-
-  .begin-note,
-  #begin-quiet {
-    font-size: 14px;
-  }
-}
-
-/* (while it loads there is no room yet: the card in the middle of the dark) */
-#app[data-loading='true'] #door {
-  --door-x: 0px;
-}
-
-#app[data-begun='true'] #door {
-  opacity: 0;
-  transform: translate(var(--door-x), 8px);
-}
-
-#app[data-begun='true'] #begin,
-#app[data-begun='true'] #begin-quiet {
-  pointer-events: none;
-}
-
-#app[data-loading='true'] #begin {
-  cursor: progress;
-}
-
 #app[data-ui='0'] #label,
 #app[data-ui='0'] #stage,
 #app[data-ui='0'] #spot,
 #app[data-ui='0'] #countdown,
 #app[data-ui='0'] #deck,
-#app[data-ui='0'] #caption,
-#app[data-ui='0'] #door {
+#app[data-ui='0'] #caption {
   display: none;
 }
 
@@ -746,18 +631,24 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* (Nothing to begin if the page stopped while it was loading.) */
-#app[data-failed][data-loading='true'] #door {
-  display: none;
-}
-
 /* A phone held upright: the picture is a strip across the top; the pads are one row under it. */
 @media (max-aspect-ratio: 1/1) {
   /* (The room stands on the strip and the pads: its floor is right over them, a thumb away.) */
   #app {
+    --pb: calc(var(--pad) + 150px + var(--jo-meter, 0px) + var(--finish-row));
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: end center;
-    padding-bottom: calc(var(--pad) + 150px + var(--jo-meter, 0px) + var(--finish-row));
+    padding-top: 46px;
+    padding-bottom: var(--pb);
+  }
+
+  /* (the screen: what is seen of the room, 10px in from the sides, its foot where the room's is; the name over it,
+     on the desk. The room is wider than the screen here and goes with her under the frame, `follow`.) */
+  #app::before {
+    left: 12px;
+    right: 12px;
+    bottom: var(--pb);
+    height: clamp(56.25vw, calc(100vh - var(--pb) - 46px), calc(56.25vw / 0.46));
   }
 
   /* The room is as tall as what is left of the screen, and so wider than the screen: a part of its width is
@@ -840,11 +731,15 @@ body {
     text-align: center;
   }
 
-  /* (The card that starts it stands where the pads will: the room over it is seen whole, as on a poster.) */
-  #door {
-    --door-x: 0px;
-    place-content: end center;
-    padding-bottom: max(14px, env(safe-area-inset-bottom));
+  /* (the goal across the strip's top; while it loads, the bar and how far across it too) */
+  #goal,
+  .begin-bar,
+  .begin-go {
+    grid-column: 1 / -1;
+  }
+
+  #stage {
+    row-gap: 6px;
   }
 }
 
@@ -853,6 +748,11 @@ body {
   /* (eight pads, three across, so three rows stay under the Ready strip: the card as wide as the strip) */
   :root {
     --pad: 48px;
+    --title-h: 32px;
+  }
+
+  #label b {
+    font-size: 13px;
   }
 
   /* (The room at the left edge: what the screen has over is on the right, under the pads, not half on each side.) */
@@ -865,9 +765,13 @@ body {
     width: min(100vw, calc(100vh * 16 / 9));
   }
 
-  /* (the card before the bookcase of a room that is at the left edge) */
-  #door {
-    --door-x: calc(min(100vw, 100vh * 16 / 9) * 0.73 - 50vw + env(safe-area-inset-left));
+  #goal {
+    font-size: 13px;
+  }
+
+  /* (no room for the line under Prepare here: the goal says what to do, the badge where the page is) */
+  #phase-line {
+    display: none;
   }
 
   #deck {
@@ -944,9 +848,7 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .pad,
-  #ready,
-  #door,
-  #begin {
+  #ready {
     transition: none;
   }
 
@@ -1116,6 +1018,38 @@ body {
   opacity: 0.45;
 }
 
+/* Dead (Finish it, meter.js): the words grey ink on the cream, the bar emptied and grey with a flat line through
+   it, the portrait darkened and without colour. Start over gives back the card as it was. */
+#jo-meter[data-mood='dead'] .mood {
+  color: #4f4c57;
+}
+
+#jo-meter[data-mood='dead'] .mood-bar {
+  position: relative;
+  background: #d6d2cb;
+  border-color: #6d6a75;
+}
+
+#jo-meter[data-mood='dead'] .mood-bar i {
+  width: 0;
+  border-right: 0;
+}
+
+#jo-meter[data-mood='dead'] .mood-bar::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  top: 50%;
+  height: 1.5px;
+  margin-top: -0.75px;
+  background: #6d6a75;
+}
+
+#jo-meter[data-mood='dead'] .portrait img {
+  filter: grayscale(1) brightness(0.45);
+}
+
 /* A phone held upright: the card is a row of its own over the five pads, and the strip and the room stand that
    much higher (--jo-meter: the card and the gap under it; the strip's and the room's own rules add it). */
 @media (max-aspect-ratio: 1/1) {
@@ -1175,5 +1109,161 @@ body {
 @media (prefers-reduced-motion: reduce) {
   #jo-meter .mood-bar i {
     transition: none;
+  }
+}
+
+/* A wide screen: two columns (Tim, 2026-12-10). The room as large as it fits on the left, the interface in a column of
+   its own on the right: the name, the goal card, and the pads at the foot. The two are centred together, nothing
+   is over the room, and the black at the sides is the --edge alone where the width is what bounds the room. The
+   room's canvas is only moved and sized here: everything that lines up with it (her layer out before the room, the
+   ring, the count) measures where it is (main.js boxes(), front.js). */
+@media (min-height: 521px) and (min-aspect-ratio: 1/1) {
+  :root {
+    --edge: 22px;
+    --col: 280px;
+    --col-gap: 26px;
+    --room-w: min(calc(100vw - var(--col) - var(--col-gap) - 2 * var(--edge)), calc((100vh - 2 * var(--edge)) * 16 / 9));
+    --room-h: calc(var(--room-w) * 9 / 16);
+    --pair-x: calc((100vw - var(--room-w) - var(--col-gap) - var(--col)) / 2);
+    /* (the column is exactly as tall as the screen's bezel, outside edge to outside edge, Tim: the name's top at its
+       top, the pads' foot at its foot. 10.5px: the bezel's width, #app::before's outer ring) */
+    --bez-y: calc((100vh - var(--room-h)) / 2 - 10.5px);
+    /* (three pads across the column; smaller where the bezel is not tall enough for the name, the card and three
+       rows: 316px is the name, the goal card, the gap and the pad card's own frame and meter) */
+    --pad: min(calc((var(--col) - 40px) / 3), calc((var(--room-h) - 316px) / 3));
+    --title-h: 54px;
+  }
+
+  #app::before {
+    left: var(--pair-x);
+    top: calc((100vh - var(--room-h)) / 2);
+    width: var(--room-w);
+    height: var(--room-h);
+  }
+
+  #app {
+    justify-items: start;
+    padding-left: var(--pair-x);
+  }
+
+  #view,
+  #countdown {
+    width: var(--room-w);
+  }
+
+  #view {
+    height: var(--room-h);
+  }
+
+  /* (the name at the head of the column: large, in ink on the desk, no card) */
+  #label {
+    right: var(--pair-x);
+    top: var(--bez-y);
+    width: var(--col);
+    padding: 0 4px;
+    background: none;
+    justify-items: start;
+  }
+
+  #label b {
+    font-size: 32px;
+    line-height: 1.15;
+  }
+
+  #stage {
+    right: var(--pair-x);
+    top: calc(var(--bez-y) + var(--title-h));
+    width: var(--col);
+    padding: 16px;
+    gap: 10px;
+  }
+
+  #goal {
+    font-size: 19px;
+  }
+
+  #deck {
+    right: var(--pair-x);
+    bottom: var(--bez-y);
+    grid-template-columns: repeat(3, var(--pad));
+  }
+
+  #pad-scare {
+    grid-column: auto;
+    width: var(--pad);
+    grid-auto-flow: row;
+    gap: 2px;
+  }
+
+  #pad-scare .pad-glyph svg {
+    width: 30px;
+    height: 30px;
+  }
+
+  #pad-scare .pad-name {
+    font-size: 11px;
+  }
+}
+
+/* A phone on its side: two columns as well, the screen on the left and the narrow column of cards on the right. */
+@media (max-height: 520px) and (min-aspect-ratio: 1/1) {
+  :root {
+    --edge: 14px;
+    --col: 174px;
+    --col-gap: 16px;
+    --room-w: min(calc(100vw - var(--col) - var(--col-gap) - 2 * var(--edge)), calc((100vh - 2 * var(--edge)) * 16 / 9));
+    --room-h: calc(var(--room-w) * 9 / 16);
+    --pair-x: calc((100vw - var(--room-w) - var(--col-gap) - var(--col)) / 2);
+    /* (as on a wide screen: the column as tall as the bezel; the pads smaller where it is short) */
+    --bez-y: calc((100vh - var(--room-h)) / 2 - 10.5px);
+    --pad: min(48px, calc((var(--room-h) - 170px) / 3));
+    --title-h: 24px;
+  }
+
+  #app {
+    justify-items: start;
+    padding-left: var(--pair-x);
+  }
+
+  #view,
+  #countdown {
+    width: var(--room-w);
+  }
+
+  #view {
+    height: var(--room-h);
+  }
+
+  #app::before {
+    left: var(--pair-x);
+    top: calc((100vh - var(--room-h)) / 2);
+    width: var(--room-w);
+    height: var(--room-h);
+    --screen-r: 10px;
+  }
+
+  #label {
+    right: var(--pair-x);
+    top: var(--bez-y);
+  }
+
+  /* (the goal over a row of the badge and Begin: as short as the card can be) */
+  #stage {
+    right: var(--pair-x);
+    top: calc(var(--bez-y) + var(--title-h));
+    width: var(--col);
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+  }
+
+  #goal,
+  .begin-bar,
+  .begin-go {
+    grid-column: 1 / -1;
+  }
+
+  #deck {
+    right: var(--pair-x);
+    bottom: var(--bez-y);
   }
 }

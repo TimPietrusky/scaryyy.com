@@ -687,8 +687,9 @@ void main() {
       float wetHair = hair * smoothstep(0.05, 0.1, vRest.z) * smoothstep(1.2, 1.28, vRest.y) * smoothstep(1.42, 1.36, vRest.y) * smoothstep(0.08, 0.03, abs(vRest.x));
       float b = clamp(max(max(soak, runs * 0.9) * cloth, max(max(mouth, throat) * (1.0 - hair), wetHair * 0.7)), 0.0, 1.0) * uBlood;
       // (fresh: a deep red where it is thick, darker and browner at the edge of the soak, where it has gone into the cloth)
-      vec3 blood = mix(vec3(0.075, 0.004, 0.003), vec3(0.2, 0.008, 0.006), smoothstep(0.3, 0.9, b) * (0.7 + 0.3 * n));
-      base = mix(base, blood, b * 0.94);
+      vec3 blood = mix(vec3(0.06, 0.002, 0.0016), vec3(0.16, 0.004, 0.003), smoothstep(0.3, 0.9, b) * (0.7 + 0.3 * n));
+      // (soaked through: where it is at all it is nearly the whole colour of the cloth there)
+      base = mix(base, blood, min(1.0, b * 1.5) * 0.98);
     }
   }
   // (Between two points of her that face opposite ways the normal passes through nothing: such a point is given
@@ -1353,6 +1354,14 @@ class Floor {
 
 // ------------------------------------------------------------------ her
 export class Live {
+  /** Jo's blood on her (Finish it, main.js), 0..1: one for every copy of her (the room's, front.js's twin out before
+   * the room, her face in the scare: scare3d.js), for the whole session. */
+  get blood() {
+    return Live.BLOOD;
+  }
+  set blood(v) {
+    Live.BLOOD = v;
+  }
   constructor(gl, manifest, options) {
     this.gl = gl;
     this.manifest = manifest;
@@ -1421,6 +1430,9 @@ export class Live {
     // (The scare's, both of its kinds: her head wrenched on her neck, [roll, yaw, pitch] in radians, about her
     // face's own way, whatever it was turned to: `pose`.)
     this.twist = [0, 0, 0];
+    // (The scare's, in the room: one of her whole-body poses, `scareHit`; `{ name, t, len }`, t 0..1 over the hit.)
+    this.scarePose = null;
+    this.scareLast = null;
     this.shown = false;
     this.force = null;
     this.faceTo = null;
@@ -2087,6 +2099,276 @@ export class Live {
     this.pose(dt);
   }
 
+  // ---------------------------------------------------------------- the scare's poses (in the room)
+  /**
+   * One of her whole-body scare poses, played on her own clock over `len` seconds (the whole hit: snapped in within
+   * Live.SCARE_POSE.attack, held, let go by the end). `name`: one of Live.SCARE_POSES, or nothing: one at random,
+   * never the one before. `false` stops any at once. Returns the pose's name. Her root (`at`) is never touched: what
+   * moves her (the spider's drop and skitter, the hang's lift) moves her bones, and is gone when the pose is.
+   */
+  scareHit(len = 1, name) {
+    if (len === false) return (this.scarePose = null);
+    const all = Live.SCARE_POSES;
+    if (!all.includes(name)) {
+      const from = all.filter((n) => n !== this.scareLast);
+      name = from[Math.floor(Math.random() * from.length)];
+    }
+    this.scareLast = name;
+    this.scarePose = { name, t: 0, len: Math.max(0.3, len), run: true, seed: (Math.random() * 2 ** 31) >>> 0 };
+    return name;
+  }
+
+  /** The pose at this moment (advancing its clock by `dt` when it runs on its own): its amount `a` and what it needs. */
+  scareNow(dt) {
+    const p = this.scarePose;
+    if (!p || !Live.SCARE_POSES.includes(p.name)) return null;
+    const len = p.len ?? 1;
+    if (p.run && dt > 0) p.t += dt / len;
+    if (p.t >= 1) {
+      if (p.run) this.scarePose = null;
+      else p.a = 0;
+      return null;
+    }
+    const P = Live.SCARE_POSE;
+    const age = clamp(p.t, 0, 1) * len;
+    const exit = clamp(len * P.exitShare, P.exit[0], P.exit[1]);
+    const out = len - exit;
+    let a;
+    if (age <= 0) a = 0;
+    else if (age < P.attack) a = 1 - Math.pow(1 - Math.min(1, Math.ceil((age / P.attack) * P.steps - 1e-9) / P.steps), 3);
+    else if (age < out) a = 1;
+    else a = P.exitSteps[Math.min(P.exitSteps.length - 1, Math.floor(((age - out) / exit) * P.exitSteps.length))];
+    if (typeof p.amount === 'number') a = clamp(p.amount, 0, 1);
+    p.a = a;
+    const seed = p.seed ?? 1;
+    return { name: p.name, a, age, len, out, hold: age >= P.attack && age < out, side: seed & 1 ? 1 : -1, seed, step: Math.floor(age * P.hz) };
+  }
+
+  /** The pose's turns of her spine, neck, head and shoulders, put on `extra` (her own space: she faces +z, +x her left, y up). */
+  scareTurns(s, extra) {
+    const a = s.a;
+    if (a <= 0) return;
+    const put = (name, q) => (extra[name] = qmul(q, extra[name] ?? [0, 0, 0, 1]));
+    const about = (name, ax, by) => put(name, qaxis(ax[0], ax[1], ax[2], by * a));
+    const X = [1, 0, 0];
+    const Y = [0, 1, 0];
+    const Z = [0, 0, 1];
+    const sd = s.side;
+    // (a small stepped tremor while it is held: the joints jump a little, a few times a second, like dropped frames)
+    const r = noise(s.seed + s.step * 7919);
+    const j = (most) => (s.hold ? (r() * 2 - 1) * most : 0);
+    if (s.name === 'snap') {
+      // arms thrown up and out at wrong angles (`scareLimbs`); her shoulders jerked up, her head knocked to one side
+      about('clavicle_l', Z, 0.26);
+      about('clavicle_r', Z, -0.26);
+      about('spine_02', Z, -sd * 0.12);
+      about('neck_01', Z, sd * 0.22 + j(0.05));
+      about('head', Z, sd * 0.42 + j(0.08));
+      about('head', X, 0.14);
+    } else if (s.name === 'arch') {
+      // thrown backwards: her spine bent back joint by joint, her head after it, her arms flung back (`scareLimbs`)
+      about('spine_01', X, -0.3);
+      about('spine_02', X, -0.4);
+      about('spine_03', X, -0.36 + j(0.04));
+      about('neck_01', X, -0.38);
+      about('head', X, -0.46 + j(0.06));
+      about('head', Z, sd * 0.18);
+    } else if (s.name === 'stutter') {
+      // every joint of her top half jumps to a new wrong angle at once, `hz` times a second, and holds there
+      const q = noise(s.seed + Math.floor(s.age * Live.SCARE_POSE.hz) * 104729);
+      const n = (most) => (q() * 2 - 1) * most;
+      about('clavicle_l', Z, 0.1 + q() * 0.26);
+      about('clavicle_r', Z, -0.1 - q() * 0.26);
+      about('spine_03', Y, n(0.22));
+      for (const side of ['l', 'r']) {
+        // (her arms jerked out from her sides by different amounts, forward or back, forearms knocked about)
+        about(`upperarm_${side}`, Z, (side === 'l' ? 1 : -1) * (0.2 + q() * 0.8));
+        about(`upperarm_${side}`, X, n(0.6));
+        about(`lowerarm_${side}`, X, n(0.8));
+        about(`hand_${side}`, X, n(0.9));
+        about(`hand_${side}`, Z, n(0.5));
+      }
+      about('neck_01', Z, n(0.38));
+      about('neck_01', Y, n(0.3));
+      about('head', Z, n(0.48));
+      about('head', Y, n(0.65));
+      about('head', X, n(0.28));
+    } else if (s.name === 'spider') {
+      // down on all fours, backwards: turned so her back is to Jo, her hips tipped back, her spine after them, her
+      // head hanging upside down (`scareLimbs` puts her down and her hands and feet on the boards)
+      const Yaw = s.yaw;
+      const ax = [Math.cos(Yaw), 0, -Math.sin(Yaw)];
+      put('pelvis', qmul(qaxis(0, 1, 0, Yaw), qaxis(1, 0, 0, -1.15 * a)));
+      about('spine_01', ax, -0.18);
+      about('spine_02', ax, -0.22);
+      about('spine_03', ax, -0.2);
+      about('neck_01', ax, -0.36);
+      about('head', ax, -0.46 + j(0.06));
+    } else if (s.name === 'hang') {
+      // hung up by her neck: lifted off the boards, slumped, shoulders up to her ears, head dropped to one side,
+      // arms dead at her sides with the elbows out the wrong way, toes pointed down (`scareLimbs`, the feet)
+      about('pelvis', Y, j(0.07));
+      about('spine_01', Z, -sd * 0.07);
+      about('spine_03', X, 0.16);
+      about('clavicle_l', Z, 0.32);
+      about('clavicle_r', Z, -0.32);
+      about('neck_01', Z, sd * 0.4);
+      about('head', Z, sd * 0.5 + j(0.05));
+      about('head', X, 0.3);
+    }
+  }
+
+  /**
+   * The pose's whole-body moves and arms, after her bones are put: `world` her bones (her own space), `limb` and
+   * `from` as in `pose`, `jo` Jo in her space (or null). Lowers, lifts or skitters all of her body's bones (never her
+   * root), then reaches her arms.
+   */
+  scareLimbs(s, world, limb, jo) {
+    const a = s.a;
+    if (a <= 0) return;
+    const B = this.bone;
+    const nBody = this.nBody;
+    const L = Live.SCARE_LIMITS;
+    const shift = (dx, dy, dz) => {
+      for (let b = 0; b < nBody; b++) {
+        world[b].t[0] += dx;
+        world[b].t[1] += dy;
+        world[b].t[2] += dz;
+      }
+    };
+    if (s.name === 'spider') {
+      const hip = world[B.pelvis].t;
+      shift(0, -Math.max(0, hip[1] - L.spiderHip) * a, 0);
+      // (the skitter: toward Jo in two jerks while it is held, snapped back as it lets go)
+      const held = s.age - Live.SCARE_POSE.attack;
+      const by = s.hold ? (held >= 0.2 ? L.skitter[1] : held >= 0.06 ? L.skitter[0] : 0) : 0;
+      if (by > 0) shift(s.toJo[0] * by, 0, s.toJo[1] * by);
+    } else if (s.name === 'hang') shift(0, L.hangUp * a, 0);
+    const sd = s.side;
+    const Yaw = s.yaw ?? 0;
+    const ax = [Math.cos(Yaw), 0, -Math.sin(Yaw)];
+    const fw = [Math.sin(Yaw), 0, Math.cos(Yaw)];
+    ['l', 'r'].forEach((side) => {
+      const sg = side === 'l' ? 1 : -1;
+      const [b1, b2, b3] = [B[`upperarm_${side}`], B[`lowerarm_${side}`], B[`hand_${side}`]];
+      const S = world[b1].t;
+      const wrist = [...world[b3].t];
+      const mid0 = [...world[b2].t];
+      const l1 = Math.hypot(...sub(mid0, S));
+      const l2 = Math.hypot(...sub(wrist, mid0));
+      const arm = l1 + l2;
+      let dir = null;
+      let hint = null;
+      let bent = L.bent;
+      let through = true;
+      let wristBy = L.wrist;
+      if (s.name === 'snap') {
+        // one arm thrown up, the other out before her and down; each elbow bent the way an elbow does not go
+        if (sg === sd) {
+          dir = norm([0.45 * sg, 0.85, 0.18]);
+          hint = [S[0] - 0.25 * sg, S[1] + 0.1, S[2] + 0.4];
+        } else {
+          dir = norm([0.8 * sg, -0.22, 0.5]);
+          hint = [S[0] + 0.1 * sg, S[1] + 0.45, S[2] + 0.05];
+        }
+      } else if (s.name === 'arch') {
+        dir = norm([0.6 * sg, -0.5, -0.62]);
+        hint = [S[0] + 0.15 * sg, S[1] - 0.2, S[2] + 0.35];
+        bent = 0.93;
+      } else if (s.name === 'spider') {
+        // hands flat down on the boards by her shoulders, elbows splayed out and up
+        const want = [S[0] + ax[0] * sg * 0.12 + fw[0] * 0.06, 0.05, S[2] + ax[2] * sg * 0.12 + fw[2] * 0.06];
+        const to = mix3(wrist, want, a);
+        const bend = mix3(mid0, [S[0] + ax[0] * sg * 0.45, S[1] + 0.35, S[2] + ax[2] * sg * 0.45], a);
+        this.scareArm(world, limb, b1, b2, b3, to, bend);
+        this.scareWrist(world, b1, b2, b3, 0.7 * a);
+        return;
+      } else if (s.name === 'hang') {
+        dir = norm([-0.08 * sg, -1, 0.1]);
+        hint = [S[0] + 0.35 * sg, S[1] - 0.15, S[2] - 0.12];
+        bent = 0.94;
+        through = false;
+        wristBy = 0.7;
+      } else return;
+      let to;
+      let bend;
+      if (through) {
+        // (snapped through straight: out to its full length first, then on past it the wrong way)
+        if (a < 0.5) {
+          // (swung round her shoulder, not drawn across it: the hand on an arc, the arm opening out as it goes)
+          const d0 = sub(wrist, S);
+          const r0 = Math.hypot(...d0) || 1e-6;
+          const way = norm(mix3(norm(d0), dir, a * 2));
+          const k = r0 + (arm * 0.995 - r0) * a * 2;
+          to = [S[0] + way[0] * k, S[1] + way[1] * k, S[2] + way[2] * k];
+          bend = mid0;
+        } else {
+          const k = arm * (0.995 + (bent - 0.995) * (a - 0.5) * 2);
+          to = [S[0] + dir[0] * k, S[1] + dir[1] * k, S[2] + dir[2] * k];
+          bend = hint;
+        }
+      } else {
+        to = mix3(wrist, [S[0] + dir[0] * arm * bent, S[1] + dir[1] * arm * bent, S[2] + dir[2] * arm * bent], a);
+        bend = mix3(mid0, hint, a);
+      }
+      this.scareArm(world, limb, b1, b2, b3, to, bend);
+      this.scareWrist(world, b1, b2, b3, wristBy * Math.max(0, a * 2 - 1));
+    });
+  }
+
+  /**
+   * An arm reached by `limb`, then its forearm and hand put back on it without any roll of their own: each is carried
+   * by the bone above as it was on it, then swung (the least turn) down its new line. (`limb` alone turns the forearm
+   * from where it was, and a big swing of the upper arm leaves it rolled on its elbow: a wrung skin.)
+   */
+  scareArm(world, limb, b1, b2, b3, to, bend) {
+    const inv = (q) => [-q[0], -q[1], -q[2], q[3]];
+    const onUpper = qmul(inv(world[b1].q), world[b2].q);
+    const onFore = qmul(inv(world[b2].q), world[b3].q);
+    limb(b1, b2, b3, to, null, bend);
+    const carried = qmul(world[b1].q, onUpper);
+    world[b2].q = qmul(turnBetween(norm(qrot(carried, [0, 1, 0])), norm(sub(world[b3].t, world[b2].t))), carried);
+    world[b3].q = qmul(world[b2].q, onFore);
+  }
+
+  /** Her hand bent on at her wrist the way her elbow is bent (as far as `by`, radians): cocked back, fingers spread out of it. */
+  scareWrist(world, b1, b2, b3, by) {
+    if (by <= 0) return;
+    const u = norm(sub(world[b2].t, world[b1].t));
+    const f = norm(sub(world[b3].t, world[b2].t));
+    const c = cross(u, f);
+    const l = Math.hypot(...c);
+    if (l < 0.05) return;
+    world[b3].q = qmul(qaxis(c[0] / l, c[1] / l, c[2] / l, Math.min(by, Live.SCARE_LIMITS.wrist)), world[b3].q);
+  }
+
+  /** Where the pose wants her feet (`want`, her space), the knees' sides, the toes' point; returns what is left of `drop`. */
+  scareFeet(s, world, want, drop) {
+    const a = s.a;
+    if (a <= 0 || (s.name !== 'spider' && s.name !== 'hang')) return drop;
+    const B = this.bone;
+    const Yaw = s.yaw ?? 0;
+    const ax = [Math.cos(Yaw), 0, -Math.sin(Yaw)];
+    const fw = [Math.sin(Yaw), 0, Math.cos(Yaw)];
+    s.knee = [null, null];
+    ['l', 'r'].forEach((side, i) => {
+      const sg = side === 'l' ? 1 : -1;
+      const hip = world[B[`thigh_${side}`]].t;
+      if (s.name === 'spider') {
+        // feet flat on the boards before her hips, knees up and out
+        const to = [hip[0] + fw[0] * 0.3 + ax[0] * sg * 0.14, want[i][1], hip[2] + fw[2] * 0.3 + ax[2] * sg * 0.14];
+        want[i] = mix3(want[i], to, a);
+        s.knee[i] = [hip[0] + fw[0] * 0.18 + ax[0] * sg * 0.32, hip[1] + 0.5, hip[2] + fw[2] * 0.18 + ax[2] * sg * 0.32];
+      } else {
+        // hanging: her feet where her legs hang them, drawn in under her, a little bent
+        const ankle = world[B[`foot_${side}`]].t;
+        want[i] = mix3(want[i], [ankle[0] - sg * 0.035, ankle[1] + 0.03, ankle[2] - 0.02], a);
+      }
+    });
+    if (s.name === 'hang') s.toe = Live.SCARE_LIMITS.hangToe * a;
+    return drop * (1 - a);
+  }
+
   /**
    * Her bones for this moment. The captured walk as far as she has gone, as much of it as she is walking, on
    * top of how she stands, gives her hips, spine and arms. Her head and an arm are then turned to Jo as far as
@@ -2125,6 +2407,18 @@ export class Live {
     const reach = this.force?.reach ?? this.reach.value;
     const G = this.glitch;
     const extra = { ...G.limbs, head: G.head };
+    // The scare's whole-body pose in the room (`scareHit`): it takes her body over from `jolt` and `twist` for as
+    // long as it lasts. (The spider turns her back to Jo, her head first toward him: Jo's way, in her own space.)
+    const sp = this.staring > 0 ? null : this.scareNow(dt);
+    if (sp?.name === 'spider') {
+      const cy0 = Math.cos(a.yaw);
+      const sy0 = Math.sin(a.yaw);
+      const jx = this.joAt ? (this.joAt[0] - a.x) * cy0 - (this.joAt[2] - a.z) * sy0 : 0;
+      const jz = this.joAt ? (this.joAt[0] - a.x) * sy0 + (this.joAt[2] - a.z) * cy0 : 1;
+      const jl = Math.hypot(jx, jz);
+      sp.toJo = jl > 0.05 ? [jx / jl, jz / jl] : [0, 1];
+      sp.yaw = Math.atan2(-sp.toJo[0], -sp.toJo[1]) * sp.a;
+    }
     // `stare`: her face straight down the lens, level, no roll, whatever her head was thrown to; her shoulders
     // squared to it as far as a body turns (her spine takes that much of the turn, her neck the rest: she is no
     // living woman). The camera is up the room's open side (+z) and looks a little down on her. Her arms stay
@@ -2148,7 +2442,7 @@ export class Live {
     // at what is before her. Her spine bends her forward to it; her head comes square to the way her body faces,
     // whatever it was thrown to, chin up, and goes out before her. Her arms stay as they were thrown; her feet
     // stay where they are. Not with `stare` (that one is the camera's).
-    const jt = st > 0 ? 0 : clamp(this.jolt ?? 0, 0, 1);
+    const jt = st > 0 ? 0 : clamp(this.jolt ?? 0, 0, 1) * (1 - (sp?.a ?? 0));
     if (jt > 0) {
       const [low, mid, high, chin] = Live.JOLT;
       const bend = (name, by) => (extra[name] = qmul(qaxis(1, 0, 0, by * jt), extra[name] ?? [0, 0, 0, 1]));
@@ -2172,10 +2466,11 @@ export class Live {
       bend('spine_02', 0.33);
       bend('spine_03', 0.37);
     }
+    if (sp) this.scareTurns(sp, extra);
     // `twist` (the scare's): her head wrenched on her neck past where a neck goes, about her face's own way as
     // it is at that moment (after `stare` or `jolt` have turned it: put on her head bone below, in the frame her
     // face has on it); the top of her spine goes a little with it, her shoulder up to her ear.
-    const tw = this.twist;
+    const tw = sp ? this.twist.map((v) => v * (1 - sp.a)) : this.twist;
     let wrench = null;
     if (tw && (tw[0] || tw[1] || tw[2])) {
       extra.spine_03 = qmul(qaxis(0, 0, 1, tw[0] * Live.TWIST_BODY), extra.spine_03 ?? [0, 0, 0, 1]);
@@ -2273,9 +2568,27 @@ export class Live {
       world[b3].t = end;
       return { turn2, end };
     };
+    // `kneel` (Finish it, main.js; 0..1): she is down on him, on her knees, her hips brought down toward
+    // Live.KNEEL_HIP over the floor (1: all the way). Her legs are put on the floor below: knees and shins on the
+    // boards; `hands` (room points) puts her hands down on him.
+    const kn = clamp(this.kneel ?? 0, 0, 1.2);
+    if (kn > 0) {
+      const hipY = (world[B.thigh_l].t[1] + world[B.thigh_r].t[1]) / 2;
+      const by = kn * Math.max(0, hipY - Live.KNEEL_HIP);
+      for (let b = 0; b < nBody; b++) world[b].t[1] -= by;
+    }
+    if (this.hands) {
+      // (each hand to the nearer of the two points on its own side: her left to the one more to her left)
+      const pts = this.hands.map(toModel).sort((p, q) => q[0] - p[0]);
+      ['l', 'r'].forEach((side, i) => {
+        const [b1, b2, b3] = [B[`upperarm_${side}`], B[`lowerarm_${side}`], B[`hand_${side}`]];
+        const { turn2 } = limb(b1, b2, b3, pts[i], null);
+        world[b3].q = qmul(turn2, world[b3].q);
+      });
+    }
     // Her arm to him, when he is within reach: the arm on his side, raised along the line from her shoulder to
     // his head, a little short of straight. As far as the move has got (it draws back a little first).
-    if (jo && Math.abs(reach) > 1e-3) {
+    if (jo && Math.abs(reach) > 1e-3 && !this.hands) {
       const side = jo[0] >= 0 ? 'l' : 'r';
       const [b1, b2, b3] = [B[`upperarm_${side}`], B[`lowerarm_${side}`], B[`hand_${side}`]];
       const shoulder = world[b1].t;
@@ -2287,6 +2600,7 @@ export class Live {
       // (her hand goes with her forearm, and opens toward him as it comes up)
       world[b3].q = qmul(turn2, world[b3].q);
     }
+    if (sp) this.scareLimbs(sp, world, limb, jo);
 
     // Her feet: both on the floor, at every hold, under where her legs have them (a stride caught mid-step is
     // put down: both feet flat, her hips brought down to them). While she holds nothing of her moves, so
@@ -2302,25 +2616,49 @@ export class Live {
       const far = Math.hypot(...sub(want[i], hip));
       if (far > leg * 0.998) drop = Math.max(drop, Math.min(0.12, (far - leg * 0.998) * 1.15));
     });
+    if (sp) drop = this.scareFeet(sp, world, want, drop);
     if (drop > 0) for (let b = 0; b < nBody; b++) world[b].t[1] -= drop;
-    // `kneel` (Finish it, main.js; metres): she is down on her haunches over him, her hips brought down by that
-    // much, her feet where they were, her knees out before her.
-    const kn = Math.max(0, this.kneel ?? 0);
-    if (kn > 0) for (let b = 0; b < nBody; b++) world[b].t[1] -= kn;
     ['l', 'r'].forEach((side, i) => {
       const [b1, b2, b3, b4] = [B[`thigh_${side}`], B[`calf_${side}`], B[`foot_${side}`], B[`ball_${side}`]];
       const knee = world[b2].t;
-      limb(b1, b2, b3, want[i], null, kn > 0 ? [knee[0], knee[1], knee[2] + Live.KNEEL_BEND] : null);
+      // (down on him, `kneel`: her hips low enough, her knee is on the boards a little before her hip and out to
+      // its side, her shin flat on the boards behind it, her foot at its end; else crouched, her feet down)
+      const hip = world[b1].t;
+      const l1 = Math.hypot(...sub(knee, hip));
+      const l2 = Math.hypot(...sub(world[b3].t, knee));
+      const kneeY = Live.KNEE_FLOOR;
+      const spread = (i ? -1 : 1) * Live.KNEEL_SPREAD;
+      const reach2 = l1 * l1 - (hip[1] - kneeY) ** 2 - spread * spread;
+      if (kn > 0 && reach2 > 0.0025) {
+        const k = [hip[0] + spread, kneeY, hip[2] + Math.sqrt(reach2)];
+        const back = Math.sqrt(Math.max(0, l2 * l2 - (kneeY - Live.SHIN_FOOT) ** 2));
+        const { turn2 } = limb(b1, b2, b3, [k[0], Live.SHIN_FOOT, k[2] - back], null, k);
+        // (her foot goes with her shin, and lies along the boards behind it, its top down: as a kneeling foot does)
+        world[b3].q = qmul(qaxis(1, 0, 0, Math.PI / 2), qmul(turn2, world[b3].q));
+        for (let e = 0; e < 4; e++) this.local[b4].q[e] = D.rest_q[b4 * 4 + e];
+        from(b4);
+        this.feet[i] = toRoom(world[b3].t);
+        return;
+      }
+      limb(b1, b2, b3, want[i], null, kn > 0 ? [knee[0], knee[1], knee[2] + Live.KNEEL_BEND] : sp?.knee?.[i] ?? null);
       // (flat on the boards, whatever the stride had it doing: as it lies when she stands, turned the way it points)
       const lies = qrot(world[b3].q, [0, 1, 0]);
       const flat = this.restFoot[i];
       world[b3].q = qmul(qaxis(0, 1, 0, Math.atan2(lies[0], lies[2]) - Math.atan2(flat.dir[0], flat.dir[2])), flat.q);
+      // (the scare's hang: her toes pointed down, about the foot's own side-to-side)
+      if (sp?.toe) world[b3].q = qmul(qaxis(Math.cos(Math.atan2(lies[0], lies[2])), 0, -Math.sin(Math.atan2(lies[0], lies[2])), sp.toe), world[b3].q);
       // (and her toes with it: as they lie when she stands, not as the stride had them bent)
       for (let e = 0; e < 4; e++) this.local[b4].q[e] = D.rest_q[b4 * 4 + e];
       from(b4);
       this.feet[i] = toRoom(world[b3].t);
     });
 
+    // (for Finish it's check: her lowest joint and her hips, over the boards, in the room)
+    if (kn > 0 || this.hands) {
+      let lowest = Infinity;
+      for (let b = 0; b < nBody; b++) lowest = Math.min(lowest, world[b].t[1]);
+      this.grounded = { lowest: lowest + a.y, pelvis: world[B.pelvis].t[1] + a.y, root: a.y, floor: this.floor.height(a.x, a.z), knees: [world[B.calf_l].t[1] + a.y, world[B.calf_r].t[1] + a.y], hands: [world[B.hand_l].t[1] + a.y, world[B.hand_r].t[1] + a.y] };
+    } else this.grounded = null;
     // Skin: for each bone of her body, world times inverse bind (3 x 4, row by row), as a matrix's columns.
     const out = this.boneData;
     const I = D.inv_bind;
@@ -3620,7 +3958,7 @@ export class Live {
       gl.uniform1f(pr.u.uBump, Live.BUMP);
       gl.uniform1f(pr.u.uHairDark, Live.HAIR_DARK);
       gl.uniform1f(pr.u.uDebug, Live.DEBUG);
-      gl.uniform1f(pr.u.uBlood, Live.LOOK ? this.blood ?? 0 : 0);
+      gl.uniform1f(pr.u.uBlood, Live.LOOK ? Live.BLOOD : 0);
       gl.uniform1f(pr.u.uSplit, Live.SPLIT);
       gl.uniform3fv(pr.u.uClothTint, Live.CLOTH);
       gl.uniform4f(pr.u.uHairFlat, look.HAIR[0], look.HAIR[1], look.HAIR[2], Live.LOOK ? 1 : 0);
@@ -3751,6 +4089,7 @@ export class Live {
 }
 // What was set by eye against the film's own pictures of her (docs/proof/round5).
 // Her look: a dead woman (the face of the jump scare, assets/scare). Set by eye in the page's own captures (docs/proof/her-look).
+Live.BLOOD = 0;                       // Jo's blood on her, 0..1 (Finish it: main.js sets it as `live.blood`)
 Live.LOOK = 1;                        // (0: as she was, a living woman in a clean gown; for a capture of before and after)
 Live.HAND = [0.7, 0.72, 0.71];        // her hands, before their dirt: as white as her feet
 Live.SKIN = [0.7, 0.72, 0.71];        // her dead skin: bloodless, a breath toward grey-green, never pink
@@ -3763,7 +4102,11 @@ Live.SHEEN = [0.012, 0.02, 0.036];    // and its sheen, cold too: grey under the
 Live.WAS = { HAND: [0.5, 0.36, 0.3], HAIR: [0.03, 0.021, 0.016], SHEEN: [0.03, 0.024, 0.019], SKIN_GLOW: [0.3, 0.07, 0.03] };
 Live.HAIR_DARK = 0.34;
 Live.SPLIT = 0;           // (a check only, scripts/proof/31-finish-it.mjs: >0, Jo is drawn flat red above his knee and green below, she blue, and counted: `split`)
-Live.KNEEL_BEND = 0.35;   // Finish it: how far forward of her her knees are pushed as she crouches (metres before her, for the bend)
+Live.KNEEL_BEND = 0.35;
+Live.KNEEL_HIP = 0.34;    // Finish it: how high her hips are over the floor at `kneel` 1, astride him (metres)
+Live.KNEE_FLOOR = 0.055;  // her knee joint's height over the boards when she kneels (the kneecap on the floor)
+Live.SHIN_FOOT = 0.045;   // and her ankle's, her shin flat behind it
+Live.KNEEL_SPREAD = 0.17; // how far out to each side of her hip her knee goes (astride him)   // Finish it: how far forward of her her knees are pushed as she crouches (metres before her, for the bend)
 Live.DEBUG = 0;           // (for looking at one part of her light at a time: 1 her colour, 2 the light from everywhere, 3 the lamp's, 4 normals, 5 parts)
 Live.RIBBONS = 1;
 // Her hair's parting (`live.hairPart`): how far round her head the front of it goes at her face and below her chin
@@ -3794,6 +4137,13 @@ Live.STARE_CHIN = 0.05;   // how far her chin is down when she stares, from squa
 Live.STARE_BODY = 1.15;   // how far round her shoulders go for it (radians): her neck turns the rest
 Live.JOLT = [0.1, 0.2, 0.24, 0.1];   // thrown forward by the scare in the room (`jolt` at 1): how far her spine bends at each of its three joints, and how far her chin is up (radians)
 Live.TWIST_BODY = 0.18;   // the scare's `twist`: how much of her head's roll the top of her spine takes with it
+// The scare's whole-body poses in the room (`scareHit`, `scarePose`; docs/proof/scare-poses/README.md): their names,
+// and their timing: snapped in over `attack` seconds in `steps` jerks, held, let go in the exit (`exitShare` of the
+// hit, within `exit` seconds) by the `exitSteps` levels in turn; `hz`: how often a stutter's joints jump.
+Live.SCARE_POSES = ['snap', 'arch', 'stutter', 'spider', 'hang'];
+Live.SCARE_POSE = { attack: 0.1, steps: 3, exitShare: 0.3, exit: [0.15, 0.35], exitSteps: [0.55, 0.85, 0.2, 0], hz: 14, hold: 0.03 };
+// how far each pose goes (radians, metres): most rotations are kept under what her skin holds without folding
+Live.SCARE_LIMITS = { bent: 0.9, wrist: 0.9, spiderHip: 0.3, skitter: [0.13, 0.26], hangUp: 0.16, hangToe: 0.9 };
 Live.REACH = 3.0;         // how far out of the room's open side she can be walked, toward the camera (metres past where the floor ends)
 Live.PACE = 2.2;          // how fast she travels, metres a second (what is seen catches up with it in bursts)
 Live.SEED = 20261209;     // the seed of her jumps

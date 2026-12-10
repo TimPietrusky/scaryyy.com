@@ -529,6 +529,20 @@ export const SCARE_CLIP = {
   lampIn: [[0.03, 0.55], [0.07, 0]],   // the lamp dying as she comes: until when (seconds from the hit) how much of it is lit; out after the last
   lampBack: [[0.1, 0], [0.18, 0.75], [0.27, 0.15], [0.42, 1]],   // and back once she has gone: one pulse, then on
   calm: 0.6,                // with reduced motion: no IN, no OUT, no glitches; her face for this long, cut in and out
+  // In the room (Tim: the same language on her where she stands, `atRoom`): what differs from the glass's
+  room: {
+    length: 1.9,            // seconds from the hit to the end, every time (the way out, a blink, the crack, her hair shut)
+    source: 0.64,           // IN: her throw at what is before her, as long as it took before (0.16 s at 4x)
+    inSpeed: [4, 4],        // (the speed is then drawn by inRate only)
+    hold: [0.45, 0.7],      // HOLD: shaking with the scream
+    windup: [0.6, 2.4],     // the wait from the tap, least and most seconds: the lamp buzzes or the television glitches in it
+    tellAt: [0.15, 0.7],    // when, as shares of the wait
+    blink: [0.1, 0.18],     // gone after the way out (not after the rewind), least and most seconds; then where she stood
+    crackWait: [0.08, 0.16],    // then her head cracks back after this long
+    push: [1.15, 1.3, 0.12, 0.45],   // the camera pushed in toward her to this, least and most; in over IN and this; back over this from OUT
+    crouch: [1.1, 0.55],    // the crouch: how far down to her knees (live.js kneel), how far bent over (hunch, radians)
+    smear: [1.7, 0.6],      // the smear: how far her head is whipped round (radians, yaw) and rolled with it
+  },
 };
 const Z = 2147483000;
 // (a style is written only when it changes: Chrome takes every write, the same value again included, as a change of
@@ -813,8 +827,8 @@ export class Scare3D {
    * (take, pitch, level, heat, start) with where in the take it is at every frame shown (`audioAt`). `calm`:
    * reduced motion, cut in and out. The same plan makes the picture (`atClip`) and the sound (sound.js `renderClip`).
    */
-  static clipPlan(seed, calm = false, takes = ['scare']) {
-    const C = SCARE_CLIP;
+  static clipPlan(seed, calm = false, takes = ['scare'], kind = 'lens') {
+    const C = kind === 'room' ? { ...SCARE_CLIP, ...SCARE_CLIP.room, crouch: SCARE_CLIP.crouch, smear: SCARE_CLIP.smear } : SCARE_CLIP;
     const G = C.glitch;
     const S = C.sound;
     let s = (seed >>> 0) % 2147483647 || 1;
@@ -954,7 +968,13 @@ export class Scare3D {
     const audioAt = (x) =>
       x <= outStart ? along(x) : exit === 'rewind' ? (x < outEnd ? top - (top - home) * Math.pow((x - outStart) / outT, 1.3) : home) : exit === 'stutter' ? top + (rate * Math.min(x - outStart, most)) / 60 : outA(outT ? Math.min(1, (x - outStart) / outT) : 1);
     const exitOf = (x) => (x >= outStart && x < outEnd && outT ? { kind: exit, u: (x - outStart) / outT } : null);
-    return { seed, calm, length: C.length, N, inSpeed, inRate, exit, seq, exitOf, outSpeed, inT, holdT, outT, outStart, outEnd, d, marks, tears, take, semis, rate, gainDb, hot, drive, start, sigma, phaseOf, audioAt, sound: S };
+    // (the room's own draws, after all the rest: a glass plan from the same seed is as it was)
+    const R = SCARE_CLIP.room;
+    const blink = pick(R.blink);
+    const crackWait = pick(R.crackWait);
+    const push = pick(R.push);
+    const whip = rnd() < 0.5 ? -1 : 1;
+    return { seed, kind, blink, crackWait, push, whip, calm, length: C.length, N, inSpeed, inRate, exit, seq, exitOf, outSpeed, inT, holdT, outT, outStart, outEnd, d, marks, tears, take, semis, rate, gainDb, hot, drive, start, sigma, phaseOf, audioAt, sound: S };
   }
 
   /** The clip's frame `t` seconds after its hit: which frame it is, the frame shown (frames, glitched), how far into her pose, which part, where in the take, a tear. */
@@ -1011,7 +1031,7 @@ export class Scare3D {
     this.wasShown = h.shown !== false;
     this.twitched = -1;
     // At the glass the lamp dies (if it is on) as she is snapped in, not before.
-    this.lampWas = this.mode === 'lens' && typeof h.lamp === 'function' && !!h.lamp();
+    this.lampWas = (this.mode === 'lens' || this.mode === 'room') && typeof h.lamp === 'function' && !!h.lamp();
     /**
      * The windup (docs/proof/scare-research.md): seconds from the tap to the start of the hit. The tap answers at
      * once (the beds cut, her head twitches; at the glass the television's picture hiccups and the lamp buzzes),
@@ -1023,7 +1043,10 @@ export class Scare3D {
     this.hidden = !!this.hunt;
     // (at the glass the hit is one clip, drawn now; its sound is made from it too: sound.js `scare` takes `clipNext`)
     const takes = ['scare', 'scare_room', 'scare_far'].filter((n) => h.sound?.buffers?.[n]);
-    this.clip = this.hunt ? Scare3D.clipPlan(typeof Scare3D.FIX_SEED === 'number' ? Scare3D.FIX_SEED : (performance.now() * 1000) | 0, this.calm, takes) : null;
+    // (in the room too, its own kind of clip: `atRoom`)
+    this.clip = this.hunt || this.mode === 'room' ? Scare3D.clipPlan(typeof Scare3D.FIX_SEED === 'number' ? Scare3D.FIX_SEED : (performance.now() * 1000) | 0, this.calm, takes, this.hunt ? 'lens' : 'room') : null;
+    const RW = SCARE_CLIP.room.tellAt;
+    this.tell = this.mode === 'room' ? { kind: Math.random() < 0.5 ? 'buzz' : 'tv', at: this.lead * (RW[0] + Math.random() * (RW[1] - RW[0])) } : null;
     if (h.sound) h.sound.clipNext = this.clip;
     // (at the glass, each hit of this page load a step closer: `Scare3D.ZOOM_STEPS`; `?zoom=` holds one for tests)
     this.zoom = this.hunt ? Scare3D.ZOOM ?? Scare3D.ZOOM_STEPS[Math.min(Scare3D.lensHits, Scare3D.ZOOM_STEPS.length - 1)] : 1;
@@ -1094,7 +1117,7 @@ export class Scare3D {
   windup() {
     if (typeof Scare3D.FIX_WIND === 'number') return Scare3D.FIX_WIND;
     if (Scare3D.NO_WINDUP) return 0;
-    if (this.mode === 'room') return Scare3D.ROOM_WINDUP[0] + Math.random() * (Scare3D.ROOM_WINDUP[1] - Scare3D.ROOM_WINDUP[0]);
+    if (this.mode === 'room') return SCARE_CLIP.room.windup[0] + Math.random() * (SCARE_CLIP.room.windup[1] - SCARE_CLIP.room.windup[0]);
     const [least, most, skew, apart] = Scare3D.WINDUP;
     const was = Scare3D.lastWind;
     let w = least;
@@ -1291,7 +1314,7 @@ export class Scare3D {
     if (!live) return this.end();
     const lens = this.mode === 'lens';
     if (lens && !front) return this.end();
-    if (this.clip) return this.atClip(t);
+    if (this.clip) return lens ? this.atClip(t) : this.atRoom(t);
     const calm = this.calm;
     const st = this.state;
     const back = this.back;
@@ -1624,6 +1647,142 @@ export class Scare3D {
   }
 
   /**
+   * The clip in the room (Tim: the glass's language on her, where she stands): the same plan (`clipPlan(.., 'room')`)
+   * on her body, the way she faces. Armed: her head twitched, and the lamp buzzes or the television glitches at a
+   * moment drawn in the wait. IN: she is thrown at what is before her and her head wrenched, at the drawn speed;
+   * HOLD: shaking with the scream; OUT, one of the ways out: rewound (pose and scream backwards); a crouch (down to
+   * her knees, then gone); a stutter (her frames again and again, one torn, then gone); a smear (her head and body
+   * whipped sideways, the room's colours split, then gone). Gone: a blink, then she is where she stood (she never
+   * moved), her head still wrenched; it cracks back, and her hair falls shut. The camera pushes in toward her for
+   * the hit and eases back (main.js `view`, `push`).
+   */
+  atRoom(raw) {
+    const h = this.her();
+    const { live, sound } = h;
+    const C = this.clip;
+    const R = SCARE_CLIP.room;
+    const calm = this.calm;
+    const st = this.state;
+    const played = this.held === null;
+    const once = (key, fn) => {
+      if (played && !this.done.has(key)) {
+        this.done.add(key);
+        fn();
+      }
+    };
+    const t = raw - this.lead;
+    const armed = t < 0;
+    const P = this.pose ?? { roll: 0, yaw: 0, pitch: 0 };
+    this.ticks++;
+    // the wind-up's tell: the lamp buzzes (dipping unevenly as it does) or the television's picture glitches
+    const tell = this.tell;
+    let dark = 0;
+    if (armed && tell && raw >= tell.at) {
+      if (tell.kind === 'buzz') {
+        once('tell', () => sound?.buzz?.());
+        if (!calm && raw < tell.at + Scare3D.BUZZ) dark = Scare3D.BUZZ_DIP * hash(Math.floor(raw * 45) + this.count * 7);
+      } else once('tell', () => h.tv?.(Math.random() < 0.5 ? 'hiccup' : 'drop'));
+    }
+    if (this.lampWas) h.lamp(dark);
+    const f = armed ? null : this.clipFrame(t);
+    if (f) this.hitSeen = true;
+    this.phase = f ? f.phase : 'wait';
+    this.sigma = f ? f.sigma : 0;
+    const ex = f && !calm ? C.exitOf(f.x) : null;
+    const exitNow = ex?.kind ?? null;
+    const eu = ex?.u ?? 0;
+    const shown = !!f && f.phase !== 'gone';
+    const sg = shown ? f.sigma : 0;
+    // (after the way out: how long since; gone for a blink, unless it was rewound; then her head cracks back)
+    const after = f && f.phase === 'gone' ? t - C.outEnd / 60 : -1;
+    const blink = C.exit === 'rewind' || calm ? 0 : C.blink;
+    this.hidden = after >= 0 && after < blink;
+    const crackAt = blink + C.crackWait;
+    const fell = after >= 0 ? smooth(after - crackAt - Scare3D.CRACK_FRAMES / 60, 0, Scare3D.FALL) : 0;
+    // her hair parted while she is there, shut again after the crack
+    if (typeof live.hairPart === 'number') live.hairPart = armed ? 0 : shown ? (calm ? 1 : smooth(sg, 0, 0.35)) : 1 - fell;
+    if (typeof live.stare === 'number') live.stare = 0;
+    // (the stutter's frames each its own tremor, the same each time it is shown again, and larger)
+    const jit = shown && !calm && (f.phase === 'hold' || exitNow === 'stutter') ? SCARE_CLIP.jitter : null;
+    const jk = exitNow === 'stutter' ? 2.5 : 1;
+    const jn = f ? (exitNow === 'stutter' ? Math.floor(f.x) * 13 + 5 : f.n * 7) + (C.seed % 1009) : 0;
+    // thrown at what is before her, a little past it as she lands, shaking with the scream
+    const ju = t - C.inT / 60;
+    let jolt = shown ? sg * (1 + (calm ? 0 : 0.12 * Math.exp(-Math.pow((ju - 0.03) / 0.05, 2)))) : 0;
+    if (jit) jolt += jk * 0.06 * (hash(jn + 9) * 2 - 1);
+    if (typeof live.jolt === 'number') live.jolt = clamp(jolt, 0, 1);
+    // the crouch: down to her knees and bent over, fast
+    const kneel = exitNow === 'crouch' ? R.crouch[0] * Math.pow(eu, 1.3) : 0;
+    if (exitNow === 'crouch' || this.knelt) {
+      live.kneel = kneel;
+      live.hunch = exitNow === 'crouch' ? R.crouch[1] * eu : 0;
+      this.knelt = exitNow === 'crouch';
+    }
+    // her head: twitched in the wait; wrenched as she comes; whipped round in the smear; rewound to half of it;
+    // after, still wrenched until it cracks back to where it was, in two frames
+    if (Array.isArray(live.twist)) {
+      if (armed) live.twist = [...this.armTwist];
+      else {
+        let by;
+        if (shown) by = exitNow === 'rewind' ? 0.45 + 0.55 * sg : calm ? 1 : smooth(sg, 0.2, 0.85) + Scare3D.TWIST_OVER * Math.exp(-Math.max(0, ju) / 0.06) * (ju >= 0 ? 1 : 0);
+        else by = after < crackAt ? (C.exit === 'rewind' ? 0.45 : 0.6) : after < crackAt + Scare3D.CRACK_FRAMES / 60 ? 0.25 : 0;
+        if (!shown && after >= crackAt) once('crack', () => sound?.crack?.(1));
+        let [r, y, p] = [P.roll * by, P.yaw * by, P.pitch * by];
+        if (jit) {
+          const dg = (jk * jit[1] * Math.PI) / 180;
+          r += (hash(jn + 1) * 2 - 1) * dg;
+          y += (hash(jn + 2) * 2 - 1) * dg * 0.7;
+          p += (hash(jn + 3) * 2 - 1) * dg * 0.5;
+        }
+        if (exitNow === 'smear') {
+          y += C.whip * R.smear[0] * Math.pow(eu, 1.2);
+          r += C.whip * R.smear[1] * Math.pow(eu, 1.2);
+        }
+        live.twist = [r, y, p];
+      }
+    }
+    // her face under her hair, her jaw as loud as the scream is where the clip has it; shut again after
+    st.show = armed || this.hidden ? 0 : 1;
+    st.gaze = null;
+    st.pull = typeof live.hairPart === 'number' ? 0 : 0.06 * (shown ? 1 : 1 - fell);
+    let jaw = 0;
+    if (shown) {
+      const open = clamp(0.2 + 0.86 * Math.pow(this.loudAt(C.take, f.a), 0.6), 0, 1);
+      jaw = 0.07 + (open - 0.07) * smooth(sg, 0.3, 0.9);
+      if (jit) jaw = clamp(jaw + 0.05 * (hash(jn + 4) * 2 - 1), 0, 1);
+      this.last.jaw = jaw;
+    } else if (after >= 0) jaw = this.last.jaw * (1 - smooth(after, 0, 0.3));
+    st.jaw = jaw;
+    // her own pale light, and a burst of it as she lands
+    const near = armed ? 0 : shown ? 1 : 1 - fell;
+    const spike = calm || !shown || ju < 0 ? 0 : Math.max(0, 1 - ju / 0.16);
+    const lit = live.lit?.light;
+    const lamp = clamp(lit?.lamp?.[0] ?? 1, 0, 1);
+    const tv = lit?.tv ?? [1, 1, 1];
+    const tvMost = Math.max(tv[0], tv[1], tv[2], 1e-3);
+    const gl = (Scare3D.PALE * near * (0.82 + 0.18 * lamp) + Scare3D.PALE_FLASH * spike) / (1 + 0.6 * (1 - lamp));
+    st.glass = [0, 1, 2].map((i) => gl * (Scare3D.COLD[i] * (1 - Scare3D.ROOM) + Scare3D.ROOM * (lamp * Scare3D.WARM[i] + (1 - lamp) * 1.25 * (tv[i] / tvMost) * Scare3D.COLD[i])));
+    st.wide = 1;
+    this.shows = armed || this.hidden ? 0 : shown ? 1 : 1 - fell;
+    // the room back once she has gone out: the beds (the clip's sound is cut dead there), the television's picture
+    if (after >= 0) {
+      once('beds', () => (sound?.drop?.(false, undefined, Scare3D.BEDS_BACK[1]), (this.dropped = false)));
+      if (this.frozen) once('tv', () => (h.tv?.('free'), (this.frozen = false)));
+    }
+    // a tear in the room's last pass (main.js); the smear splits its colours, more as it goes
+    const tear = !shown || calm ? null : f.tear ? [{ scan: 1, rgb: 2, pop: 3 }[f.tear[1]], f.tear[2], f.tear[3], 0] : exitNow === 'smear' ? [2, 0.5 + 0.5 * eu, (C.seed + f.n) % 997, 0] : null;
+    h.tear?.(tear);
+    // the camera: pushed in toward her for the hit (in as she comes, held, eased back as she goes), and its jolt as she lands
+    const pin = calm || armed ? 0 : out3(clamp(t / (C.inT / 60 + R.push[2]), 0, 1));
+    const pout = calm || armed ? 0 : smooth(t - C.outStart / 60, 0, R.push[3]);
+    h.push?.(1 + (C.push - 1) * pin * (1 - pout));
+    const app = this.dom?.app ?? document.getElementById('app') ?? document.body;
+    const jd = calm || !shown || ju < 0 || ju > Scare3D.JOLT[4] ? 0 : Math.exp(-ju / 0.06) * Math.cos(2 * Math.PI * 11 * ju) * (1 - ju / Scare3D.JOLT[4]);
+    const J = this.joltWay;
+    css(app, { transform: Math.abs(jd) > 0.005 ? `translate(${(J.px * jd * Math.cos(J.dir)).toFixed(1)}px, ${(J.px * jd * Math.sin(J.dir)).toFixed(1)}px) rotate(${(J.roll * jd).toFixed(2)}deg)` : '' });
+  }
+
+  /**
    * At the glass, the zoom of this one (`this.zoom`, from `Scare3D.ZOOM_STEPS`) and where her mouth is put for it
    * (shares of the page), for a page `W` x `H`, her face's fill at 1x `base`, her mouth's place at 1x `ax`, `ay`.
    * Her face is grown about its middle (brow to chin) as it is at 1x, then her screaming mouth's box
@@ -1835,6 +1994,14 @@ export class Scare3D {
     // (after the clip she stands where she stood before it, facing as she did (Tim: never moved by a scare); the
     // pads as they were; the television's picture running again; no tear left on the page)
     this.her().tear?.(null);
+    // (the room's: the camera back, her knees and back as they were, the tell spent)
+    this.her().push?.(1);
+    if (this.knelt && live) {
+      live.kneel = 0;
+      live.hunch = 0;
+    }
+    this.knelt = false;
+    this.tell = null;
     if (front && 'tear' in front) front.tear = null;
     if (sound && sound.clipNext === this.clip) sound.clipNext = null;
     this.clip = null;
@@ -1873,7 +2040,8 @@ export class Scare3D {
     this.held = null;
     this.back = T.HOLD;
     // A second fright, now and then, at the glass: 2 to 6 s later, for two frames, unless the player does anything first.
-    if (natural && was.played && was.mode === 'lens' && !this.calm && Math.random() < Scare3D.MINI[0]) {
+    if (natural && was.played && (was.mode === 'lens' || was.mode === 'room') && !this.calm && Math.random() < Scare3D.MINI[0]) {
+      this.miniMode = was.mode;
       const wait = Scare3D.MINI[1] + Math.random() * (Scare3D.MINI[2] - Scare3D.MINI[1]);
       this.miniDue = setTimeout(() => this.mini(), wait * 1000);
       this.miniAt = performance.now() + wait * 1000;
@@ -1901,6 +2069,7 @@ export class Scare3D {
     this.cancelMini();
     const h = this.her();
     const { live, front, sound } = h;
+    if (this.miniMode === 'room') return this.miniRoom();
     if (this.running || !this.lensReady || this.pick() !== 'lens' || document.hidden || !live || !front) return;
     this.minis = (this.minis ?? 0) + 1;
     const lampOn = typeof h.lamp === 'function' && !!h.lamp();
@@ -1928,6 +2097,46 @@ export class Scare3D {
       front.lunge = 0.95;
       const tv = live.lit?.light?.tv ?? [1, 1, 1];
       Object.assign(this.state, { show: 1, jaw: 0.45, gaze: [-LIVE.camera.forward[0], -LIVE.camera.forward[1], -LIVE.camera.forward[2]], glass: [0, 0, 0], wide: 0, key: tv.map((c) => c * Scare3D.KEY), nearOn: 0 });
+      this.shows = 1;
+      if (lampOn) h.lamp(0.85);
+      requestAnimationFrame(on);
+    };
+    const ctx = sound?.ctx;
+    if (ctx) sound.layer?.(`sting_crack_${'abc'[Math.floor(Math.random() * 3)]}`, Scare3D.MINI[4], 1, ctx.currentTime);
+    on();
+  }
+
+  /**
+   * The second fright in the room: where she stands, for two frames, thrown at what is before her, her head
+   * wrenched and her face bared, in a dip of the lamp, with a crack and no scream. Not if anything else runs.
+   */
+  miniRoom() {
+    const h = this.her();
+    const { live, sound } = h;
+    if (this.running || document.hidden || !live || this.pick() !== 'room') return;
+    this.minis = (this.minis ?? 0) + 1;
+    const lampOn = typeof h.lamp === 'function' && !!h.lamp();
+    const t0 = performance.now();
+    let frames = 0;
+    const P = this.pose ?? { roll: 0, yaw: 0, pitch: 0 };
+    const off = () => {
+      if (typeof live.hairPart === 'number') live.hairPart = 0;
+      if (typeof live.jolt === 'number') live.jolt = 0;
+      if (Array.isArray(live.twist)) live.twist = [0, 0, 0];
+      Object.assign(this.state, { jaw: 0, show: Scare3D.REST, glass: [0, 0, 0], wide: 0 });
+      this.shows = 0;
+      if (lampOn) h.lamp(0);
+      this.miniOn = false;
+    };
+    const on = () => {
+      if (this.running) return off();
+      if (frames > 0 && performance.now() - t0 >= Scare3D.MINI[3] * 1000) return off();
+      frames++;
+      this.miniOn = true;
+      if (typeof live.hairPart === 'number') live.hairPart = 1;
+      if (typeof live.jolt === 'number') live.jolt = 1;
+      if (Array.isArray(live.twist)) live.twist = [-P.roll * 0.8, P.yaw, P.pitch];
+      Object.assign(this.state, { show: 1, jaw: 0.45, gaze: null, glass: Scare3D.COLD.map((c) => c * Scare3D.PALE_FLASH), wide: 1 });
       this.shows = 1;
       if (lampOn) h.lamp(0.85);
       requestAnimationFrame(on);

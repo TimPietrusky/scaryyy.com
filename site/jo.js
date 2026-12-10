@@ -246,6 +246,7 @@ export class Man {
     this.gone = false;
     // (Finish it, main.js: `fell`. Start over brings him back.)
     this.dead = false;
+    this.killed = false;  // (Finish it is over: main.js sets it; the meter shows him dead)
     this.downSpot = null;
     this.kicking = 0;
     this.kickT = 0;
@@ -1437,20 +1438,107 @@ export class Man {
     if (dt > 0) this.record(dt);
   }
   /**
-   * Down on his back (`fell`): his legs kick as hard as `kicking` says, each on its own uneven beat, his knee up
-   * and his heel back down to the boards (the hip turned up by a, the knee bent by about 2a: the heel stays at
-   * the floor). He lies along x, so the turn is about z.
+   * Down on his back (`fell`): his legs lie on the boards, a little apart, turned out from the hip, his feet fallen
+   * toward the door. As hard as `kicking` says they kick, each on its own uneven beat, and the kicks stay on the
+   * floor: the heel dragged up and back (the knee bent a little), the leg scraped to the side, the foot jerked.
+   * Then each leg is laid down about its hip until the lowest of its calf and heel is on the boards (`legLow`).
    */
   lying(dt) {
     const k = clamp(this.kicking ?? 0, 0, 1);
     this.kickT = (this.kickT ?? 0) + dt * (7 + 6 * k);
-    if (k < 1e-3) return;
+    const Y = [0, 1, 0];
+    const Z = [0, 0, 1];
+    const pz = this.wp[this.pelvis][2];
     this.legs.forEach((leg, i) => {
-      const p = this.kickT * (i ? 1.13 : 0.91) + i * 2.1;
-      const beat = Math.max(0, Math.sin(p) + 0.45 * Math.sin(p * 2.7 + 1.3) - 0.1);
-      const a = k * (0.12 + 0.42 * Math.min(1, beat));
-      this.turnAt(leg.thigh, qaxis([0, 0, 1], a));
-      this.turnAt(leg.calf, qaxis([0, 0, 1], -a * (1.75 + 0.2 * Math.sin(p * 1.7))));
+      const s = Math.sign(this.wp[leg.thigh][2] - pz) || (i ? -1 : 1);
+      const along = unit(sub(this.wp[leg.foot], this.wp[leg.thigh]));
+      // lying: turned out from the hip, the foot to its own side, the foot fallen forward
+      this.turnAt(leg.thigh, qaxis(along, s * Man.LIE_ROLL));
+      this.turnAt(leg.thigh, qaxis(Y, -s * Man.LIE_SPLAY));
+      this.turnAt(leg.foot, qaxis(Z, -Man.LIE_FOOT));
+      // (the knee a little bent, as a leg lies when it is let go: the calf down on the boards with the heel)
+      this.turnAt(leg.thigh, qaxis(Z, Man.LIE_KNEE));
+      this.turnAt(leg.calf, qaxis(Z, -2 * Man.LIE_KNEE));
+      if (k > 1e-3) {
+        const p = this.kickT * (i ? 1.13 : 0.91) + i * 2.1;
+        const beat = Math.max(0, Math.sin(p) + 0.45 * Math.sin(p * 2.7 + 1.3) - 0.1);
+        const a = k * Man.KICK_DRAG * Math.min(1, beat);
+        this.turnAt(leg.thigh, qaxis(Y, -s * k * Man.KICK_SCRAPE * Math.sin(p * 0.8 + i)));
+        this.turnAt(leg.thigh, qaxis(Z, a));
+        this.turnAt(leg.calf, qaxis(Z, -2 * a));
+        this.turnAt(leg.foot, qaxis(Z, -k * 0.35 * Math.max(0, Math.sin(p * 1.9))));
+      }
+    });
+    // on the boards: each leg turned down (or up) about its hip until its lowest point lies on the floor
+    for (let pass = 0; pass < 2; pass++) {
+      const low = this.legLow();
+      this.legs.forEach((leg, i) => {
+        const l = low[i];
+        const y = Math.min(l.calf, l.heel);
+        const at = y === l.calf ? l.calfAt : l.heelAt;
+        const r = Math.max(0.2, at[0] - this.wp[leg.thigh][0]);
+        this.turnAt(leg.thigh, qaxis(Z, clamp(-(y - Man.LIE_FLOOR) / r, -0.35, 0.35)));
+      });
+    }
+  }
+  /**
+   * The lowest points of his legs in the room, as the card draws them (each point by its bones, blended): for each
+   * leg, of his calf (the points his calf bone carries most) and of his heel (his foot's), their height and where.
+   * For lying on the boards (`lying`) and Finish it's check.
+   */
+  legLow() {
+    const D = this.D;
+    if (!this.legPts) {
+      const w = D.jo_body_weights;
+      const j = D.jo_body_joints;
+      const sets = this.legs.map(() => ({ calf: [], heel: [] }));
+      for (let v = 0, n = D.jo_body_pos.length / 3; v < n; v++) {
+        let b = 0;
+        for (let c = 1; c < 4; c++) if (w[v * 4 + c] > w[v * 4 + b]) b = c;
+        const bone = j[v * 4 + b];
+        this.legs.forEach((l, i) => {
+          if (bone === l.calf) sets[i].calf.push(v);
+          else if (bone === l.foot) sets[i].heel.push(v);
+        });
+      }
+      this.legPts = sets;
+    }
+    const lo = this.meta.box.lo;
+    const hi = this.meta.box.hi;
+    const P = D.jo_body_pos;
+    const J = D.jo_body_joints;
+    const W = D.jo_body_weights;
+    const IB = D.inv_bind;
+    const at = (v) => {
+      const p = [0, 1, 2].map((c) => lo[c] + ((hi[c] - lo[c]) * P[v * 3 + c]) / 65535);
+      const out = [0, 0, 0];
+      let ws = 0;
+      for (let c = 0; c < 4; c++) {
+        const wt = W[v * 4 + c] / 255;
+        if (wt <= 0) continue;
+        const b = J[v * 4 + c];
+        const o = b * 12;
+        const q = [0, 1, 2].map((r) => IB[o + r * 4] * p[0] + IB[o + r * 4 + 1] * p[1] + IB[o + r * 4 + 2] * p[2] + IB[o + r * 4 + 3]);
+        const e = add(qrot(this.wr[b], q), this.wp[b]);
+        out[0] += e[0] * wt;
+        out[1] += e[1] * wt;
+        out[2] += e[2] * wt;
+        ws += wt;
+      }
+      return mul(out, 1 / Math.max(ws, 1e-6));
+    };
+    return this.legPts.map((set) => {
+      const r = { calf: Infinity, heel: Infinity, calfAt: null, heelAt: null };
+      for (const part of ['calf', 'heel']) {
+        for (const v of set[part]) {
+          const e = at(v);
+          if (e[1] < r[part]) {
+            r[part] = e[1];
+            r[`${part}At`] = e;
+          }
+        }
+      }
+      return r;
     });
   }
   /** A direction of his own space (he faces +z, up is y), in a bone's own axes at rest. */
@@ -1790,4 +1878,14 @@ Man.RUN_FROM = 1.7;     // from this speed (m/s) his walk turns into his run,
 Man.RUN_AT = 2.6;       // and from this it is all run
 Man.HEEL_BACK = 0.045;  // how far behind his ankle his heel meets the floor (m)
 Man.UNDER_DARK = 0.3;
-Man.DOWN_LIFT = 0.13;   // Finish it: how far his hips' middle is above the boards as he lies on his back (m)
+Man.DOWN_LIFT = 0.13;
+// Down (Finish it, `lying`): his legs turned out from the hip about their own length, apart (about the vertical),
+// his feet fallen toward the door (rad); how high their lowest point lies over the boards (m); his kicks: the knee
+// drawn up (rad at full), the leg scraped to the side (rad).
+Man.LIE_ROLL = 0.35;
+Man.LIE_SPLAY = 0.07;
+Man.LIE_FOOT = 0.55;
+Man.LIE_FLOOR = -0.004;
+Man.LIE_KNEE = -0.07;
+Man.KICK_DRAG = 0.03;
+Man.KICK_SCRAPE = 0.22;   // Finish it: how far his hips' middle is above the boards as he lies on his back (m)

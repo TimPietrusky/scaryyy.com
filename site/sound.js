@@ -248,7 +248,9 @@ export class Sound {
     this.television?.sound(ctx, this.tvFilter);
     this.lamp(this.lampOn);
     // The one-shots first (a pad may be pressed at once), then the beds, each started when it is there.
-    await this.decode(Object.keys(this.data).filter((name) => !(name in BEDS)));
+    this.oneShots = this.decode(Object.keys(this.data).filter((name) => !(name in BEDS)));
+    await this.oneShots;
+    this.shotsIn = true;
     await this.decode(Object.keys(BEDS));
     this.startBeds();
     // (the voice, if it came before sound could start)
@@ -419,7 +421,12 @@ export class Sound {
     }
     const take = this.aired(name);
     const buf = this.buffers[take];
-    if (!buf) return null;
+    if (!buf) {
+      // (The first press is also what lets sound start, so it comes before the one-shots are decoded: it sounds as
+      // soon as they are, a few frames late, rather than not at all.)
+      if (this.oneShots && !this.shotsIn && !this.rendering) this.oneShots.then(() => this.play(name, { gain, delay, over, pan, into, quietLog }));
+      return null;
+    }
     const at = ctx.currentTime + delay;
     const src = ctx.createBufferSource();
     src.buffer = buf;

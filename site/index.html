@@ -30,9 +30,14 @@
       <p id="caption" aria-live="polite"></p>
 
       <!-- Where the page is: Prepare (try everything, nobody reacts), the count, the run. -->
-      <div id="stage" role="group" aria-label="Prepare and start">
+      <!-- The goal card: what to do, where the page is (Prepare, the count, the run), and Begin. While it loads,
+           how far, in its place. -->
+      <div id="stage" role="group" aria-label="The goal, and Begin">
+        <p id="goal">Scare Jo off his couch.</p>
         <p id="phase"><b id="phase-name">Prepare</b><span id="phase-line">Try every pad and put her where you want her. Nobody reacts yet.</span></p>
-        <button id="ready" type="button"><span id="ready-name">Ready</span><kbd id="ready-key">Enter</kbd></button>
+        <span class="begin-bar"><i id="bar"></i></span>
+        <span class="begin-go" id="begin-go">Loading the room</span>
+        <button id="ready" type="button" disabled><span id="ready-name">Begin</span><kbd id="ready-key">Enter</kbd></button>
       </div>
 
       <div id="deck" role="group" aria-label="Disturbances">
@@ -76,7 +81,7 @@
           <span class="pad-name">Finish it</span>
         </button>
         <!-- TV (tvflash.js): her, for one frame, on Jo's television. One frame each press; presses queue. -->
-        <button class="pad" id="pad-tv" type="button" data-key="6" aria-label="TV: her, for one frame, on his television">
+        <button class="pad" id="pad-tv" type="button" data-key="6" aria-label="TV: his picture breaks up and her face cuts in">
           <span class="pad-key">6</span>
           <span class="pad-glyph">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.6" width="18" height="12.4" rx="1.8" /><path d="M9 21h6M12 18v3" /><path class="f" d="M12 7.9c-1.7 0-2.8 1.3-2.8 3v4.6h5.6v-4.6c0-1.7-1.1-3-2.8-3z" /></svg>
@@ -99,15 +104,6 @@
         </button>
       </div>
 
-      <!-- The door: what this is, in one line, and the way in. -->
-      <div id="door">
-        <button id="begin" type="button">
-          <span class="begin-title">scaryyy</span>
-          <span class="begin-line">Scare Jo off his couch.</span>
-          <span class="begin-bar"><i id="bar"></i></span>
-          <span class="begin-go" id="begin-go">Loading the room</span>
-        </button>
-      </div>
       <p id="failed" hidden></p>
     </div>
     <script type="module" src="main.js"></script>
