@@ -76,8 +76,9 @@ body {
 /* ---- the quiet label */
 #label {
   position: fixed;
-  left: max(10px, env(safe-area-inset-left));
+  right: max(10px, env(safe-area-inset-right));
   top: max(8px, env(safe-area-inset-top));
+  justify-items: end;
   margin: 0;
   padding: 5px 10px 6px;
   display: grid;
@@ -487,6 +488,40 @@ body {
   display: none;
 }
 
+/* Finish it: open, a dark red keyline and name on the cream (readable, not dark on dark); locked, a grey card with
+   a lock, its name in a mid grey that still reads (5.9:1 on #dedad3). */
+#pad-finish {
+  --blood: #8e1414;
+  color: var(--blood);
+  border-color: var(--blood);
+}
+#pad-finish .pad-name {
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+}
+#pad-finish .lock,
+#pad-finish.is-locked .open {
+  display: none;
+}
+#pad-finish.is-locked .lock {
+  display: block;
+}
+#pad-finish.is-locked {
+  color: #4f4c57;
+  border-color: #8b8794;
+  background: #dedad3;
+  box-shadow: inset 0 0 0 2.5px #dedad3, inset 0 0 0 3.5px #b4b0bb;
+  cursor: not-allowed;
+}
+#pad-finish.is-locked:active {
+  transform: none;
+}
+#pad-finish.is-on {
+  background-color: #f2c3b8;
+  background-blend-mode: multiply;
+  box-shadow: inset 0 0 0 2.5px #f6d6cf, 0 0 0 2px #c74a3a, 0 0 18px 3px rgba(199, 74, 58, 0.6);
+}
+
 /* ---- the card that starts it (sound only ever starts with a tap) */
 #door {
   position: fixed;
@@ -722,7 +757,7 @@ body {
   #app {
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: end center;
-    padding-bottom: calc(var(--pad) + 150px + var(--jo-meter, 0px));
+    padding-bottom: calc(var(--pad) + 150px + var(--jo-meter, 0px) + var(--finish-row));
   }
 
   /* The room is as tall as what is left of the screen, and so wider than the screen: a part of its width is
@@ -740,7 +775,7 @@ body {
     top: auto;
     right: auto;
     left: 50%;
-    bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--pad) + 32px + var(--jo-meter, 0px));
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--pad) + 32px + var(--jo-meter, 0px) + var(--finish-row));
     transform: translateX(-50%);
     width: calc(6 * var(--pad) + 64px);
     grid-template-columns: 1fr auto;
@@ -758,11 +793,26 @@ body {
     right: auto;
     transform: translateX(-50%);
     grid-template-columns: repeat(6, var(--pad));
+    grid-auto-flow: row dense;
   }
 
-  /* (six in the row: each as wide as a narrow phone leaves it) */
+  /* (six in the row: each as wide as a narrow phone leaves it; Finish it is a bar under them, five wide, beside Sound) */
   :root {
     --pad: min(74px, calc((100vw - 84px) / 6));
+    --finish-row: calc(var(--pad) + 8px);
+  }
+
+  #pad-finish {
+    grid-column: span 5;
+    width: auto;
+    height: auto;
+    grid-auto-flow: column;
+    align-items: center;
+    gap: 8px;
+  }
+
+  #pad-finish .pad-name {
+    font-size: 11px;
   }
 
   #pad-scare {
@@ -800,8 +850,9 @@ body {
 
 /* A phone on its side or a small window: smaller pads, so they stay off the people. */
 @media (max-height: 520px) and (min-aspect-ratio: 1/1) {
+  /* (eight pads, three across, so three rows stay under the Ready strip: the card as wide as the strip) */
   :root {
-    --pad: 54px;
+    --pad: 48px;
   }
 
   /* (The room at the left edge: what the screen has over is on the right, under the pads, not half on each side.) */
@@ -822,6 +873,7 @@ body {
   #deck {
     padding: 9px;
     gap: 6px;
+    grid-template-columns: repeat(3, var(--pad));
   }
 
   /* (six pads in three rows: the scare pad one wide here, so the card stays under the Ready strip) */
@@ -869,6 +921,15 @@ body {
   #pad-again .pad-name {
     font-size: 7px;
     letter-spacing: 0;
+  }
+
+  /* (three across at 48px: 'Finish it' on two lines) */
+  #pad-finish .pad-name {
+    font-size: 8.5px;
+    letter-spacing: 0;
+    white-space: normal;
+    line-height: 1;
+    text-align: center;
   }
 
   #pad-scare .pad-glyph svg {

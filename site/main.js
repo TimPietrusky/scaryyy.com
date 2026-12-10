@@ -14,6 +14,7 @@ import { Sound } from './sound.js';
 import { JumpScare } from './scare.js';
 import { Front } from './front.js';
 import { Television, TV_GLSL } from './tv.js';
+import { TvFlash } from './tvflash.js';
 import { JoMeter } from './meter.js';
 import { House } from './house.js';
 
@@ -660,6 +661,8 @@ const telly = new Television();
 // The house gets worse as a run goes on (house.js): the set's static, the lamp's brownout, a channel change.
 const house = new House(sound, telly);
 sound.television = telly;
+// The TV pad (tvflash.js): her, for one frame, on his television. `tvFlashed`: what it does to Jo.
+const tvFlash = gl ? new TvFlash(gl, telly, { shown: (rec) => tvFlashed(rec) }) : null;
 // Jo's meter (meter.js): the whole game's resident card, over the pads. It reads Jo; it changes nothing.
 const meter = new JoMeter($('jo-meter'));
 // Jo's own sounds (scripts/proof/14-sounds.mjs, packed by 15-now-pack.mjs).
@@ -797,6 +800,19 @@ function countStep() {
   }
 }
 function reset(to = 'prepare') {
+  // (Finish it, cut off or done: Jo comes back below (resetJo); her blood stays on her; the house's sound comes back)
+  if (kill) {
+    for (const c of kill.cries) c.stop();
+    kill = null;
+    if (live) Object.assign(live, { hunch: 0, kneel: 0, force: null });
+    $('pad-finish').classList.remove('is-on');
+  }
+  if (man) man.kicking = 0;
+  if (S.quietAt != null || S.killedAt != null) {
+    sound.drop(false, undefined, 1);
+    sound.hushTv(false, 1);
+  }
+  S.quietAt = S.killedAt = null;
   house.reset();
   S.lampOn = true;
   S.lampLevel = 1;
@@ -1046,9 +1062,277 @@ function speak() {
     if (S.phase === 'run' && man?.ready && !man.gone && !man.fright) man.hearVoice(from);
   }, (said.seconds + 0.25) * 1000);
 }
-const ACTIONS = { 'pad-lamp': () => cutLamp(S.lampOn), 'pad-ghost': () => showGhost(!S.ghost), 'pad-scare': jumpScare, 'pad-voice': speak, 'pad-again': startOver, 'pad-sound': toggleSound };
+// ---- Finish it (Tim, Dec 2026): she kills Jo. Implied: the sofa hides it. She lunges at him on the couch and
+// takes him down onto the floor before it; from the camera only his legs show, from the knee down, past the
+// couch's end, toward the door, and she over him, hunched, jerking, rising and falling. His legs kick and go
+// still. She stands, with his blood on her gown and from her mouth for the rest of the session (Start over
+// brings him back; it stays on her). The sound carries it, and then the house goes quiet. No hard stop.
+// The pad unlocks when his fear is near the top and he is still in the room (and in a run); locked, it is greyed.
+const KILL = {
+  open: 0.85,               // his fear level (meter.js mood().level, or the checks' hold) the pad unlocks at
+  // where his feet lie (x, z): he lies along x, his feet to the door, his head away from it. (Measured at 1440x900,
+  // live.js Live.SPLIT: 3.3 shows 0 points of him above the knee, lying still and kicking, and his shins; 3.62
+  // showed his thighs past the couch's end.)
+  feet: [3.3, 1.92],
+  her: [-1.12, -0.44, 0],   // where she crouches from his feet (x, z) and the way she faces (over him, to the camera)
+  contact: 0.24,            // seconds from the tap: she has him (the lunge is over)
+  kill: 0.62,               // she is down over him
+  still: 3.9,               // his legs have stopped
+  rise: 4.75,               // she stands
+  end: 5.35,                // and is the player's again
+  quiet: 9,                 // the house's sound comes back this long after
+};
+let kill = null;
+let finishOpen = null;
+const qa = (x, y, z, a) => [x * Math.sin(a / 2), y * Math.sin(a / 2), z * Math.sin(a / 2), Math.cos(a / 2)];
+const qm = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+/** Can it be done now: his fear near the top, he in the room and alive, a run on, she in the room and no scare up. */
+function finishable() {
+  if (kill || !man?.ready || man.gone || man.dead || S.phase !== 'run' || S.again >= 0 || !live?.ready || FILM_GHOST) return false;
+  if (scare.showing || live.outside) return false;
+  return (S.fearHold ?? meter.mood().level) >= KILL.open;
+}
+/** The pad as it is now: locked (greyed, a lock) or open. Each frame; the page is touched only when it changes. */
+function finishPad() {
+  // (while she is at him the pad is lit, not locked)
+  const open = finishable() || !!kill;
+  if (open === finishOpen) return;
+  finishOpen = open;
+  const el = $('pad-finish');
+  el.classList.toggle('is-locked', !open);
+  el.setAttribute('aria-disabled', String(!open));
+  el.setAttribute('aria-label', open ? 'Finish it' : 'Finish it: locked until Jo is terrified');
+}
+/** One of the kill's sounds through a low-pass (a cry into the floor, a blow through a body): `hz` how muffled. */
+function muffled(name, hz, opts = {}) {
+  if (!sound.ctx) return null;
+  const into = (kill.muff ??= {})[hz] ?? (kill.muff[hz] = (() => {
+    const f = sound.ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = hz;
+    f.Q.value = 0.8;
+    f.connect(sound.master);
+    return f;
+  })());
+  return sound.play(name, { ...opts, into });
+}
+function finishIt() {
+  if (!finishable()) {
+    caption(kill ? 'She is with him.' : man?.dead ? 'Jo is on the floor. Start over brings him back.' : 'Finish it is locked: Jo is not frightened enough yet.');
+    return;
+  }
+  const rnd = Math.random;
+  const [fx, fz] = KILL.feet;
+  const to = { x: fx + KILL.her[0], z: fz + KILL.her[1], yaw: KILL.her[2] };
+  const from = { x: live.at.x, z: live.at.z, yaw: live.at.yaw };
+  const far = Math.hypot(to.x - from.x, to.z - from.z);
+  // The lunge: three to five of her jumps, over a quarter of a second, each a little to one side of the line,
+  // her head thrown each time, her body square to him at the last.
+  const n = Math.max(3, Math.min(5, Math.ceil(far / 0.7) + 1));
+  const jumps = [];
+  for (let i = 1; i <= n; i++) {
+    const u = i / n;
+    const side = i < n ? (rnd() * 2 - 1) * 0.12 : 0;
+    const dir = Math.atan2(to.x - from.x, to.z - from.z);
+    jumps.push({
+      t: (KILL.contact * (i - 0.6)) / n,
+      x: from.x + (to.x - from.x) * u + Math.cos(dir) * side,
+      z: from.z + (to.z - from.z) * u - Math.sin(dir) * side,
+      yaw: i < n ? dir + (rnd() * 2 - 1) * 0.3 : to.yaw,
+      head: qm(qa(0, 1, 0, (rnd() * 2 - 1) * 0.5), qa(0, 0, 1, (rnd() * 2 - 1) * 0.6)),
+      far: far / n,
+    });
+  }
+  // (how long his fall takes: longer the farther he is from where he goes down, so that he is not thrown there)
+  const joFrom = man.root;
+  const over = Math.max(0.42, Math.min(1.1, 0.42 + 0.22 * Math.max(0, Math.hypot(joFrom.x - (fx - 1), joFrom.z - fz) - 1.2)));
+  kill = { t: 0, from, to, jumps, over, next: KILL.kill, want: { hunch: 0.5, kneel: 0 }, held: 0, cries: [], fired: {}, muff: null, blood0: live.blood ?? 0 };
+  // she is shown for it, at once
+  if (!S.ghost) {
+    S.ghost = true;
+    S.ghostAt = S.time - 0.5;
+    $('pad-ghost').classList.add('is-on');
+    $('pad-ghost').setAttribute('aria-pressed', 'true');
+  }
+  live.force = { reach: 0.6 };
+  sound.play('sting_cluster', { gain: 0.55 });
+  // (her breath at the end, decoded now if it is not yet: sound.js decodes her voice a few takes at a time)
+  sound.decodeVoice?.(['her_inhale_room']);
+  sound.play('breath', { gain: 0.35, delay: 0.05 });
+  $('pad-finish').classList.add('is-on');
+  finishPad();
+  caption('She has him.');
+}
+/** The kill, one step: her pose, his legs, the sounds, in real seconds. */
+function killStep(dt) {
+  const K = kill;
+  K.t += dt;
+  const t = K.t;
+  const rnd = Math.random;
+  const G = live.glitch;
+  // (each thing once, at its moment; a cry of his is kept, to be cut short)
+  const at = (key, when, fn) => {
+    if (K.fired[key] || t < when) return;
+    K.fired[key] = true;
+    const h = fn();
+    if (h?.stop) K.cries.push(h);
+  };
+  const cut = (fade) => {
+    for (const c of K.cries) fade ? c.fade(fade) : c.stop();
+    K.cries = [];
+  };
+  // (nothing of her own: no walking, no jumps but these)
+  live.path = [];
+  live.keys.x = live.keys.z = 0;
+  G.snap = null;
+  G.echo = [];
+  G.twitch = -1;
+  G.hold = 1;
+  while (K.jumps.length && t >= K.jumps[0].t) {
+    const j = K.jumps.shift();
+    Object.assign(live.at, { x: j.x, z: j.z, yaw: j.yaw });
+    G.head = G.headTo = j.head;
+    G.limbs = G.limbsTo = {};
+    live.blend = K.jumps.length ? 1 : 0;
+    live.at.walked += j.far * 1.6;
+    G.count++;
+    G.last = { n: G.count, far: j.far, dur: 0, how: 'go' };
+  }
+  Object.assign(live.go, { x: live.at.x, z: live.at.z, yaw: live.at.yaw, speed: 0 });
+  // ---- she has him: he goes down, a cry, the couch, the floor; "No! Get away!" cut off; then into the floor
+  const down = KILL.contact + K.over;
+  at('contact', KILL.contact, () => {
+    man.fell({ x: KILL.feet[0], z: KILL.feet[1] }, K.over);
+    S.nudgeV += 0.07;
+    live.force = { reach: 1 };
+    sound.play('kick', { gain: 0.75 });
+    sound.play('couch', { gain: 0.6, delay: 0.03 });
+    return sound.play('jo_yelp', { gain: 0.85 });
+  });
+  at('floor', down, () => void muffled('kick', 900, { gain: 0.95 }));
+  at('no', down + 0.05, () => sound.play('jo_bolt', { gain: 0.8 }));
+  at('noCut', down + 0.5, () => cut());
+  at('panic', 1.25, () => muffled('jo_panic', 850, { gain: 0.85 }));
+  at('creak1', 1.4, () => void sound.play('couch_sit', { gain: 0.55 }));
+  at('panicCut', 2.05, () => cut(0.05));
+  at('scream', 2.25, () => muffled('jo_scream_b', 520, { gain: 0.75 }));
+  at('creak2', 2.4, () => void sound.play('settle_a', { gain: 0.5 }));
+  at('screamCut', 2.6, () => cut());
+  at('last', 3.15, () => muffled('jo_yelp', 450, { gain: 0.6 }));
+  at('breath', 3.45, () => muffled('jo_breath', 700, { gain: 0.45 }));
+  at('creak3', 3.7, () => void sound.play('door_creak_short', { gain: 0.25 }));
+  at('breathOut', 4.1, () => cut(0.7));
+  // ---- the house goes quiet
+  at('quiet', 4.4, () => {
+    sound.drop(true);
+    sound.hushTv(true);
+    S.quietAt = S.time;
+  });
+  // ---- her: down onto him, then at him (hunched, jerking, rising and falling), then up
+  const W = K.want;
+  if (t < KILL.contact) Object.assign(W, { hunch: 0.45, kneel: 0 });
+  else if (t < KILL.kill) {
+    const u = Math.min(1, (t - KILL.contact) / (KILL.kill - KILL.contact));
+    // (in three steps, not eased: she drops)
+    const s = Math.ceil(u * 3) / 3;
+    Object.assign(W, { hunch: 0.5 + 0.5 * s, kneel: 0.46 * s });
+  } else if (t < KILL.rise) {
+    if (t >= K.next) {
+      const late = (t - KILL.kill) / (KILL.rise - KILL.kill);
+      const r = rnd();
+      if (r < 0.2 && late < 0.85) {
+        // she rises off him, and comes down again
+        Object.assign(W, { hunch: 0.3 + 0.2 * rnd(), kneel: 0.16 + 0.1 * rnd() });
+        K.next = t + 0.22 + 0.25 * rnd();
+        G.head = G.headTo = qm(qa(1, 0, 0, -0.35 - 0.3 * rnd()), qa(0, 0, 1, (rnd() * 2 - 1) * 0.5));
+      } else {
+        // a blow: down hard, her head with it, a thud through him
+        Object.assign(W, { hunch: 1.25 + 0.35 * rnd(), kneel: 0.48 + 0.05 * rnd() });
+        K.held = 0.06 + 0.05 * rnd();
+        K.next = t + (0.16 + 0.3 * rnd()) * (1 + late * 1.2);
+        G.head = G.headTo = qm(qa(1, 0, 0, 0.35 + 0.45 * rnd()), qm(qa(0, 1, 0, (rnd() * 2 - 1) * 0.4), qa(0, 0, 1, (rnd() * 2 - 1) * 0.7)));
+        muffled(`step_${'abc'[Math.floor(rnd() * 3)]}`, 700, { gain: (0.55 + 0.35 * rnd()) * (1 - 0.5 * late) });
+      }
+      G.count++;
+      G.last = { n: G.count, far: 0, dur: 0, how: 'stir' };
+    } else if (K.held > 0 && (K.held -= dt) <= 0) Object.assign(W, { hunch: 0.85 + 0.25 * rnd(), kneel: 0.42 + 0.04 * rnd() });
+  } else {
+    // she stands: in three steps, her head up last
+    const u = Math.min(1, (t - KILL.rise) / (KILL.end - KILL.rise));
+    const s = Math.ceil(u * 3) / 3;
+    Object.assign(W, { hunch: 0.85 * (1 - s), kneel: 0.42 * (1 - s) });
+    at('up', KILL.rise, () => {
+      G.head = G.headTo = qm(qa(1, 0, 0, -0.12), qa(0, 0, 1, 0.35));
+      live.force = null;
+      // (her voice's takes are named with where they were aired: assets/audio/voice.js)
+      sound.play(sound.buffers[`her_inhale_${live.outside ? 'far' : 'room'}`] ? `her_inhale_${live.outside ? 'far' : 'room'}` : 'her_inhale_room', { gain: 0.5, delay: 0.1 });
+    });
+  }
+  // (fast, never eased: in a frame or two)
+  const k = 1 - Math.exp(-dt / 0.03);
+  live.hunch = (live.hunch ?? 0) + (W.hunch - (live.hunch ?? 0)) * k;
+  live.kneel = (live.kneel ?? 0) + (W.kneel - (live.kneel ?? 0)) * k;
+  // ---- his legs: kicking hard, then less, then twitches, then still
+  if (man.dead) {
+    let kk = 0;
+    const from = KILL.contact + K.over * 0.6;
+    if (t > from && t < 2.9) kk = 0.75 + 0.25 * Math.sin(t * 13.7) * Math.sin(t * 5.3);
+    else if (t >= 2.9 && t < KILL.still) kk = 0.75 * (1 - (t - 2.9) / (KILL.still - 2.9));
+    else if (t >= 4.05 && t < 4.2) kk = 0.45;
+    else if (t >= 4.45 && t < 4.55) kk = 0.25;
+    man.kicking = kk;
+  }
+  // ---- his blood on her, as it goes on (she is hidden for most of it)
+  live.blood = Math.max(K.blood0, Math.min(1, (t - 1.0) / 3.2));
+  if (t >= KILL.end) {
+    kill = null;
+    live.hunch = 0;
+    live.kneel = 0;
+    live.force = null;
+    live.blood = Math.max(live.blood, 1);
+    man.kicking = 0;
+    S.killedAt = S.time;
+    $('pad-finish').classList.remove('is-on');
+    caption('Jo is still. She stands.');
+  }
+}
+/**
+ * The TV pad: her, for one frame, on his television (tvflash.js), as soon as the last one has had its gap. In a
+ * run each one he is there for scares him a little (meter.js 'tv': less for each one in the ten seconds before),
+ * and on some he catches it: a double take at the screen (jo.js `hear`, soft), likelier the more frightened he is.
+ */
+function flashTv() {
+  if (!tvFlash) return;
+  tvFlash.press();
+  caption(S.phase !== 'run' ? 'Her, for one frame, on his television. Nobody reacts yet: this is Prepare.' : 'Her, for one frame, on his television.');
+}
+let tvTakeAt = -1e9;
+function tvFlashed(rec) {
+  rec.jo = 'none';
+  if (S.phase !== 'run' || !man?.ready || man.gone || man.dead) return;
+  const before = meter.distress;
+  meter.stim('tv');
+  const e = meter.events[meter.events.length - 1];
+  rec.bump = +(meter.distress - before).toFixed(4);
+  rec.rep = e?.kind === 'tv' ? +e.rep.toFixed(3) : null;
+  rec.distress = +meter.distress.toFixed(4);
+  rec.jo = 'felt';
+  // (a double take: not while he is already in a fright or still taking the last one in)
+  const p = Math.min(0.75, 0.3 + 0.5 * meter.distress);
+  rec.p = +p.toFixed(3);
+  if (man.fright || man.alarm || performance.now() - tvTakeAt < 2500 || Math.random() >= p) return;
+  tvTakeAt = performance.now();
+  rec.jo = 'take';
+  setTimeout(() => {
+    if (S.phase !== 'run' || !man?.ready || man.gone || man.fright) return;
+    if (man.hear({ x: 1.45, y: 0.86, z: 0.36 }, true)) caption('Jo looks twice at the screen.');
+  }, 140 + Math.random() * 160);
+}
+const ACTIONS = { 'pad-lamp': () => cutLamp(S.lampOn), 'pad-ghost': () => showGhost(!S.ghost), 'pad-scare': jumpScare, 'pad-voice': speak, 'pad-finish': finishIt, 'pad-tv': flashTv, 'pad-again': startOver, 'pad-sound': toggleSound };
 function press(id, byKey) {
   const pad = $(id);
+  // (while she is at him, only Sound and Start over)
+  if (kill && id !== 'pad-sound' && id !== 'pad-again') return;
   if (byKey) {
     pad.classList.remove('is-hit');
     void pad.offsetWidth;
@@ -1058,7 +1342,7 @@ function press(id, byKey) {
   if ((id !== 'pad-sound' || sound.muted) && id !== 'pad-scare' && !scare.showing) sound.play('press', { gain: 0.3 });
   ACTIONS[id]();
 }
-for (const id of Object.keys(ACTIONS)) $(id).addEventListener('click', () => press(id, false));
+for (const id of Object.keys(ACTIONS)) $(id)?.addEventListener('click', () => press(id, false)); // (a pad not in the page yet, mid-build, must not stop the room loading)
 // While she is hidden, a ring on the floor where she stands (and a small outline of her over it): she is put
 // somewhere before she is shown, and without it that is done blind.
 let spotShown = false;
@@ -1326,7 +1610,15 @@ function step(dt) {
     // (Jo's lines dry when his head is near the camera, else with the room in them: sound.js `aired`)
     sound.joNear = !!man?.ready && !man.gone && !!man.head && live.depthOf(man.head) < Sound.NEAR[0];
     // (the scare's ambient pre-tells: only in a run)
-    scare.ambient(dt, S.phase === 'run');
+    scare.ambient(dt, S.phase === 'run' && !kill);
+    // (Finish it: while she is at him, she is the kill's: killStep)
+    if (kill) killStep(dt);
+    // (the house's sound back, a while after it went quiet)
+    if (S.quietAt != null && S.time - S.quietAt > KILL.quiet) {
+      S.quietAt = null;
+      sound.drop(false, undefined, 6);
+      sound.hushTv(false, 6);
+    }
     live.step(dt);
     // (a small dry crack with each of her jumps, when she is to be seen)
     const jumped = live.glitch.last;
@@ -1472,6 +1764,8 @@ function draw() {
   const shimmer = 1 + 0.015 * Math.sin(S.time * 9.1) + 0.01 * Math.sin(S.time * 23.7 + 1.0) + 0.007 * Math.sin(S.time * 3.3 + 2.0);
   // The television's light: the room has it once, as a white light on a plain screen; what is on (S.tvLight) gives
   // it its colour and strength, and it shimmers a little as a picture does.
+  // (the TV pad: if a flash of her is due, this frame is it, and the set throws its light: tvflash.js)
+  const flashRec = tvFlash?.begin();
   S.tvLight = telly.light();
   const tvL = S.tvLight.map((c) => c * shimmer * S.tvDim);
   const tvLevel = 0.2126 * tvL[0] + 0.7152 * tvL[1] + 0.0722 * tvL[2];
@@ -1528,6 +1822,8 @@ function draw() {
   // 0. the shadow maps (the lamp's on her and on a live Jo; her outline from the lamp and from the television)
   if (live && (showHer > 0.003 || joNow)) live.maps(showHer > 0.003, joNow, S.time);
   if (joNow) man.maps(S.lampLevel > 0.01);
+  // (her, through the set's camera, for its one frame: before the room, whose glass shows it)
+  if (flashRec) tvFlash.render(live, v, herLight, 0.1 * (1 - S.lampLevel), enc, targets.scene, () => live && showHer <= 0.003 && live.maps(true, joNow, S.time));
 
   // 1. the room
   gl.bindFramebuffer(gl.FRAMEBUFFER, targets.scene.f);
@@ -1785,6 +2081,7 @@ function tick(now) {
   draw();
   drawFront();
   placeSpot();
+  finishPad();
   // (the Scare pad is lit for as long as her face is on the screen)
   if (scare.showing !== scareLit) $('pad-scare').classList.toggle('is-on', (scareLit = scare.showing));
   // (while she is gone at the glass the pad says what a second tap does: she comes now)
@@ -1912,7 +2209,15 @@ window.__proof = {
     step(dt);
     draw();
     drawFront();
+    finishPad();
     S.held = held;
+  },
+  /** Finish it: the pad (open or locked), the kill as it goes, his legs, her blood, and the split's count (Live.SPLIT, `split`). */
+  finish: () => ({ open: finishable(), locked: $('pad-finish').classList.contains('is-locked'), ariaDisabled: $('pad-finish').getAttribute('aria-disabled'), running: !!kill, t: kill?.t ?? null, dead: !!man?.dead, jo: man?.state ?? null, kicking: man?.kicking ?? 0, blood: live?.blood ?? 0, hunch: live?.hunch ?? 0, kneel: live?.kneel ?? 0, her: live ? { x: live.at.x, z: live.at.z, yaw: live.at.yaw } : null, split: live?.split ?? null, level: S.fearHold ?? (man?.ready && !man.gone ? meter.mood().level : 0), KILL }),
+  /** For the check: Jo drawn flat above and below his knee, and counted (live.js Live.SPLIT); 0 to stop. */
+  split: (v) => {
+    Live.SPLIT = v;
+    if (live) live.split = null;
   },
   /** Her: put somewhere ({x, z, yaw, walked, speed}), or sent somewhere on foot, or steered as the keys steer. */
   her: {
@@ -1961,6 +2266,8 @@ window.__proof = {
     lit: $('pad-voice').classList.contains('is-on'),
     ctx: sound.ctx ? { now: sound.ctx.currentTime, state: sound.ctx.state } : null,
   }),
+  /** The TV pad (tvflash.js): presses waiting, frames drawn, and every flash (its frame, and what it did to Jo). */
+  tvFlash: () => tvFlash?.state() ?? null,
   /** True while the jump scare's face is on the screen. */
   scaring: () => scare.showing,
   /** The room out of focus, as the scare at the glass asks for it (CSS pixels of blur; drawn in the last pass): with a value, set. */

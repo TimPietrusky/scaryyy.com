@@ -65,9 +65,9 @@ const IMPACT = {
   // (between a glimpse and a scream he did not see: a voice in his room; he wants to know where it came from)
   voice: { d: 0.12, s: 0.3, c: 0.3 },
   nothing: { d: 0, s: 0.2, c: 0 },
-  // (her face for one frame on the television, the TV pad: less than her voice; each one in TV_RECENT s after
-  // another lands by 1 / (1 + how many there were), so mashing the pad is worth less than spacing it)
-  tv: { d: 0.06, s: 0.1, c: 0.12 },
+  // (her, for one frame on the television, the TV pad: less than her voice; each one in TV_RECENT s after
+  // others lands by 1 / (1 + half how many there were), so mashing the pad is worth less than spacing it)
+  tv: { d: 0.1, s: 0.1, c: 0.12 },
   glimpse: { d: 0.06, s: 0.05, c: 0 },
 };
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
@@ -139,7 +139,7 @@ export class JoMeter {
     if (this.activity === 'out') return;
     const imp = IMPACT[kind];
     const seenBefore = kind in this.saw ? this.saw[kind] : 0;
-    const rep = kind === 'tv' ? 1 / (1 + this.events.filter((e) => e.kind === 'tv' && this.time - e.t < TV_RECENT).length) : TUNE.repeat[Math.min(seenBefore, TUNE.repeat.length - 1)];
+    const rep = kind === 'tv' ? 1 / (1 + 0.5 * this.events.filter((e) => e.kind === 'tv' && (this.time || 0) - e.t < TV_RECENT).length) : TUNE.repeat[Math.min(seenBefore, TUNE.repeat.length - 1)];
     const before = this.distress;
     // The more on edge he already is, the harder the next thing lands.
     const amp = 1 + TUNE.edgeAmp * Math.min(1, before / TUNE.shaken);

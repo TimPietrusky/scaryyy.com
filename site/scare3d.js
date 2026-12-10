@@ -1757,7 +1757,7 @@ export class Scare3D {
       css(front.el, { zIndex: shown ? String(Z) : '' });
       // (her layer only ever made larger about her mouth: a little past her face as she lands, and back)
       const over = 1 + (calm ? 0 : Scare3D.OVERSHOOT * Math.exp(-Math.pow((ju - 0.02) / 0.05, 2)));
-      css(front.el, shown ? { transformOrigin: `${(mx * 100).toFixed(2)}% ${(my * 100).toFixed(2)}%`, transform: `scale(${Math.max(1, over).toFixed(3)})` } : { transform: '' });
+      css(front.el, shown ? { transformOrigin: `${(mx * 100).toFixed(2)}% ${(my * 100).toFixed(2)}%`, transform: over > 1.0005 ? `scale(${over.toFixed(3)})` : '' } : { transform: '' });
     }
   }
 
