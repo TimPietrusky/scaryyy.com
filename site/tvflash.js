@@ -2,15 +2,15 @@
 //
 // Each press is one flash. A press while one is due waits its turn: mashing the pad gives flashes one after
 // another, each with at least GAP frames of the programme between. A flash is held for at least HOLD_FRAMES drawn
-// frames and at least HOLD_MS (Tim: about 1/30 s, so that on a 120 Hz screen it is still seen: one frame of a
-// dark picture at 8 ms was not).
+// frames and at least HOLD_MS (Tim: 50 to 80 ms, so that it is seen: one frame of a dark picture, 8 ms on his
+// 120 Hz screen, was not).
 //
-// The picture is her as she is at that moment: live.js draws her (her pose, where she is, the room's light on her)
-// through a camera put where the television is, looking at her, as if the set were filming her. Nothing of the
-// room is drawn behind her (the room is pictures taken from the room's own camera): she stands before a pale, cold,
-// backlit field, so that her black hair and her shape read at a glance. The frame is made grey and a little torn,
-// and tv.js puts it on the glass in the programme's place, with the glass, the bloom and the light the programme
-// has (tv.js `flashing`).
+// The picture is her face as it is at that moment (Tim: her FACE, from the front, bright, filling the screen):
+// live.js draws her (her pose, where she is) through a camera put close before her face, facing her, her hair
+// held parted (Live.PART_HOLD) and her face shown (scare3d.js `Face`, the scare's own head, while it is loaded)
+// under a hard cold light from the camera (the face's `glass` light). Nothing of the room is drawn behind her: the
+// field is near black, so her face pops. The frame is made grey and a little torn, and tv.js puts it on the
+// glass in the programme's place, with the glass, the bloom and the light the programme has (tv.js `flashing`).
 //
 // What the page (main.js) does with it:
 //
@@ -29,15 +29,14 @@ const W = 384;
 const H = 216;
 /** The light the set throws while she is on: a pale cold field (linear, the programme's white = 1). */
 const LIGHT = [0.5, 0.55, 0.66];
-/** The camera: where the television's glass is (live.js LIVE.tv.at), a hand's breadth before it. */
-const EYE = [1.45, 0.9, 0.42];
-/** Her height (live.js LIVE.height) and the two ways the set has her: her head close, or her from the waist up
- * (`down`: how far below the middle of her head the picture's middle is; `half`: half the picture's height, metres). */
+/** Her height (live.js LIVE.height). */
 const TALL = 1.55;
-const SHOTS = {
-  face: { down: 0.04, half: 0.28 },
-  figure: { down: 0.36, half: 0.5 },
-};
+/** Her face, as the set has it: the middle of her face and a point 10 cm before it, at rest (metres, her own frame:
+ * between her eyes and her mouth, scare3d.js Face.FIT, front.js Front.MOUTH); how far the camera is before it, and
+ * half the picture's height there (metres: brow to chin fills it). */
+const FACE = { mid: [0, 1.4, 0.09], ahead: [0, 1.4, 0.19], dist: 0.75, half: 0.062 };
+/** The cold hard light on her face from the camera (linear; scare3d.js Face `glass`), and on her hair and skin. */
+const KEY = [2.6, 2.9, 3.4];
 
 const VERT = `#version 300 es
 void main() {
@@ -73,20 +72,19 @@ void main() {
   vec3 rgb = uEnc > 0.5 ? c.rgb * c.rgb * 8.0 : c.rgb;
   float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
   rgb = mix(vec3(lum), rgb, 0.3) * vec3(0.92, 0.98, 1.05);
-  rgb = (1.0 - exp(-rgb * uGain)) * 0.85;
-  // the field she stands before: pale and cold, lit from behind her, brightest about her head, falling off to
-  // the edges (so that her black hair and her shape stand out against it)
+  rgb = 1.0 - exp(-rgb * uGain);
+  // the dark she is in: near black, so that her lit face pops
   float a = clamp(c.a, 0.0, 1.0);
-  vec2 d = f - vec2(0.5, 0.35);
-  vec3 bg = vec3(0.34, 0.37, 0.43) * (1.15 - dot(d, d) * 1.6);
-  rgb += bg * (1.0 - a);
+  vec2 d = f - 0.5;
+  rgb += vec3(0.004, 0.0045, 0.006) * (1.0 - a);
+  rgb *= 1.0 - dot(d, d) * 0.9;
   vec3 s = pow(max(rgb, vec3(0.0)), vec3(1.0 / 2.2));
   // fine grain and scan lines, on the picture as it is sent
   s += (hash(gl_FragCoord.xy + uSeed * 31.0) - 0.5) * 0.03;
   s *= 0.92 + 0.08 * step(0.5, fract(gl_FragCoord.y * 0.5));
   // a line dropped out
   float line = abs(f.y - fract(uSeed * 0.618 + 0.2));
-  s = mix(s, vec3(0.85, 0.87, 0.9), step(line, 0.004) * 0.5);
+  s = mix(s, vec3(0.75, 0.77, 0.8), step(line, 0.004) * 0.45);
   // (alpha: how much of her is at this point; the glass ignores it, the checks count it)
   o = vec4(clamp(s, 0.0, 1.0), a);
 }`;
@@ -150,7 +148,7 @@ export class TvFlash {
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.texture, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.prog = this.program(VERT, FRAG);
-    // (for the captures: __tvFlash.constructor.SHOT = 'face' or 'figure' holds the framing)
+    // (for the checks: __tvFlash.constructor.MEASURE)
     if (typeof window !== 'undefined') window.__tvFlash = this;
   }
 
@@ -195,7 +193,7 @@ export class TvFlash {
     }
     if (this.queue <= 0 || this.drawn - this.lastAt <= GAP) return null;
     this.queue--;
-    const rec = { n: ++this.n, pressedAt: Math.round(this.presses.shift() ?? 0), frame: this.drawn, at: Math.round(now), t0: now, frames: 1, shot: TvFlash.SHOT ?? (Math.random() < 0.55 ? 'face' : 'figure'), seed: Math.random() * 97 };
+    const rec = { n: ++this.n, pressedAt: Math.round(this.presses.shift() ?? 0), frame: this.drawn, at: Math.round(now), t0: now, frames: 1, shot: 'face', seed: Math.random() * 97 };
     this.on = rec;
     this.telly.flashing = { texture: this.texture, light: LIGHT, n: rec.n };
     this.log.push(rec);
@@ -229,17 +227,32 @@ export class TvFlash {
     let layer = null;
     if (live?.ready) {
       ensure?.();
-      const S = SHOTS[rec.shot];
-      // (where her head is now, from her head's bone, as front.js `mouth` finds it: she leans, crouches, reaches)
-      const head = TvFlash.headOf(live);
-      const h = head ?? [live.at.x, TALL - 0.12, live.at.z];
-      const at = [rec.shot === 'face' ? h[0] : (h[0] + live.at.x) / 2, h[1] - S.down, rec.shot === 'face' ? h[2] : (h[2] + live.at.z) / 2];
-      const dist = Math.max(0.6, Math.hypot(at[0] - EYE[0], at[1] - EYE[1], at[2] - EYE[2]));
+      // (where her face is now and which way it looks, from her head's bone, as front.js `mouth` finds it: she
+      // leans, turns her head, crouches; without it, from where she stands and her yaw)
+      const yaw = live.at.yaw ?? 0;
+      const at = TvFlash.headOf(live, FACE.mid) ?? [live.at.x + Math.sin(yaw) * 0.09, 1.4, live.at.z + Math.cos(yaw) * 0.09];
+      const ahead = TvFlash.headOf(live, FACE.ahead) ?? [at[0] + Math.sin(yaw) * 0.1, at[1], at[2] + Math.cos(yaw) * 0.1];
+      const fwd = norm(sub(ahead, at));
+      const eye = [at[0] + fwd[0] * FACE.dist, at[1] + fwd[1] * FACE.dist + 0.02, at[2] + fwd[2] * FACE.dist];
       const aspect = scene.w / scene.h;
-      const fovy = 2 * Math.atan(S.half / dist);
-      const v = { ...view, lens: null, vp: lookThrough(EYE, at, fovy, aspect), toEye: norm(sub(EYE, at)), open: this.open };
-      rec.she = { x: +live.at.x.toFixed(2), z: +live.at.z.toFixed(2), head: head ? head.map((v) => +v.toFixed(2)) : null, dist: +dist.toFixed(2) };
-      live.draw(v, { f: null, w: scene.w, h: scene.h, depth: this.open }, light, 1, cold, enc, false, null, (l) => (layer = l));
+      // (the picture is the 16:9 middle of the layer: its height is the layer's when the layer is wider than 16:9)
+      const fovy = 2 * Math.atan(FACE.half / FACE.dist / Math.min(1, aspect / (W / H)));
+      const toEye = norm(sub(eye, at));
+      const v = { ...view, lens: null, vp: lookThrough(eye, at, fovy, aspect), toEye, open: this.open };
+      rec.she = { x: +live.at.x.toFixed(2), z: +live.at.z.toFixed(2), face: at.map((q) => +q.toFixed(2)), fwd: fwd.map((q) => +q.toFixed(2)), hasFace: !!live.face?.laid };
+      // her face shown, her hair parted, a hard cold light from the camera: for this drawing only
+      const L = live.constructor;
+      const holdWas = L.PART_HOLD;
+      const st = live.face?.state;
+      const was = st ? { ...st } : null;
+      L.PART_HOLD = 1.1;
+      if (st) Object.assign(st, { show: 1, jaw: 0.12, gaze: null, glass: KEY, key: [0, 0, 0], bounce: [0.02, 0.022, 0.026], pull: 0.04, wide: 0.35, nearOn: 0 });
+      try {
+        live.draw(v, { f: null, w: scene.w, h: scene.h, depth: this.open }, { ...light, lamp: light.lamp.map((c) => c * 0.25), tv: light.tv.map((c) => c * 0.25) }, 1, cold, enc, false, null, (l) => (layer = l));
+      } finally {
+        L.PART_HOLD = holdWas;
+        if (st) Object.assign(st, was);
+      }
     }
     const aspect = scene.w / scene.h;
     const A = W / H;
@@ -262,15 +275,27 @@ export class TvFlash {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (TvFlash.MEASURE) {
       // (for the checks: how much of the picture is her, from its alpha)
+      // (her: alpha over half; her lit face: her points brighter than 100 of 255, and their mean)
       const px = new Uint8Array(W * H * 4);
       gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
       let her = 0;
+      let face = 0;
+      let faceLum = 0;
       let lum = 0;
       for (let i = 0; i < px.length; i += 4) {
-        if (px[i + 3] > 127) her++;
-        lum += 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+        const y = 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+        lum += y;
+        if (px[i + 3] > 127) {
+          her++;
+          if (y > 100) {
+            face++;
+            faceLum += y;
+          }
+        }
       }
       rec.cover = Math.round((her / (W * H)) * 1000) / 1000;
+      rec.faceCover = Math.round((face / (W * H)) * 1000) / 1000;
+      rec.faceMean = face ? Math.round(faceLum / face) : 0;
       rec.level = Math.round(lum / (W * H));
     }
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
@@ -285,7 +310,7 @@ export class TvFlash {
   }
 }
 /** Where her head's bone is in the room (metres), or null. */
-TvFlash.headOf = (live) => {
+TvFlash.headOf = (live, rest = TvFlash.HEAD_REST) => {
   const M = live.boneData;
   const i = live.bone?.head;
   if (!M || i === undefined) return null;
@@ -294,20 +319,18 @@ TvFlash.headOf = (live) => {
   const cy = Math.cos(a.yaw ?? 0);
   const sy = Math.sin(a.yaw ?? 0);
   // (the bone's matrix skins a point of her at rest: the middle of her head at rest, through it)
-  const r = TvFlash.HEAD_REST;
+  const r = rest;
   const p = [0, 1, 2].map((k) => M[b + k] * r[0] + M[b + 4 + k] * r[1] + M[b + 8 + k] * r[2] + M[b + 12 + k]);
   const out = [a.x + p[0] * cy + p[2] * sy, (a.y ?? 0) + p[1], a.z - p[0] * sy + p[2] * cy];
   return out.every(Number.isFinite) ? out : null;
 };
 /** The middle of her head with her standing at rest (metres, her own frame). */
 TvFlash.HEAD_REST = [0, TALL - 0.12, 0.02];
-/** For the captures: one framing held ('face', 'figure'), or null for either. */
-TvFlash.SHOT = null;
 /** How bright her picture is made (an exposure on her light). */
 TvFlash.GAIN = 2.6;
-/** How long a flash is held: at least this many drawn frames, and at least this long (ms; 1/30 s less a little for
- * the frame clock's jitter: two frames at 60 Hz, four at 120 Hz). */
-TvFlash.HOLD_FRAMES = 2;
-TvFlash.HOLD_MS = 30;
+/** How long a flash is held: at least this many drawn frames, and at least this long (ms; Tim: 50 to 80 ms, so
+ * that it is seen: four frames at 60 Hz, eight at 120 Hz). */
+TvFlash.HOLD_FRAMES = 3;
+TvFlash.HOLD_MS = 60;
 /** For the checks: count how much of each flash's picture is her (a read-back: never on in play). */
 TvFlash.MEASURE = false;
