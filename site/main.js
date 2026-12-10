@@ -822,7 +822,9 @@ function countStep() {
   }
 }
 function reset(to = 'prepare') {
-  // (Finish it, cut off or done: Jo comes back below (resetJo); her blood stays on her; the house's sound comes back)
+  // (Finish it, cut off or done: Jo comes back below (resetJo); her blood goes with it, she is clean again (Tim,
+  // 2026-12-10: fresh blood only after the kill); the house's sound comes back)
+  if (live) live.blood = 0;
   if (kill) {
     for (const c of kill.cries) c.stop();
     kill = null;
@@ -1047,7 +1049,7 @@ function jumpScare() {
 }
 /** She, out before the room: once a frame, after the room is drawn. */
 function drawFront() {
-  if (front && live) front.frame(live, { view: view(), show: FILM_GHOST || scare.hiding ? 0 : Math.max(S.ghostOpacity, scare.shows), exposure: EXPOSURE * S.exposure, cool: S.cool * 0.5 * (1 - S.lampLevel), fade: S.fade, time: S.time });
+  if (front && live) front.frame(live, { view: view(), show: FILM_GHOST || scare.hiding ? 0 : Math.max(S.ghostOpacity, scare.shows), exposure: EXPOSURE * S.exposure, cool: S.cool * 0.5 * (1 - S.lampLevel), fade: S.fade, time: S.time, fin: FINISH.vig < 0 ? null : FINISH, lampOut: Math.min(1, Math.max(0, 1 - S.lampLevel)) });
 }
 /**
  * A click or a tap: on the floor, she goes there. Below where the floor ends, she comes out toward the camera, all
@@ -2039,6 +2041,8 @@ function draw() {
     if (S.jo !== 'gone' && !joNow) person('jo', jo0, jo1, joMix, 1, 0, manifest.joDepth);
   };
   const drawHer = () => {
+    // (her blood's red goes with the lamp, on every copy of her: live.js Live.bloodRef)
+    Live.LAMP_LEVEL = S.lampLevel;
     const flying = !!lamp && lamp.flying;
     if (showHer <= 0.003 && !joNow && !flying) return;
     const scene = { f: targets.scene.f, w: targets.scene.w, h: targets.scene.h, depth: tex.depth };

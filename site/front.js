@@ -43,6 +43,11 @@ uniform float uExposure, uEnc, uFade, uCool;
 // (the scare's one-frame tear, as the room's last pass has it (main.js TEAR): kind 1 a scanline offset, 2 the
 // colours split, 3 a pop of light; how much; its seed)
 uniform vec4 uTear;
+// (the room's finish, as its last pass has it (main.js POST_FRAG, FINISH): mid power, toe from, toe to; the darks'
+// cool pull with the lamp on, out, how much of their own hue they keep, on, out; how far out the lamp is. Without
+// it a dark red on her was the room's out here and not crushed and cooled as the room's is: Tim, 2026-12-10)
+uniform vec4 uFin, uFin2;
+uniform float uFinOut;
 vec3 filmic(vec3 x) {
   const mat3 into = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051, 0.0784335999999992, 0.878468636469772, 0.0784336, 0.0792237451477643, 0.0791661274605434, 0.879142973793104);
   const mat3 back = mat3(1.19687900512017, -0.0528968517574562, -0.0529716355144438, -0.0980208811401368, 1.15190312990417, -0.0980434501171241, -0.0990297440797205, -0.0989611768448433, 1.15107367264116);
@@ -91,6 +96,17 @@ void main() {
   float grey = dot(l, vec3(0.2126, 0.7152, 0.0722));
   l = mix(l, mix(vec3(grey), l, 0.9) * vec3(0.93, 0.99, 1.09), uCool);
   l = filmic(l);
+  if (uFin.x > 0.0) {
+    const vec3 LW = vec3(0.2126, 0.7152, 0.0722);
+    float lu = dot(l, LW);
+    float l2 = mix(0.5 * pow(max(lu, 0.0) / 0.5, uFin.x), lu, smoothstep(0.25, 0.75, lu));
+    float l3 = l2 * smoothstep(uFin.y, uFin.z, l2);
+    l *= l3 / max(lu, 1e-6);
+    float s = (1.0 - smoothstep(0.04, 0.35, l3)) * smoothstep(uFin.y, 0.03, l3) * mix(uFin2.x, uFin2.y, uFinOut);
+    vec3 cool = vec3(0.78, 0.95, 1.30) / dot(vec3(0.78, 0.95, 1.30), LW);
+    vec3 keepHue = l * (cool / max(dot(l * cool, LW) / max(l3, 1e-6), 1e-6));
+    l = mix(l, mix(l3 * cool, keepHue, mix(uFin2.z, uFin2.w, uFinOut)), s);
+  }
   if (uTear.x > 2.5) l = min(l * (1.0 + 0.9 * uTear.y) + 0.08 * uTear.y, vec3(1.0));
   float n = (hash(floor(gl_FragCoord.xy / 1.6) + uGrain) + hash(gl_FragCoord.xy + uGrain.yx) - 1.0) * 0.5;
   l += n * (0.05 * (1.0 - 0.6 * dot(l, vec3(0.333))) + 1.0 / 255.0);
@@ -408,6 +424,10 @@ export class Front {
       gl.uniform1f(pr.u.uEnc, enc);
       gl.uniform1f(pr.u.uFade, p.fade);
       gl.uniform1f(pr.u.uCool, p.cool);
+      const fin = p.fin;
+      gl.uniform4f(pr.u.uFin, fin ? fin.mid : 0, fin ? fin.toe[0] : 0, fin ? fin.toe[1] : 0, 0);
+      gl.uniform4f(pr.u.uFin2, fin ? fin.cool[0] : 0, fin ? fin.cool[1] : 0, fin ? fin.keep[0] : 0, fin ? fin.keep[1] : 0);
+      gl.uniform1f(pr.u.uFinOut, p.lampOut ?? 0);
       const tear = this.tear;
       gl.uniform4f(pr.u.uTear, tear?.[0] ?? 0, tear?.[1] ?? 0, tear?.[2] ?? 0, 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, twin.quad);

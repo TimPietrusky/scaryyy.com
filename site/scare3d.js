@@ -127,6 +127,7 @@ uniform vec3 uChinAt;      // her chin: under it her throat is in her jaw's shad
 uniform float uCold, uEyeGlow, uWet, uGain;
 uniform float uDebug;     // (live.js Live.DEBUG: 9 and 10 are read here too)
 uniform float uBlood;     // Jo's blood (Finish it, live.js Live.BLOOD): at her mouth and down her chin
+uniform vec4 uBloodRef;   // its red, the same on every copy of her (live.js Live.bloodRef)
 uniform vec2 uEyeCloud;    // her eyes: how far the cloud is over them, and how much it lifts what is darkest in them
 uniform vec4 uHairShade;   // where her hair's shade on her face begins and is full: across (metres from the middle), and up (the head's space)
 uniform vec4 uScalp;       // her hairline: where the dark of her hair begins and is full (up, the head's space), how much lower it comes at her temples, how dark
@@ -181,7 +182,8 @@ void main() {
   // Her eyes are dead: no colour left in them, clouded over, the pupil a grey smudge under the cloud.
   if (eye > 0.0) pic = mix(pic, max(mix(vec3(lum), uSkin * 0.62, uEyeCloud.x), vec3(uEyeCloud.y)), eye);
   vec3 base = mix(pic, mix(pic, uSkin * lum / uSkinAs.y, uSkinAs.x), skin);
-  if (uBlood > 0.0) base = mix(base, vec3(0.06, 0.0025, 0.002), uBlood * 0.95 * max(inner * 0.6, (skin + tongue + teeth) * step(uMouthAt.z - 0.03, vHead.z) * smoothstep(0.034, 0.02, abs(vHead.x - uMouthAt.x) - 0.006 * sin(vHead.y * 160.0)) * smoothstep(uChinAt.y - 0.03, uChinAt.y - 0.005, vHead.y) * smoothstep(uMouthAt.y + 0.02, uMouthAt.y + 0.008, vHead.y)));
+  float bloodK = uBlood <= 0.0 ? 0.0 : uBlood * 0.95 * max(inner * 0.5, (skin + 0.6 * tongue + 0.35 * teeth) * step(uMouthAt.z - 0.03, vHead.z) * smoothstep(0.034, 0.02, abs(vHead.x - uMouthAt.x) - 0.006 * sin(vHead.y * 160.0)) * smoothstep(uChinAt.y - 0.03, uChinAt.y - 0.005, vHead.y) * smoothstep(uMouthAt.y + 0.02, uMouthAt.y + 0.008, vHead.y));
+  base = mix(base, vec3(0.06, 0.0025, 0.002), bloodK);
   float nn = dot(vNormal, vNormal);
   vec3 N = nn > 1e-5 ? vNormal * inversesqrt(nn) : uToEye;
   if (!gl_FrontFacing) N = -N;
@@ -200,6 +202,9 @@ void main() {
   // (the scare's light is her face's: under her jaw it is lost, and her neck goes down into the dark of her gown)
   glass *= mix(0.15, 1.0, smoothstep(uChinAt.y - 0.05, uChinAt.y + 0.01, vHead.y));
   vec3 c = base / 3.14159265 * (vAmbient + direct + glass);
+  // (her blood held to the room's red, as on her body (live.js Live.bloodRef); the shade of her jaw, her hair and the
+  // inside of her mouth below still go over it)
+  if (bloodK > 0.0) c = mix(c, uBloodRef.rgb * (0.8 + 0.35 * max(0.0, dot(N, uToEye))), bloodK * uBloodRef.w);
   // (her throat: in the shade of her jaw, darker the farther back under it)
   float under = 1.0 - smoothstep(uChinAt.y - 0.022, uChinAt.y + 0.006, vHead.y);
   if (uThroat.z > 0.0) under *= smoothstep(uChinAt.y - uThroat.z, uChinAt.y - 0.03, vHead.y);
@@ -419,6 +424,8 @@ export class Face {
     gl.uniform1f(pr.u.uEyeMost, Face.EYE_MOST);
     gl.uniform3fv(pr.u.uMouthAt, this.mouth);
     gl.uniform1f(pr.u.uBlood, live.constructor.BLOOD ?? 0);
+    // (her face has its own light in the scare, the lamp or none: its blood is the room's red with the lamp on)
+    gl.uniform4fv(pr.u.uBloodRef, live.constructor.bloodRef ? live.constructor.bloodRef(1) : [0, 0, 0, 0]);
     gl.uniform3fv(pr.u.uChinAt, this.chin);
     gl.uniform3fv(pr.u.uSkin, live.constructor.SKIN ?? [0.7, 0.72, 0.71]);
     gl.uniform2f(pr.u.uSkinAs, Face.SKIN_AS[0], Face.SKIN_AS[1]);

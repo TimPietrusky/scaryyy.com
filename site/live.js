@@ -515,6 +515,7 @@ uniform sampler2D uHairMap;  // Jo: where his hair is, a picture laid out as his
 uniform float uHairMapOn;
 uniform float uCold, uBump, uHairDark, uDebug, uClothFloor;
 uniform float uBlood;      // Finish it (main.js): how much of Jo's blood is on her, 0..1 (it stays for the session)
+uniform vec4 uBloodRef;    // and its red, the same everywhere (Live.bloodRef): the colour (linear, as lit), how much it is held to it
 uniform float uSplit;      // for a check only (Live.SPLIT): Jo flat red above this height of his (his knee), green below; she flat blue
 uniform vec3 uClothTint;
 // Her face's own light in the scare (scare3d.js uGlass, uKey, uKeyDir, uBounce, uWide, uNearOn), on her skin as on her face:
@@ -657,6 +658,9 @@ void main() {
   // (Her gown's picture has its folds' shade painted into it, and specks darker than any fold: the light does
   // the folds here, and the cloth is not let darker than a shaded fold of white cotton is.)
   base = mix(base, max(base, vec3(uClothFloor)), (1.0 - skin) * (1.0 - hair));
+  // (Finish it: where Jo's blood is on her, and its own colour, for holding it to the room's red below)
+  float bloodK = 0.0;
+  float bloodF = 1.0;
   if (uHer > 0.5) {
     base = mix(base, deadSkin(seenAs, hand), skin * (1.0 - hair));
     // (Under her hair her picture paints her gown brown with her hair's shade, and her hair parted bares it: there her
@@ -690,6 +694,8 @@ void main() {
       vec3 blood = mix(vec3(0.06, 0.002, 0.0016), vec3(0.16, 0.004, 0.003), smoothstep(0.3, 0.9, b) * (0.7 + 0.3 * n));
       // (soaked through: where it is at all it is nearly the whole colour of the cloth there)
       base = mix(base, blood, min(1.0, b * 1.5) * 0.98);
+      bloodK = min(1.0, b * 1.5) * 0.98;
+      bloodF = blood.r / 0.16;
     }
   }
   // (Between two points of her that face opposite ways the normal passes through nothing: such a point is given
@@ -748,6 +754,9 @@ void main() {
   // The one cold thing in the house: lit by the room like everything in it, then drawn a very little toward grey-blue.
   float grey = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = mix(c, grey * vec3(0.86, 0.98, 1.2), uCold);
+  // Jo's blood is the same red on every copy of her and wherever she stands (Tim: the room's red is the right one):
+  // held to the room's red (uBloodRef, by how much of the lamp is on), the light on it only turning its form a little.
+  if (bloodK > 0.0) c = mix(c, uBloodRef.rgb * bloodF * (0.8 + 0.35 * max(0.0, dot(N, uToEye))), bloodK * uBloodRef.w);
   if (any(isnan(c)) || any(isinf(c))) c = base / 3.14159265 * vAmbient;
   if (uPartShow > 0.5 && !gl_FrontFacing && vParts.g > 0.5) c = vec3(0.3, 0.27, 0.25);
   // (for measuring her skin against her face's, scare3d.js: 9 her skin's own colour and nothing else of her, no light;
@@ -1358,6 +1367,15 @@ export class Live {
    * the room, her face in the scare: scare3d.js), for the whole session. */
   get blood() {
     return Live.BLOOD;
+  }
+  /**
+   * Jo's blood's red, as every copy of her draws it (her body here and in front.js's twin, her face in the scare:
+   * scare3d.js): Live.BLOOD_REF by how far the lamp is on (Live.LAMP_LEVEL, main.js), and how much it is held to
+   * that (Live.BLOOD_HOLD). With the lamp out it goes as dark as the room.
+   */
+  static bloodRef(level = Live.LAMP_LEVEL) {
+    const k = Live.BLOOD_DARK + (1 - Live.BLOOD_DARK) * Math.min(1, Math.max(0, level));
+    return [Live.BLOOD_REF[0] * k, Live.BLOOD_REF[1] * k, Live.BLOOD_REF[2] * k, Live.BLOOD_HOLD];
   }
   set blood(v) {
     Live.BLOOD = v;
@@ -3969,6 +3987,7 @@ export class Live {
       gl.uniform1f(pr.u.uHairDark, Live.HAIR_DARK);
       gl.uniform1f(pr.u.uDebug, Live.DEBUG);
       gl.uniform1f(pr.u.uBlood, Live.LOOK ? Live.BLOOD : 0);
+      gl.uniform4fv(pr.u.uBloodRef, Live.bloodRef());
       gl.uniform1f(pr.u.uSplit, Live.SPLIT);
       gl.uniform3fv(pr.u.uClothTint, Live.CLOTH);
       gl.uniform4f(pr.u.uHairFlat, look.HAIR[0], look.HAIR[1], look.HAIR[2], Live.LOOK ? 1 : 0);
@@ -4099,6 +4118,10 @@ export class Live {
 }
 // What was set by eye against the film's own pictures of her (docs/proof/round5).
 // Her look: a dead woman (the face of the jump scare, assets/scare). Set by eye in the page's own captures (docs/proof/her-look).
+Live.BLOOD_REF = [0.1, 0.0038, 0.0034];   // her blood's red as lit, held to on every copy of her (linear; set against the room's own, Tim 2026-12-10)
+Live.BLOOD_HOLD = 0.85;               // how much it is held to that (the rest: the light where she is)
+Live.BLOOD_DARK = 0.2;                // what is left of it with the lamp out
+Live.LAMP_LEVEL = 1;                  // how far the lamp is on, 0..1 (main.js sets it each frame)
 Live.BLOOD = 0;                       // Jo's blood on her, 0..1 (Finish it: main.js sets it as `live.blood`)
 Live.LOOK = 1;                        // (0: as she was, a living woman in a clean gown; for a capture of before and after)
 Live.HAND = [0.7, 0.72, 0.71];        // her hands, before their dirt: as white as her feet
