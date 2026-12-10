@@ -2328,6 +2328,8 @@ window.__proof = {
     /** The scare's whole-body poses (live.js `scareHit`, `scarePose`): start one, force one ({name, t, len, a, force}), or read it; her joints (her space) and root, for scripts/proof/33-scare-poses.mjs. */
     scareHit: (len, name) => live.scareHit(len, name),
     scarePose: (v) => (v === undefined ? (live.scarePose ? { ...live.scarePose } : null) : (live.scarePose = v)),
+    /** Her live object itself and the front's, for checks that compare every state on her (scripts/proof/34-gown-after-scares.mjs). */
+    self: () => ({ live, front }),
     joints: () => ({ at: { ...live.at }, world: live.world.slice(0, live.nBody).map((w) => ({ t: [...w.t], q: [...w.q] })) }),
   },
   press: (id) => press(id, true),

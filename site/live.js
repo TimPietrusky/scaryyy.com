@@ -2730,6 +2730,16 @@ export class Live {
       const line = [S.p[at] - up[0], S.p[at + 1] - up[1], S.p[at + 2] - up[2]];
       const far = Math.hypot(line[0], line[1], line[2]) || 1e-6;
       for (let e = 0; e < 3; e++) S.p[at + e] = up[e] + (line[e] / far) * len;
+      // (never turned up over the joint above it, against the way it hangs: her hips dropped to the boards and
+      // snapped back up (the glass's knees leave, Finish it) left the gown turned up inside her like an umbrella
+      // blown out, a resting place of its own (each pull toward where it hangs only shortened the line, and this
+      // gave the length back): her dress short and her legs bare for good. Such a joint is put back where it hangs.)
+      const from = j === 0 ? tops[c] : hangs[c][j - 1];
+      const way = sub(hangs[c][j], from);
+      const wl = Math.hypot(way[0], way[1], way[2]) || 1e-6;
+      if ((line[0] * way[0] + line[1] * way[1] + line[2] * way[2]) / (far * wl) < Live.GOWN_TURNED) {
+        for (let e = 0; e < 3; e++) S.p[at + e] = S.was[at + e] = up[e] + (way[e] / wl) * len;
+      }
       if (S.p[at + 1] < a.y + 0.035) S.p[at + 1] = a.y + 0.035;
     };
     // Her legs push her gown out, each chain along its own way out from her middle and no other way: the
@@ -4151,6 +4161,7 @@ Live.JUMP_MOST = 0.85;    // she is never left farther behind where she is going
 Live.SCATTER = 0.13;      // how far to one side of her way a jump may land (metres)
 Live.FLICKS = 0.14;       // how many of her jumps are followed by a frame out of its turn (she is back where she was, then here again)
 Live.GOWN_OFF_LEG = 0.078; // how far out from a leg's middle her gown is kept (metres)
+Live.GOWN_TURNED = -0.2;   // a joint of her gown turned further than this from the way it hangs (the cosine: -0.2, 102 degrees) is put back where it hangs
 Live.FOOT_DARK = 0.72;    // the dark where a foot is down
 Live.UNDER_DARK = 0.38;   // and the wider one under her
 Live.BUMP = 1.0;
