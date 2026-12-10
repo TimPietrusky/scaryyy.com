@@ -126,6 +126,7 @@ uniform vec3 uMouthAt;     // the middle of her mouth (the head's space): the da
 uniform vec3 uChinAt;      // her chin: under it her throat is in her jaw's shade
 uniform float uCold, uEyeGlow, uWet, uGain;
 uniform float uDebug;     // (live.js Live.DEBUG: 9 and 10 are read here too)
+uniform float uBlood;     // Jo's blood (Finish it, live.js Live.BLOOD): at her mouth and down her chin
 uniform vec2 uEyeCloud;    // her eyes: how far the cloud is over them, and how much it lifts what is darkest in them
 uniform vec4 uHairShade;   // where her hair's shade on her face begins and is full: across (metres from the middle), and up (the head's space)
 uniform vec4 uScalp;       // her hairline: where the dark of her hair begins and is full (up, the head's space), how much lower it comes at her temples, how dark
@@ -180,6 +181,7 @@ void main() {
   // Her eyes are dead: no colour left in them, clouded over, the pupil a grey smudge under the cloud.
   if (eye > 0.0) pic = mix(pic, max(mix(vec3(lum), uSkin * 0.62, uEyeCloud.x), vec3(uEyeCloud.y)), eye);
   vec3 base = mix(pic, mix(pic, uSkin * lum / uSkinAs.y, uSkinAs.x), skin);
+  if (uBlood > 0.0) base = mix(base, vec3(0.06, 0.0025, 0.002), uBlood * 0.95 * max(inner * 0.6, (skin + tongue + teeth) * step(uMouthAt.z - 0.03, vHead.z) * smoothstep(0.034, 0.02, abs(vHead.x - uMouthAt.x) - 0.006 * sin(vHead.y * 160.0)) * smoothstep(uChinAt.y - 0.03, uChinAt.y - 0.005, vHead.y) * smoothstep(uMouthAt.y + 0.02, uMouthAt.y + 0.008, vHead.y)));
   float nn = dot(vNormal, vNormal);
   vec3 N = nn > 1e-5 ? vNormal * inversesqrt(nn) : uToEye;
   if (!gl_FrontFacing) N = -N;
@@ -416,6 +418,7 @@ export class Face {
     gl.uniform3fv(pr.u.uEyeR, this.eyes[1]);
     gl.uniform1f(pr.u.uEyeMost, Face.EYE_MOST);
     gl.uniform3fv(pr.u.uMouthAt, this.mouth);
+    gl.uniform1f(pr.u.uBlood, live.constructor.BLOOD ?? 0);
     gl.uniform3fv(pr.u.uChinAt, this.chin);
     gl.uniform3fv(pr.u.uSkin, live.constructor.SKIN ?? [0.7, 0.72, 0.71]);
     gl.uniform2f(pr.u.uSkinAs, Face.SKIN_AS[0], Face.SKIN_AS[1]);
@@ -486,9 +489,18 @@ export const SCARE_CLIP = {
   source: 1.2,              // her lunge, from out past the edge to the pose, as long as it would take at its own speed (seconds)
   inSpeed: [3, 6],          // IN: played at this many times its speed (drawn each time)
   ease: 2.2,                // and eased into the pose (the power of its slowing)
-  inBudget: 0.42,           // IN reaches the pose within this (seconds)
+  inRate: [0.9, 1.25],      // and that again times this, drawn each time (Tim: up to 25 % faster, 10 % slower)
+  inBudget: 0.45,           // IN reaches the pose within this (seconds)
   hold: [0.25, 0.4],        // HOLD: seconds in the pose
-  outSpeed: [5, 8],         // OUT: played backwards at this many times its speed
+  outSpeed: [5, 8],         // OUT, the rewind: played backwards at this many times its speed
+  // OUT is one of these, drawn each time, never the same twice running (Tim: a glitchy outro, <= about 0.35 s):
+  // the rewind (back out the way she came, the scream reversed); a crouch (she drops down out of the frame, the
+  // scream slowing like a tape stopped); a stutter (a few frames repeated, one torn, then cut dead); a smear (she
+  // snaps sideways, colours split, the scream spinning up)
+  exits: ['rewind', 'crouch', 'stutter', 'smear'],
+  crouch: [0.13, 0.22, 1.3, 0.25],   // seconds, least and most; how far down (her face's heights); the tape's speed at the end
+  smear: [0.1, 0.18, 1.5, 2.2],      // seconds, least and most; how far sideways (her face's widths); the tape's speed at the end
+  stutter: [2, 4, 2, 3],             // frames repeated, least and most; each shown for least and most frames (and now and then one again)
   from: [0.42, 1.3],        // where her lunge begins: how near (the lens's lunge, 0..1) and how far past her place toward the edge (her face's widths)
   to: 0.957,                // and where it ends (the lunge of her face full on the page, a hair past 0.95)
   jitter: [0.012, 2.2],     // HOLD: her tremor, a new one every frame: of her lunge, and of her head (degrees)
@@ -813,9 +825,25 @@ export class Scare3D {
     const N = Math.round(C.length * 60);
     const inSpeed = pick(C.inSpeed);
     const outSpeed = pick(C.outSpeed);
-    const inT = calm ? 0 : frames(C.source / inSpeed);
+    const inRate = calm ? 1 : pick(C.inRate);
+    const inT = calm ? 0 : frames(C.source / (inSpeed * inRate));
     const holdT = calm ? frames(C.calm) : frames(pick(C.hold));
-    const outT = calm ? 0 : frames(C.source / outSpeed);
+    // (the way out: drawn, never the one before; `Scare3D.FIX_EXIT`, a name: that one, for the strips and the film)
+    let exit = 'cut';
+    if (!calm) {
+      const fix = typeof Scare3D.FIX_EXIT === 'string' && C.exits.includes(Scare3D.FIX_EXIT) ? Scare3D.FIX_EXIT : null;
+      exit = fix ?? C.exits[Math.floor(rnd() * C.exits.length)];
+      if (!fix && exit === Scare3D.lastExit) exit = C.exits[(C.exits.indexOf(exit) + 1) % C.exits.length];
+      Scare3D.lastExit = exit;
+    }
+    const seq = [];
+    if (exit === 'stutter') {
+      for (let i = 0, m = count(C.stutter[0], C.stutter[1]); i < m; i++) {
+        for (let j = 0, k = count(C.stutter[2], C.stutter[3]); j < k; j++) seq.push(i);
+        if (i > 0 && rnd() < 0.5) seq.push(i - 1);
+      }
+    }
+    const outT = calm ? 0 : exit === 'rewind' ? frames(C.source / outSpeed) : exit === 'stutter' ? seq.length : frames(pick(C[exit]));
     const outStart = inT + holdT;
     const outEnd = outStart + outT;
     const d = Array.from({ length: N + 2 }, (_, n) => n);
@@ -823,7 +851,7 @@ export class Scare3D {
     const tears = [];
     if (!calm) {
       const used = new Uint8Array(N + 4);
-      const parts = [[G.clear[0], inT], [inT, outStart], [outStart, outEnd - G.clear[1]]];
+      const parts = [[G.clear[0], inT], [inT, outStart], ...(exit === 'rewind' ? [[outStart, outEnd - G.clear[1]]] : [])];
       // (a place for a glitch `len` frames long, wholly inside one of IN, HOLD and OUT, and `before` frames clear before it)
       const place = (len, before = 0) => {
         for (let i = 0; i < 40; i++) {
@@ -877,8 +905,16 @@ export class Scare3D {
         if (kind === 'pop') pops++;
         tears.push([at, kind, 0.6 + 0.4 * rnd(), Math.floor(rnd() * 997), rnd() < S.tearDrop ? 'drop' : 'stutter']);
       }
+      // (the stutter: its frames shown again and again, the last but one torn, its sound stuttering with it)
+      if (exit === 'stutter') {
+        seq.forEach((v, j) => (d[outStart + j] = outStart + v));
+        const at = outStart + seq.length - 2;
+        for (let i = tears.length - 1; i >= 0; i--) if (tears[i][0] >= outStart || Math.abs(tears[i][0] - at) < 6) tears.splice(i, 1);
+        while (tears.length > G.tears[1] - 1) tears.shift();
+        tears.push([at, rnd() < 0.5 ? 'scan' : 'rgb', 0.8 + 0.2 * rnd(), Math.floor(rnd() * 997), 'stutter']);
+      }
     }
-    const sigma = (x) => (x < inT ? 1 - Math.pow(1 - x / inT, C.ease) : x < outStart ? 1 : x < outEnd ? 1 - (x - outStart) / outT : 0);
+    const sigma = (x) => (x < inT ? 1 - Math.pow(1 - x / inT, C.ease) : x < outStart ? 1 : x < outEnd ? (exit === 'rewind' ? 1 - (x - outStart) / outT : 1) : 0);
     const phaseOf = (x) => (x < inT ? 'in' : x < outStart ? 'hold' : x < outEnd ? 'out' : 'gone');
     // The scream: never the same pitch twice, nor the same take
     let semis = 0;
@@ -911,8 +947,14 @@ export class Scare3D {
     };
     const top = along(outStart);
     const home = start + (top - start) * S.rewind;
-    const audioAt = (x) => (x <= outStart ? along(x) : x < outEnd ? top - (top - home) * Math.pow((x - outStart) / outT, 1.3) : home);
-    return { seed, calm, length: C.length, N, inSpeed, outSpeed, inT, holdT, outT, outStart, outEnd, d, marks, tears, take, semis, rate, gainDb, hot, drive, start, sigma, phaseOf, audioAt, sound: S };
+    // (OUT, by the way out: rewound; slowed like a tape stopped, or spun up (the crouch, the smear); the stutter's frames each its own sound)
+    const sp = exit === 'crouch' || exit === 'smear' ? C[exit][3] : 1;
+    const outA = (u) => top + ((rate * outT) / 60) * (u + ((sp - 1) * u * u) / 2);
+    const most = seq.length ? Math.max(...seq) + 1 : 0;
+    const audioAt = (x) =>
+      x <= outStart ? along(x) : exit === 'rewind' ? (x < outEnd ? top - (top - home) * Math.pow((x - outStart) / outT, 1.3) : home) : exit === 'stutter' ? top + (rate * Math.min(x - outStart, most)) / 60 : outA(outT ? Math.min(1, (x - outStart) / outT) : 1);
+    const exitOf = (x) => (x >= outStart && x < outEnd && outT ? { kind: exit, u: (x - outStart) / outT } : null);
+    return { seed, calm, length: C.length, N, inSpeed, inRate, exit, seq, exitOf, outSpeed, inT, holdT, outT, outStart, outEnd, d, marks, tears, take, semis, rate, gainDb, hot, drive, start, sigma, phaseOf, audioAt, sound: S };
   }
 
   /** The clip's frame `t` seconds after its hit: which frame it is, the frame shown (frames, glitched), how far into her pose, which part, where in the take, a tear. */
@@ -1636,16 +1678,22 @@ export class Scare3D {
     if (f && f.n >= 3) once('ui2', () => this.measureUi());
     this.phase = f ? f.phase : 'wait';
     this.sigma = f ? f.sigma : 0;
+    // (which way out, and how far along it, 0..1)
+    const ex = f && !calm ? C.exitOf(f.x) : null;
+    const exitNow = ex?.kind ?? null;
+    const eu = ex?.u ?? 0;
     const shown = !!f && f.phase !== 'gone';
     const sg = shown ? f.sigma : 0;
     const [L0, E0] = SCARE_CLIP.from;
     // (her hair parted and her eyes on the lens while she is there; in the pose, a tremor, a new one every frame)
     if (typeof live.hairPart === 'number') live.hairPart = shown ? smooth(sg, 0, 0.2) : 0;
     if (typeof live.stare === 'number') live.stare = shown ? 1 : 0;
-    const jit = shown && f.phase === 'hold' && !calm ? SCARE_CLIP.jitter : null;
-    const jn = f ? f.n * 7 + (C.seed % 1009) : 0;
+    // (the stutter's frames each its own tremor, the same each time it is shown again, and larger)
+    const jit = shown && !calm && (f.phase === 'hold' || exitNow === 'stutter') ? SCARE_CLIP.jitter : null;
+    const jk = exitNow === 'stutter' ? 2.5 : 1;
+    const jn = f ? (exitNow === 'stutter' ? Math.floor(f.x) * 13 + 5 : f.n * 7) + (C.seed % 1009) : 0;
     let lunge = shown ? L0 + (SCARE_CLIP.to - L0) * Math.pow(sg, 0.8) : 0;
-    if (jit) lunge += jit[0] * (hash(jn) * 2 - 1);
+    if (jit) lunge += jk * jit[0] * (hash(jn) * 2 - 1);
     lunge = clamp(lunge, 0, 1);
     front.lunge = lunge;
     this.last.lunge = lunge;
@@ -1658,7 +1706,7 @@ export class Scare3D {
         const by = shown ? smooth(sg, 0.2, 0.85) : 0;
         let [r, y, p] = [P.roll * by, P.yaw * by, P.pitch * by];
         if (jit) {
-          const dg = (jit[1] * Math.PI) / 180;
+          const dg = (jk * jit[1] * Math.PI) / 180;
           r += (hash(jn + 1) * 2 - 1) * dg;
           y += (hash(jn + 2) * 2 - 1) * dg * 0.7;
           p += (hash(jn + 3) * 2 - 1) * dg * 0.5;
@@ -1710,7 +1758,8 @@ export class Scare3D {
     if (this.nearWas) live.constructor.NEAR = this.nearWas.map((v, i) => (i < 3 ? v * (1 - off) : v));
     this.shows = on;
     // a tear, in the room's last pass and in hers (main.js, front.js): [kind, how much, seed]
-    const tear = shown && f.tear && !calm ? [{ scan: 1, rgb: 2, pop: 3 }[f.tear[1]], f.tear[2], f.tear[3], 0] : null;
+    // (the smear: its colours split, more as it goes)
+    const tear = !shown || calm ? null : f.tear ? [{ scan: 1, rgb: 2, pop: 3 }[f.tear[1]], f.tear[2], f.tear[3], 0] : exitNow === 'smear' ? [2, 0.5 + 0.5 * eu, (C.seed + f.n) % 997, 0] : null;
     h.tear?.(tear);
     if ('tear' in front) front.tear = tear;
     // the camera's jolt as she lands in the pose
@@ -1737,8 +1786,11 @@ export class Scare3D {
     const fill = (front.constructor.FACE_FILL ?? 0.85) * Scare3D.CLOSE * Zm.zoom;
     const face = Math.min(W, H) * fill;
     const out = edgeOut * face * 0.8;
-    const mx = Zm.at[0] + (way[0] * out) / W;
-    const my = Zm.at[1] + (way[1] * out) / H;
+    let mx = Zm.at[0] + (way[0] * out) / W;
+    let my = Zm.at[1] + (way[1] * out) / H;
+    // (the crouch: down out of the frame; the smear: sideways, out the way she came, or to the nearer side)
+    if (exitNow === 'crouch') my += (Math.pow(eu, 1.6) * SCARE_CLIP.crouch[2] * 1.36 * face) / H;
+    if (exitNow === 'smear') mx += ((way[0] || (hunt.at[0] < 0.5 ? -1 : 1)) * Math.pow(eu, 1.4) * SCARE_CLIP.smear[2] * face) / W;
     const MOUTH = front.constructor.MOUTH_AT ?? 0.54;
     if ('aim' in front) front.aim = shown ? [mx - 0.5, my - MOUTH] : [0, 0];
     if ('fill' in front) front.fill = shown ? fill : null;
