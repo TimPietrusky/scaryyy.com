@@ -1,6 +1,6 @@
 # Third-party notices
 
-Scaryyy's own code is MIT-licensed (see `LICENSE`). It ships with, or was made with, the following.
+Scaryyy ships with, or was made with, the following.
 
 ## Shipped in `site/`
 
@@ -18,4 +18,4 @@ Scaryyy's own code is MIT-licensed (see `LICENSE`). It ships with, or was made w
 Some pictures, textures, voices and sounds in `site/assets/` were generated through
 [fal.ai](https://fal.ai), using models including FLUX.2 (images), ElevenLabs v4 TTS (voices) and
 sound-effect models. Those outputs are subject to the terms of the respective model providers and
-of fal.ai, not only to this repository's MIT licence. Check those terms before reusing them.
+of fal.ai. Check those terms before reusing them.

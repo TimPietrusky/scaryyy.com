@@ -37,6 +37,6 @@ python3 -m http.server -d site 8080
 Pushes to `main` deploy to production on Vercel (root directory `site/`, no build step).
 `site/vercel.json` sets the CSP headers. Only builds that pass the checks are pushed here.
 
-## Licence
+## Third-party notices
 
-MIT, see `LICENSE`. Third-party parts and generated media: see `THIRD_PARTY.md`.
+Third-party parts and generated media: see `THIRD_PARTY.md`.
