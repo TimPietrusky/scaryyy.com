@@ -160,6 +160,7 @@ export class JumpScare {
     if (this.sound) return;
     this.sound = new Audio(new URL(`${this.base}scream.mp3`, document.baseURI).href);
     this.sound.preload = 'auto';
+    if (navigator.webdriver && !/[?&]audible=1\b/.test(location.search)) this.sound.volume = 0; // (headless checks: never through the speakers)
     this.sound.load();
   }
 

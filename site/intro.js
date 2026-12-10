@@ -378,7 +378,8 @@ export class Intro {
     }
     const master = ctx.createGain();
     master.gain.value = 0;
-    master.connect(ctx.destination);
+    // (silent under automation, navigator.webdriver, like sound.js SILENT: headless checks never reach the speakers)
+    master.connect(navigator.webdriver && !/[?&]audible=1\b/.test(location.search) ? ctx.createGain() : ctx.destination);
     // (the room, the television and the atmosphere go through `bed`; the drone and the thump are beside it)
     const bed = ctx.createGain();
     bed.connect(master);

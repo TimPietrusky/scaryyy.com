@@ -1,3 +1,5 @@
+/** True under automation (navigator.webdriver): the page plays nothing through the speakers. `?audible=1` overrides. */
+export const SILENT = typeof navigator !== 'undefined' && !!navigator.webdriver && !/[?&]audible=1\b/.test(typeof location !== 'undefined' ? location.search : '');
 // The proof's sound. Every sound is an mp3 held as base64 in one of two modules beside the page
 // (scripts/proof/18-sound-pack.mjs): a module arrives wherever the page's own scripts do, also where the page
 // may fetch nothing (connect-src 'none'). assets/audio/fx.js holds every one-shot and is waited for before the
@@ -200,7 +202,13 @@ export class Sound {
     const ctx = (this.ctx = given ?? new Ctx());
     this.master = ctx.createGain();
     this.master.gain.value = this.muted ? 0 : 0.8;
-    this.master.connect(ctx.destination);
+    // The last stop before the speakers. Silent under automation (Playwright and the like set navigator.webdriver),
+    // so that headless checks never play the game through the Mac's speakers: everything up to here still runs and
+    // can be measured. Offline renders (`given`) are never silenced. `?audible=1` lets a check hear it on purpose.
+    this.speaker = ctx.createGain();
+    this.speaker.gain.value = !given && SILENT ? 0 : 1;
+    this.speaker.connect(ctx.destination);
+    this.master.connect(this.speaker);
     // The beds and the television's sound go through one more gain of their own: the scare's drop-out (`drop`)
     // and the ambient pre-tells' dips (`duck`) take them down, and nothing else (Jo's voice, the one-shots).
     this.amb = ctx.createGain();
@@ -210,7 +218,7 @@ export class Sound {
     // Past the page's own level, at full: the jump scare's scream alone (scare()).
     this.loud = ctx.createGain();
     this.loud.gain.value = this.muted ? 0 : 1;
-    this.loud.connect(ctx.destination);
+    this.loud.connect(this.speaker);
     this.rendering = !!given;
     // The television is across the room and turned low: what reaches the ear has lost its top.
     this.tvFilter = ctx.createBiquadFilter();
@@ -270,7 +278,7 @@ export class Sound {
     this.houseFx = ctx.createGain();
     this.houseFx.connect(this.amb);
     this.hs = { near: 0, fridge: true, fridgeBack: 0, clock: true, tick: 0, nextTick: 0, settleAt: 0, settleLast: '', set: {} };
-    this.decode(['rain', 'fridge', 'clock_tick', 'clock_tock', 'settle_a', 'settle_b', 'settle_c', 'fridge_off', 'fridge_on', 'tv_static', 'tv_channel', 'lamp_brownout', 'frame_slip', 'door_creak_short', 'door_creak_med', 'door_creak_long']).then(() => {
+    this.decode(['fridge', 'clock_tick', 'clock_tock', 'settle_a', 'settle_b', 'settle_c', 'fridge_off', 'fridge_on', 'tv_static', 'tv_channel', 'lamp_brownout', 'frame_slip', 'door_creak_short', 'door_creak_med', 'door_creak_long']).then(() => {
       for (const [name, gain] of Object.entries(Sound.HOUSE_BEDS)) {
         if (!this.buffers[name] || this.bedOn[name]) continue;
         this.bedOn[name] = true;
@@ -1093,7 +1101,7 @@ export class Sound {
   }
 }
 Sound.DROP = 0.01;              // the beds in a scare's drop-out: -40 dB
-Sound.HOUSE_BEDS = { rain: 0.5, fridge: 0.35 };   // the house's two loops (assets/audio/atmos-beds.js), under `near` (setNear)
+Sound.HOUSE_BEDS = { fridge: 0.35 };   // (rain cut, Tim 2026-12-10: "totally distracting") the house's loop (assets/audio/atmos-beds.js), under `near` (setNear)
 Sound.SCREAM_GAIN = 1;          // her scream, past the page's own level (as it always was)
 Sound.LEAD_IN = 576 / 44100;    // the mp3 encoder's lead-in, where a decoder leaves it in (WebKit, now and then)
 Sound.STING = [0.28, 0.42, 0.22];   // the stinger's layers: each of its two cracks, the weight under it, the cluster
