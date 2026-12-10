@@ -703,9 +703,27 @@ export class Sound {
     }
     let peak = 0;
     for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(L[i]), Math.abs(R[i]));
+    // (and its true peak: between the samples a hot, pitched-up take can go some 3 dB over them. 4x over-sampled
+    // by a windowed sinc, 12 taps each side, about every sample near the top: under `S.truePeak` dBTP)
+    const KT = (Sound.TP_KERNEL ??= [0.25, 0.5, 0.75].map((fr) => Array.from({ length: 24 }, (_, j) => {
+      const u = fr - (j - 11);
+      return (Math.sin(Math.PI * u) / (Math.PI * u)) * (0.5 + 0.5 * Math.cos((Math.PI * u) / 12.5));
+    })));
+    let tp = peak;
+    for (const X of [L, R]) {
+      for (let i = 11; i < n - 13; i++) {
+        if (Math.abs(X[i]) < 0.6 * peak && Math.abs(X[i + 1]) < 0.6 * peak) continue;
+        for (const ker of KT) {
+          let v = 0;
+          for (let j = 0; j < 24; j++) v += X[i + j - 11] * ker[j];
+          if (Math.abs(v) > tp) tp = Math.abs(v);
+        }
+      }
+    }
     const ceiling = Math.pow(10, S.ceiling / 20);
-    if (peak > ceiling) {
-      const k = ceiling / peak;
+    const tpCeiling = Math.pow(10, (S.truePeak ?? -2.2) / 20);
+    const k = Math.min(1, ceiling / Math.max(peak, 1e-9), tpCeiling / Math.max(tp, 1e-9));
+    if (k < 1) {
       for (let i = 0; i < n; i++) {
         L[i] *= k;
         R[i] *= k;
@@ -714,7 +732,8 @@ export class Sound {
     const out = ctx.createBuffer(2, n, sr);
     out.copyToChannel(L, 0);
     out.copyToChannel(R, 1);
-    out.peak = Math.min(peak, ceiling);
+    out.peak = peak * k;
+    out.truePeak = tp * k;
     out.peakBefore = peak;
     return out;
   }

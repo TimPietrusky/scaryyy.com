@@ -136,6 +136,8 @@ export class Front {
     this.fill = null;
     /** The scare's tear on this frame: [kind (1 scanlines, 2 colours split, 3 a pop of light), how much, seed, 0], or null. */
     this.tear = null;
+    /** The scare's: where she is drawn put off where she stands, [x, y, z] metres in the room (her leave at the tap), or null. Where she stands does not change. */
+    this.away = null;
     const el = (this.el = document.createElement('canvas'));
     el.id = 'front';
     el.hidden = true;
@@ -356,7 +358,21 @@ export class Front {
     }
     const gl = this.gl;
     const twin = this.twin;
-    const L = this.lens(live, p.view);
+    // (the scare's `away`: she is drawn put off her place for this frame only, and her place is given back at once)
+    const aw = this.away;
+    const was = aw ? [live.at.x, live.at.y, live.at.z] : null;
+    if (aw) {
+      live.at.x += aw[0];
+      live.at.y += aw[1];
+      live.at.z += aw[2];
+    }
+    let L;
+    try {
+      L = this.lens(live, p.view);
+    } catch (e) {
+      if (was) [live.at.x, live.at.y, live.at.z] = was;
+      throw e;
+    }
     this.told = L;
     // As many points as the page has (two a pixel at the most), up to what a second layer of this size may cost.
     const dpr = Math.min(devicePixelRatio || 1, 2);
@@ -372,6 +388,7 @@ export class Front {
     // television's, on her back); the light from everywhere stays in the room.
     this.dim = 1 - (1 - Front.DARK) * smooth(L.out, 0, Front.DARK_BY);
     twin.mirror(live);
+    if (was) [live.at.x, live.at.y, live.at.z] = was;
     twin.maps(true, false);
     const enc = this.float ? 0 : 1;
     twin.draw(this.view(p.view, L), { f: null, w, h, depth: this.flat }, live.lit.light, p.show, live.lit.cold, enc, false, null, (layer) => {
