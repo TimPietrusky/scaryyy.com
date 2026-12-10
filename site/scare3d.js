@@ -1590,15 +1590,18 @@ export class Scare3D {
   zoomAt(W, H, base, ax, ay) {
     const S = Math.min(W, H);
     const f1 = S * base;
-    const [bw, bh, m] = Scare3D.MOUTH_BOX;
+    const [bw, bh, m, dx, dy] = Scare3D.MOUTH_BOX;
     const mg = m * S;
     const most = Math.min((W - 2 * mg) / (bw * f1), (H - 2 * mg) / (bh * f1));
     const zoom = Math.max(1, Math.min(this.zoom ?? 1, most));
     const f = f1 * zoom;
     const hw = 0.5 * bw * f + mg;
     const hh = 0.5 * bh * f + mg;
-    const x = 2 * hw <= W ? clamp(ax * W, hw, W - hw) : W / 2;
-    const y = 2 * hh <= H ? clamp(ay * H + 0.33 * (f - f1), hh, H - hh) : H / 2;
+    // (the box's middle is off her mouth's: lower, her jaw open, and toward the way her head is rolled)
+    const ox = ((this.pose?.roll ?? 0) < 0 ? -1 : 1) * dx * f;
+    const oy = dy * f;
+    const x = (2 * hw <= W ? clamp(ax * W + ox, hw, W - hw) : W / 2) - ox;
+    const y = (2 * hh <= H ? clamp(ay * H + 0.33 * (f - f1) + oy, hh, H - hh) : H / 2) - oy;
     this.zoomUsed = zoom;
     return { zoom, at: [x / W, y / H] };
   }
@@ -1976,7 +1979,7 @@ Scare3D.ZOOM = (() => {          // ?zoom=<factor>, for tests only: every hit at
 })();
 Scare3D.ZOOM_STEPS = [1, 2, 2.5, 3];   // the hits at the glass of one page load, in turn: her face at the peak this many times as large; then the last, on
 Scare3D.lensHits = 0;            // hits at the glass so far in this page load (Start over keeps it; a reload starts it over)
-Scare3D.MOUTH_BOX = [0.36, 0.34, 0.04];   // her screaming mouth at the peak, a box about it (her face's widths across, down) kept inside the page, this far in (of its shorter side); her face no larger than lets it fit
+Scare3D.MOUTH_BOX = [0.34, 0.32, 0.045, 0.08, 0.05];   // her screaming mouth at the peak, lips and all: a box (her face's widths across, down) kept inside the page, this far in (of its shorter side), its middle this far toward the way her head rolls and down from her mouth's point (measured: docs/proof/scare-zoom); her face no larger than lets it fit
 Scare3D.CLOSE = 1.05;            // too close: her face this much larger than a full face at the glass was
 Scare3D.TAP_DIP = 0.3;           // the lamp dips by this much, on the frame she is gone
 Scare3D.STEPS = [[0, -6], [0.3, -18], [0.6, -40]];   // the beds step down as she is gone: seconds after the tap, dB
