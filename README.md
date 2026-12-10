@@ -3,7 +3,7 @@
 A small browser horror game. You sit in a house at night; something moves through it, live, and
 you never know where it will be.
 
-**Play:** https://scaryyy.com
+**Play:** https://scaryyy.com (contains jump scares and sudden loud sounds)
 
 ## How it is built
 
