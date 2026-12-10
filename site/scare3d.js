@@ -1692,10 +1692,13 @@ export class Scare3D {
     // the wind-up's tell: the lamp buzzes (dipping unevenly as it does) or the television's picture glitches
     const tell = this.tell;
     let dark = 0;
-    if (armed && tell && raw >= tell.at) {
+    // (and over before the hit: the lamp's dips stop TELL_CLEAR[0] frames before it, the television's glitch begins
+    // no later than TELL_CLEAR[1] s before it, so the hit's first frame is hers alone)
+    const [clearF, clearTv] = Scare3D.TELL_CLEAR;
+    if (armed && tell && raw >= (tell.kind === 'buzz' ? tell.at : Math.min(tell.at, this.lead - clearTv))) {
       if (tell.kind === 'buzz') {
         once('tell', () => sound?.buzz?.());
-        if (!calm && raw < tell.at + Scare3D.BUZZ) dark = Scare3D.BUZZ_DIP * hash(Math.floor(raw * 45) + this.count * 7);
+        if (!calm && raw < tell.at + Scare3D.BUZZ && raw < this.lead - clearF / 60) dark = Scare3D.BUZZ_DIP * hash(Math.floor(raw * 45) + this.count * 7);
       } else once('tell', () => h.tv?.(Math.random() < 0.5 ? 'hiccup' : 'drop'));
     }
     if (this.lampWas) h.lamp(dark);
@@ -1719,12 +1722,14 @@ export class Scare3D {
     // held through IN and HOLD, let go through OUT, or for the rewind its snap-in run backwards
     if (!calm && typeof live.scareHit === 'function') {
       const len = C.outEnd / 60;
-      if (shown && !this.poseName) this.poseName = live.scareHit(len);
+      if (shown && !this.poseName) this.poseName = live.scareHit(len, Scare3D.poseFor(live.constructor.SCARE_POSES));
       if (shown && this.poseName) {
         const SP = live.constructor.SCARE_POSE ?? { attack: 0.1, exitShare: 0.3, exit: [0.15, 0.35] };
         const ef = clamp(len * SP.exitShare, SP.exit[0], SP.exit[1]) / len;
         const A = Math.min(1 - ef, SP.attack / len);
-        const pt = f.x < C.outStart ? (f.x / Math.max(1, C.outStart)) * (1 - ef) : exitNow === 'rewind' ? A * (1 - eu) : 1 - ef + ef * eu;
+        // (its first step on the clip's very first frame, x 0: the frame the scream is heard on, as she is drawn a
+        // frame after she is set; at x 0 nothing else of her has moved yet)
+        const pt = f.x < C.outStart ? (Math.max(f.x, Scare3D.POSE_FIRST) / Math.max(1, C.outStart)) * (1 - ef) : exitNow === 'rewind' ? A * (1 - eu) : 1 - ef + ef * eu;
         live.scarePose = { name: this.poseName, t: clamp(pt, 0, 0.999), len };
       } else if (this.poseName && live.scarePose) live.scarePose = null;
     }
@@ -2099,6 +2104,18 @@ export class Scare3D {
     }
   }
 
+  /**
+   * Her whole-body pose for the next hit in the room (the slot `live.scarePose`, { name, t 0..1 }, played above): picked
+   * here from the names live.js offers, never the one before (`Scare3D.FIX_POSE` holds one). None offered: nothing.
+   */
+  static poseFor(names) {
+    const all = Array.isArray(names) ? names.filter((n) => typeof n === 'string') : [];
+    if (!all.length) return undefined;
+    if (typeof Scare3D.FIX_POSE === 'string' && all.includes(Scare3D.FIX_POSE)) return (Scare3D.lastPose = Scare3D.FIX_POSE);
+    const from = all.length > 1 ? all.filter((n) => n !== Scare3D.lastPose) : all;
+    return (Scare3D.lastPose = from[Math.floor(Math.random() * from.length)]);
+  }
+
   /** The leave of the next one at the glass: its kind (never the one before; `Scare3D.FIX_LEAVE` holds one), how long, and its draws. */
   static leaveFor() {
     const L = Scare3D.LEAVE;
@@ -2337,6 +2354,7 @@ Scare3D.BLUR = 0.007;            // the room behind her at the glass, out of foc
 Scare3D.OVERSHOOT = 0.07;        // the push goes this much past her face, and comes back
 Scare3D.GLASS = 2.4;             // the lens's light on her face when she is at it (as the room's lights are measured)
 Scare3D.FLASH = 5.0;             // and the flash, on top, as the scream begins
+Scare3D.POSE_FIRST = 0.05;      // in the room: how far into her body's pose the clip's first frame is (frames; > 0: its first step shown there)
 Scare3D.PALE = 1.5;              // in the room: how pale her bared face is of itself, in the same measure
 Scare3D.PALE_FLASH = 2.2;        // and how much more as the scream begins
 Scare3D.COLD = [0.84, 0.95, 1.12];
@@ -2369,6 +2387,7 @@ Scare3D.ROOM_WINDUP = [0, 0.11];           // in the room: the beds' drop-out be
 Scare3D.NO_WINDUP = typeof location !== 'undefined' && new URLSearchParams(location.search).get('windup') === '0';   // ?windup=0: the hit at the tap, as before
 Scare3D.ARM_TWITCH = [3, 6];     // the twitch of her head on the tap, least and most degrees
 Scare3D.ROOM_TWITCH = 1 / 60;    // in the room it lasts one frame (seconds)
+Scare3D.TELL_CLEAR = [2, 0.1];   // in the room: the tell's lamp dips over this many frames before the hit; its television glitch begun this long (s) before it
 Scare3D.BUZZ = 0.2;              // armed at the glass: the lamp buzzes for this long (seconds; sound.js `buzz` is as long)
 Scare3D.BUZZ_DIP = 0.3;          // and dips by at most this much as it does
 Scare3D.WAIT_SOUND = 0.4;        // how often something faint is heard in the wait (else nothing at all)
