@@ -1,19 +1,23 @@
-// The TV pad (Tim, 2026-12-10): the set loses its picture for half a second, and her face cuts in through it.
+// The TV pad (Tim, 2026-12-10): the set loses its picture for a moment, and she is in it, far back.
 //
-// Each press is one disturbance (Tim, after a flash of 66 ms went unseen: "maybe we flicker the tv or something,
-// and an error in the picture"): DURATION ms of a picture that has lost its hold: it rolls, tears in bands that
-// slip sideways, splits into its colours, drops to static in bands, flickers; twice inside it her face cuts in,
-// bright, for a few frames (FACE_AT); then it settles back to the programme. Time-based, so it is as long on a
-// 120 Hz screen as on a 60 Hz one. A press while one runs waits its turn: mashing the pad gives one after
-// another, each with at least GAP frames of the programme between.
+// Each press is one disturbance (Tim: "make the tv glitch faster and more random in how the glitch looks"): a
+// fifth to a third of a second (`look.dur`) of a picture that has lost its hold, a different one every press:
+// which of its kinds are in it (`look.kinds`: it rolls, tears in bands that slip sideways, splits into its colours
+// along some line, drops to static in bands, flickers, jumps, a frame of it negative), how many bands, where, how
+// far, which way, how hard. Never the same kinds twice running. Inside it, for a few frames, she is in the
+// cartoon: small, whole, standing far back in its scene (Tim: "far away in the background, not close"), somewhere
+// a little different each time; then it settles back to the programme. Time-based, so it is as long on a 120 Hz
+// screen as on a 60 Hz one. A press while one runs waits its turn: mashing the pad gives one after another, each
+// with at least GAP frames of the programme between.
 //
-// The picture is her face as it is at that moment (Tim: her FACE, from the front, bright, filling the screen):
-// live.js draws her (her pose, where she is) through a camera put close before her face, facing her, her hair
-// held parted (Live.PART_HOLD) and her face shown (scare3d.js `Face`, the scare's own head, while it is loaded)
-// under a hard cold light from the camera (the face's `glass` light). Nothing of the room is drawn behind her: the
-// field is near black, so her face pops. She is drawn once, on the disturbance's first frame (`faceTex`); every
-// frame of it the picture is made afresh from her and from the programme's own sheet (GLITCH), and tv.js puts it
-// on the glass in the programme's place, with the glass, the bloom and the light (tv.js `flashing`).
+// The picture of her is her as she is at that moment: live.js draws her (her pose, where she is), all of her,
+// through a camera some metres before her, facing her, her face shown (scare3d.js `Face`, the scare's head, while
+// it is loaded) and lit (a cold light from the camera, the face's `glass` light, and the room's light on her
+// raised), nothing of the room behind her. She is drawn once, on the disturbance's first frame (`faceTex`, with
+// how much of her is at each point); every frame of it the picture is made afresh from the programme's own sheet
+// and her, put into it where `look.her` says, with the cartoon dimmed and a dark edge round her so that she reads
+// (GLITCH); tv.js puts it on the glass in the programme's place, with the glass, the bloom and the light (tv.js
+// `flashing`).
 //
 // What the page (main.js) does with it:
 //
@@ -35,12 +39,22 @@ const H = 216;
 const LIGHT = [0.5, 0.55, 0.66];
 /** Her height (live.js LIVE.height). */
 const TALL = 1.55;
-/** Her face, as the set has it: the middle of her face and a point 10 cm before it, at rest (metres, her own frame:
- * between her eyes and her mouth, scare3d.js Face.FIT, front.js Front.MOUTH); how far the camera is before it, and
- * half the picture's height there (metres: brow to chin fills it). */
-const FACE = { mid: [0, 1.4, 0.09], ahead: [0, 1.4, 0.19], dist: 0.75, half: 0.062 };
+/** Which way her face looks: the middle of her face and a point 10 cm before it, at rest (metres, her own frame:
+ * scare3d.js Face.FIT, front.js Front.MOUTH). The camera on all of her: how far before her, the height it looks at,
+ * and half the picture's height there (metres: a little more than her height fills it). Her feet are then FEET
+ * down the picture (0 its top). */
+const FACE = { mid: [0, 1.4, 0.09], ahead: [0, 1.4, 0.19] };
+const BODY = { dist: 4, at: 0.8, half: 0.95 };
+const FEET = 0.5 + BODY.at / (2 * BODY.half);
 /** The cold hard light on her face from the camera (linear; scare3d.js Face `glass`), and on her hair and skin. */
 const KEY = [2.6, 2.9, 3.4];
+/** What a disturbance can be made of (each press: some of them). */
+const KINDS = ['roll', 'tear', 'split', 'static', 'flicker', 'jump', 'negative'];
+const bits = (m) => {
+  let n = 0;
+  for (; m; m &= m - 1) n++;
+  return n;
+};
 
 const VERT = `#version 300 es
 void main() {
@@ -65,10 +79,7 @@ float hash(vec2 p) {
 }
 void main() {
   vec2 f = gl_FragCoord.xy / uOut;          // (x across; y: 0 the top of the picture, as tv.js reads it)
-  float band = floor(f.y * 27.0);
-  float h = hash(vec2(band, uSeed));
-  float slip = h > 0.84 ? (hash(vec2(band + 7.0, uSeed)) - 0.5) * 0.09 : 0.0;
-  vec2 q = vec2(f.x + slip, 1.0 - f.y);
+  vec2 q = vec2(f.x, 1.0 - f.y);
   vec2 uv = uCrop.xy + q * uCrop.zw;
   vec4 c = vec4(0.0);
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) c += texture(uLayer, uv + vec2(float(i), float(j)) * uPx * 1.5);
@@ -81,58 +92,64 @@ void main() {
   float a = clamp(c.a, 0.0, 1.0);
   vec2 d = f - 0.5;
   rgb += vec3(0.004, 0.0045, 0.006) * (1.0 - a);
-  rgb *= 1.0 - dot(d, d) * 0.9;
   vec3 s = pow(max(rgb, vec3(0.0)), vec3(1.0 / 2.2));
-  // fine grain and scan lines, on the picture as it is sent
-  s += (hash(gl_FragCoord.xy + uSeed * 31.0) - 0.5) * 0.03;
-  s *= 0.92 + 0.08 * step(0.5, fract(gl_FragCoord.y * 0.5));
-  // a line dropped out
-  float line = abs(f.y - fract(uSeed * 0.618 + 0.2));
-  s = mix(s, vec3(0.75, 0.77, 0.8), step(line, 0.004) * 0.45);
   // (alpha: how much of her is at this point; the glass ignores it, the checks count it)
   o = vec4(clamp(s, 0.0, 1.0), a);
 }`;
 
-// One frame of the disturbance: the programme's picture (its sheet, where tv.js has it) or her face (`uFaceOn`),
-// rolled, torn in bands that slip sideways, split into its colours, in bands of static, flickering. sRGB in and
-// out, the top row first (as the sheet and her picture are).
+// One frame of the disturbance: the programme's picture (its sheet, where tv.js has it), with her in it while
+// `uHer.w` is on, then rolled (`uRollY`), torn (`uTear`: bands, how far), split into its colours (`uSplit`: how far
+// and which way), in bands of static (`uStatic`: bands, how much), flickering (`uFlick`), negative (`uInvert`).
+// sRGB in and out, the top row first (as the sheet and her picture are).
 const GLITCH = `#version 300 es
 precision highp float;
 uniform sampler2D uShow, uFace;
-uniform vec4 uShowAt;
-uniform vec2 uOut;
-uniform float uFaceOn, uAmt, uFrame, uSeed, uRollY, uFlick;
+uniform vec4 uShowAt, uHer;
+uniform vec2 uOut, uTear, uStatic, uSplit;
+uniform float uFrame, uSeed, uRollY, uFlick, uInvert, uDim, uAmt;
 out vec4 o;
 float hash(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * 0.1031);
   q += dot(q, q.yzx + 33.33);
   return fract((q.x + q.y) * q.z);
 }
+// her picture, where she stands in the cartoon (x: her middle, y: her feet, z: her size); 0 outside it
+vec4 her(vec2 q) {
+  vec2 u = vec2((q.x - uHer.x) / uHer.z + 0.5, (q.y - uHer.y) / uHer.z + ${FEET.toFixed(4)});
+  if (u.x < 0.0 || u.y < 0.0 || u.x > 1.0 || u.y > 1.0) return vec4(0.0);
+  return texture(uFace, u);
+}
 vec3 pick(vec2 q) {
   q = clamp(q, vec2(0.001), vec2(0.999));
-  vec3 s = texture(uShow, uShowAt.xy + q * uShowAt.zw).rgb;
-  vec3 f = texture(uFace, q).rgb;
-  return mix(s, f, uFaceOn);
+  vec3 c = texture(uShow, uShowAt.xy + q * uShowAt.zw).rgb;
+  if (uHer.w > 0.5) {
+    // (the cartoon dimmed, a dark edge round her, and her over it)
+    vec4 f = her(q);
+    float px = 2.5 / uOut.y;
+    float edge = max(max(her(q + vec2(px, 0.0)).a, her(q - vec2(px, 0.0)).a), max(her(q + vec2(0.0, px)).a, her(q - vec2(0.0, px)).a));
+    c *= uDim * (1.0 - 0.6 * edge);
+    c = mix(c, f.rgb, clamp(f.a, 0.0, 1.0));
+  }
+  return c;
 }
 void main() {
   vec2 f = gl_FragCoord.xy / uOut;
   vec2 q = vec2(f.x, fract(f.y + uRollY));
   float k = uFrame + uSeed;
   // bands that slip sideways (new ones every frame), and a fine wobble down the lines
-  float band = floor(q.y * 22.0);
-  float hb = hash(vec2(band, k));
-  float slip = hb > 1.0 - 0.5 * uAmt ? (hash(vec2(band + 3.0, k)) - 0.5) * 0.4 * uAmt : 0.0;
-  q.x += slip + sin(q.y * 90.0 + k * 1.7) * 0.005 * uAmt;
-  // its colours apart
-  float split = (0.012 + 0.025 * hash(vec2(k, 9.0))) * uAmt;
-  vec3 c = vec3(pick(q + vec2(split, 0.0)).r, pick(q).g, pick(q - vec2(split, 0.0)).b);
+  float band = floor(q.y * uTear.x);
+  float slip = hash(vec2(band, k)) > 1.0 - 0.5 * uAmt ? (hash(vec2(band + 3.0, k)) - 0.5) * uTear.y : 0.0;
+  q.x += slip + sin(q.y * 90.0 + k * 1.7) * 0.004 * uAmt * step(0.001, uTear.y);
+  // its colours apart, along some line
+  vec3 c = vec3(pick(q + uSplit).r, pick(q).g, pick(q - uSplit).b);
   // bands of static
-  float sb = step(1.0 - 0.4 * uAmt, hash(vec2(floor(q.y * 14.0), k * 1.3)));
+  float sb = step(1.0 - 0.45 * uAmt, hash(vec2(floor(q.y * uStatic.x), k * 1.3)));
   float n = hash(gl_FragCoord.xy + k * 17.0);
-  c = mix(c, vec3(n), sb * mix(0.9, 0.35, uFaceOn));
-  c += (hash(gl_FragCoord.xy * 1.3 + k) - 0.5) * 0.2 * uAmt;
+  c = mix(c, vec3(n), sb * uStatic.y);
+  c += (hash(gl_FragCoord.xy * 1.3 + k) - 0.5) * 0.16 * uAmt;
   // the bar between two pictures, where it rolls
   c *= mix(1.0, smoothstep(0.0, 0.05, q.y) * smoothstep(1.0, 0.95, q.y), step(0.001, abs(uRollY)));
+  c = mix(c, 1.0 - c, uInvert);
   o = vec4(clamp(c * uFlick, 0.0, 1.0), 1.0);
 }`;
 
@@ -207,7 +224,9 @@ export class TvFlash {
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.faceTex, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.prog = this.program(VERT, FRAG, ['uLayer', 'uCrop', 'uPx', 'uOut', 'uEnc', 'uSeed', 'uGain']);
-    this.glitch = this.program(VERT, GLITCH, ['uShow', 'uFace', 'uShowAt', 'uOut', 'uFaceOn', 'uAmt', 'uFrame', 'uSeed', 'uRollY', 'uFlick']);
+    this.glitch = this.program(VERT, GLITCH, ['uShow', 'uFace', 'uShowAt', 'uHer', 'uOut', 'uTear', 'uStatic', 'uSplit', 'uFrame', 'uSeed', 'uRollY', 'uFlick', 'uInvert', 'uDim', 'uAmt']);
+    /** The last disturbance's kinds (never the same twice running). */
+    this.lastKinds = -1;
     // (for the checks: __tvFlash.constructor.MEASURE)
     if (typeof window !== 'undefined') window.__tvFlash = this;
   }
@@ -243,10 +262,10 @@ export class TvFlash {
     this.drawn++;
     const now = performance.now();
     if (this.on) {
-      // (on for DURATION ms from its first frame, and never fewer than HOLD_FRAMES frames)
+      // (on for its look's `dur` ms from its first frame, never fewer than HOLD_FRAMES frames, her in HER_FRAMES)
       const r = this.on;
       const e = now - r.t0;
-      if (e < TvFlash.DURATION || r.frames < TvFlash.HOLD_FRAMES) {
+      if (e < r.look.dur || r.frames < TvFlash.HOLD_FRAMES || r.faceFrames < TvFlash.HER_FRAMES) {
         r.frames++;
         this.stage(r, e);
         return r;
@@ -255,8 +274,8 @@ export class TvFlash {
     }
     if (this.queue <= 0 || this.drawn - this.lastAt <= GAP) return null;
     this.queue--;
-    const rnd = Math.random;
-    const rec = { n: ++this.n, pressedAt: Math.round(this.presses.shift() ?? 0), frame: this.drawn, at: Math.round(now), t0: now, frames: 1, faceFrames: 0, shot: 'face', seed: rnd() * 97, roll: rnd() < 0.5 ? -1 : 1, faceAt: TvFlash.FACE_AT.map(([a, b]) => { const j = rnd() * 30; return [a + j, b + j]; }) };
+    const look = this.roll();
+    const rec = { n: ++this.n, pressedAt: Math.round(this.presses.shift() ?? 0), frame: this.drawn, at: Math.round(now), t0: now, frames: 1, faceFrames: 0, shot: 'far', seed: look.seed, look };
     this.on = rec;
     this.log.push(rec);
     this.stage(rec, 0);
@@ -264,30 +283,68 @@ export class TvFlash {
     return rec;
   }
 
-  /** What frame `e` ms into a disturbance is: her face or the programme, how hard it is torn, its roll, its flicker; and the set is told. */
+  /** A disturbance's look, made up afresh each press: its kinds (never the same as the last's), its bands, its
+   * colours' split, its roll, how hard, how long, and where she is in it. */
+  roll() {
+    const r = Math.random;
+    const span = (a, b) => a + (b - a) * r();
+    let kinds;
+    // (at least two of them, and not the last's)
+    do {
+      kinds = 0;
+      for (let b = 0; b < KINDS.length; b++) if (r() < 0.5) kinds |= 1 << b;
+    } while (bits(kinds) < 2 || kinds === this.lastKinds);
+    this.lastKinds = kinds;
+    const has = (k) => (kinds & (1 << KINDS.indexOf(k))) !== 0;
+    const dur = span(200, 350);
+    const a = r() * Math.PI * 2;
+    const split = has('split') ? span(0.008, 0.045) : 0.003;
+    const herAt = span(0.12, 0.45) * dur;
+    return {
+      kinds: KINDS.filter(has),
+      mask: kinds,
+      dur: Math.round(dur),
+      hard: +span(0.6, 1).toFixed(2),
+      seed: +(r() * 97).toFixed(2),
+      tear: has('tear') ? [Math.floor(span(6, 34)), +span(0.1, 0.5).toFixed(3)] : [1, 0],
+      stat: has('static') ? [Math.floor(span(4, 22)), +span(0.5, 0.95).toFixed(2)] : [1, 0],
+      split: [+(Math.cos(a) * split).toFixed(4), +(Math.sin(a) * split * 0.5).toFixed(4)],
+      roll: has('roll') ? +((r() < 0.5 ? -1 : 1) * span(0.5, 2.2)).toFixed(2) : 0,
+      flicker: has('flicker'),
+      jump: has('jump'),
+      negative: has('negative') ? Math.floor(r() * 3) : -1,
+      her: { from: Math.round(herAt), to: Math.round(herAt + span(60, 100)), x: +span(0.3, 0.7).toFixed(3), feet: +span(0.52, 0.72).toFixed(3), size: +span(0.3, 0.42).toFixed(3) },
+    };
+  }
+
+  /** What frame `e` ms into a disturbance is: her in it or not, how hard it is torn, its roll, its flicker; and the set is told. */
   stage(rec, e) {
-    const D = TvFlash.DURATION;
-    const face = rec.faceAt.some(([a, b]) => e >= a && e < b);
+    const L = rec.look;
+    const D = L.dur;
+    // (her: in her window, and never fewer than HER_FRAMES frames once she has come)
+    const face = (e >= L.her.from && e < L.her.to) || (rec.faceFrames > 0 && rec.faceFrames < TvFlash.HER_FRAMES) || (e >= D && rec.faceFrames < TvFlash.HER_FRAMES);
     const h = (k) => {
       const x = Math.sin((rec.frames * 12.9898 + k * 78.233 + rec.seed) * 43758.5453);
       return x - Math.floor(x);
     };
-    // torn hard at once, and all through it, then settling over its last 150 ms
-    const settle = Math.max(0, Math.min(1, (D - e) / 150));
-    let amt = (0.8 + 0.2 * h(1)) * settle;
-    // (it rolls on the cut, and gives a jolt now and then after)
-    let roll = e < 160 ? rec.roll * (e / 160) * 0.7 : h(2) > 0.8 ? (h(3) - 0.5) * 0.25 * settle : 0;
-    let flick = e < D - 150 ? 0.55 + 0.75 * h(4) : 1;
+    // torn hard at once, then settling over its last third
+    const settle = Math.max(0, Math.min(1, (D - e) / (D / 3)));
+    let amt = L.hard * (0.85 + 0.15 * h(1)) * settle;
+    let roll = L.roll ? (L.roll * e) / D : 0;
+    if (L.jump && h(2) > 0.55) roll += (h(3) - 0.5) * 0.3;
+    roll *= settle > 0 ? 1 : 0;
+    let flick = L.flicker && settle > 0 ? 0.4 + 1.0 * h(4) : 1;
+    const invert = rec.frames - 1 === L.negative ? 1 : 0;
     if (face) {
-      // (her face: torn a little, not rolled, bright)
-      amt = 0.3;
+      // (her: the picture held still enough to see her in it)
+      amt *= 0.45;
       roll = 0;
-      flick = 1.15;
+      flick = Math.max(flick, 0.95);
       rec.faceFrames++;
     }
-    rec.now = { e: Math.round(e), face, amt: +amt.toFixed(2), roll: +roll.toFixed(3), flick: +flick.toFixed(2) };
+    rec.now = { e: Math.round(e), face, amt: +amt.toFixed(2), roll: +roll.toFixed(3), flick: +flick.toFixed(2), invert };
     const prog = this.telly.frame().light;
-    const light = face ? LIGHT : prog.map((c) => c * flick * (1 - 0.4 * amt));
+    const light = prog.map((c) => c * flick * (face ? 0.8 : 1 - 0.3 * amt));
     const was = this.telly.flashing;
     this.telly.flashing = { texture: this.texture, light, n: rec.n, face, bound: was?.n === rec.n ? was.bound : 0 };
   }
@@ -333,13 +390,15 @@ export class TvFlash {
       const yaw = live.at.yaw ?? 0;
       const at = TvFlash.headOf(live, FACE.mid) ?? [live.at.x + Math.sin(yaw) * 0.09, 1.4, live.at.z + Math.cos(yaw) * 0.09];
       const ahead = TvFlash.headOf(live, FACE.ahead) ?? [at[0] + Math.sin(yaw) * 0.1, at[1], at[2] + Math.cos(yaw) * 0.1];
-      const fwd = norm(sub(ahead, at));
-      const eye = [at[0] + fwd[0] * FACE.dist, at[1] + fwd[1] * FACE.dist + 0.02, at[2] + fwd[2] * FACE.dist];
+      // (the way her face looks, level: the camera is before her, BODY.dist away, at the height it looks at)
+      const fwd = norm([ahead[0] - at[0], 0, ahead[2] - at[2]]);
+      const mid = [live.at.x, BODY.at, live.at.z];
+      const eye = [mid[0] + fwd[0] * BODY.dist, BODY.at, mid[2] + fwd[2] * BODY.dist];
       const aspect = scene.w / scene.h;
       // (the picture is the 16:9 middle of the layer: its height is the layer's when the layer is wider than 16:9)
-      const fovy = 2 * Math.atan(FACE.half / FACE.dist / Math.min(1, aspect / (W / H)));
+      const fovy = 2 * Math.atan(BODY.half / BODY.dist / Math.min(1, aspect / (W / H)));
       const toEye = norm(sub(eye, at));
-      const v = { ...view, lens: null, vp: lookThrough(eye, at, fovy, aspect), toEye, open: this.open };
+      const v = { ...view, lens: null, vp: lookThrough(eye, mid, fovy, aspect), toEye, open: this.open };
       rec.she = { x: +live.at.x.toFixed(2), z: +live.at.z.toFixed(2), face: at.map((q) => +q.toFixed(2)), fwd: fwd.map((q) => +q.toFixed(2)), hasFace: !!live.face?.laid };
       // her face shown, her hair parted, a hard cold light from the camera: for this drawing only
       const L = live.constructor;
@@ -349,7 +408,7 @@ export class TvFlash {
       L.PART_HOLD = 1.1;
       if (st) Object.assign(st, { show: 1, jaw: 0.12, gaze: null, glass: KEY, key: [0, 0, 0], bounce: [0.02, 0.022, 0.026], pull: 0.04, wide: 0.35, nearOn: 0 });
       try {
-        live.draw(v, { f: null, w: scene.w, h: scene.h, depth: this.open }, { ...light, lamp: light.lamp.map((c) => c * 0.25), tv: light.tv.map((c) => c * 0.25) }, 1, cold, enc, false, null, (l) => (layer = l));
+        live.draw(v, { f: null, w: scene.w, h: scene.h, depth: this.open }, { ...light, lamp: light.lamp.map((c) => c * TvFlash.ROOM), tv: light.tv.map((c) => c * TvFlash.ROOM) }, 1, cold, enc, false, null, (l) => (layer = l));
       } finally {
         L.PART_HOLD = holdWas;
         if (st) Object.assign(st, was);
@@ -380,6 +439,8 @@ export class TvFlash {
       const px = new Uint8Array(W * H * 4);
       gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
       let her = 0;
+      let herLum = 0;
+      const mask = [];
       let face = 0;
       let faceLum = 0;
       let lum = 0;
@@ -388,6 +449,8 @@ export class TvFlash {
         lum += y;
         if (px[i + 3] > 127) {
           her++;
+          herLum += y;
+          mask.push(i / 4);
           if (y > 100) {
             face++;
             faceLum += y;
@@ -398,6 +461,8 @@ export class TvFlash {
       rec.faceCover = Math.round((face / (W * H)) * 1000) / 1000;
       rec.faceMean = face ? Math.round(faceLum / face) : 0;
       rec.level = Math.round(lum / (W * H));
+      rec.herMean = her ? Math.round(herLum / her) : 0;
+      rec.mask = mask;
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     rec.drawnHer = !!layer;
@@ -422,13 +487,20 @@ export class TvFlash {
     gl.uniform1i(pr.u.uFace, 1);
     gl.uniform4fv(pr.u.uShowAt, f.rect);
     gl.uniform2f(pr.u.uOut, W, H);
-    gl.uniform1f(pr.u.uFaceOn, n.face ? 1 : 0);
+    const L = rec.look;
+    gl.uniform4f(pr.u.uHer, L.her.x, L.her.feet, L.her.size, n.face ? 1 : 0);
+    gl.uniform2f(pr.u.uTear, L.tear[0], L.tear[1] * n.amt);
+    gl.uniform2f(pr.u.uStatic, L.stat[0], L.stat[1] * (n.face ? 0.3 : 1));
+    gl.uniform2f(pr.u.uSplit, L.split[0] * (0.3 + 0.7 * n.amt), L.split[1] * (0.3 + 0.7 * n.amt));
     gl.uniform1f(pr.u.uAmt, n.amt);
     gl.uniform1f(pr.u.uFrame, rec.frames);
     gl.uniform1f(pr.u.uSeed, rec.seed);
     gl.uniform1f(pr.u.uRollY, n.roll);
     gl.uniform1f(pr.u.uFlick, n.flick);
+    gl.uniform1f(pr.u.uInvert, n.invert);
+    gl.uniform1f(pr.u.uDim, TvFlash.DIM);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (TvFlash.MEASURE && n.face && rec.mask && rec.onTv === undefined) this.measureOnTv(rec);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
     gl.generateMipmap(gl.TEXTURE_2D);
@@ -436,6 +508,33 @@ export class TvFlash {
   }
 
   /** For the checks. */
+  /** (For the checks: her on the set's picture, the first frame she is in it: how many of its points are her, their
+   * mean level, and the cartoon's round her, in the box she stands in.) */
+  measureOnTv(rec) {
+    const gl = this.gl;
+    const px = new Uint8Array(W * H * 4);
+    gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const h = rec.look.her;
+    const in_ = new Set();
+    let x0 = W, x1 = 0, y0 = H, y1 = 0;
+    for (const k of rec.mask) {
+      const u = ((k % W) + 0.5) / W;
+      const v = (Math.floor(k / W) + 0.5) / H;
+      const x = Math.floor(((u - 0.5) * h.size + h.x) * W);
+      const y = Math.floor(((v - FEET) * h.size + h.feet) * H);
+      if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      in_.add(y * W + x);
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    const lum = (i) => 0.2126 * px[i * 4] + 0.7152 * px[i * 4 + 1] + 0.0722 * px[i * 4 + 2];
+    let a = 0, b = 0, nb = 0;
+    for (const i of in_) a += lum(i);
+    const m = 6;
+    for (let y = Math.max(0, y0 - m); y <= Math.min(H - 1, y1 + m); y++) for (let x = Math.max(0, x0 - m); x <= Math.min(W - 1, x1 + m); x++) if (!in_.has(y * W + x)) { b += lum(y * W + x); nb++; }
+    rec.onTv = { herPx: in_.size, herShare: +(in_.size / (W * H)).toFixed(4), herTall: +((y1 - y0 + 1) / H).toFixed(3), herMean: in_.size ? Math.round(a / in_.size) : 0, roundMean: nb ? Math.round(b / nb) : 0 };
+    delete rec.mask;
+  }
+
   state() {
     return { queue: this.queue, drawn: this.drawn, n: this.n, on: !!this.on, log: this.log.map((r) => ({ ...r })) };
   }
@@ -462,9 +561,10 @@ TvFlash.GAIN = 2.6;
 /** How long a flash is held: at least this many drawn frames, and at least this long (ms; Tim: 50 to 80 ms, so
  * that it is seen: four frames at 60 Hz, eight at 120 Hz). */
 TvFlash.HOLD_FRAMES = 3;
-/** How long a disturbance is (ms; Tim: 0.4 to 0.6 s), and when her face is in it (ms from its start; each moved
- * on by up to 30 ms, a press at a time). */
-TvFlash.DURATION = 500;
-TvFlash.FACE_AT = [[80, 200], [290, 360]];
+/** Frames she is in each disturbance, at least (Tim: seen in 2 frames or more). */
+TvFlash.HER_FRAMES = 3;
+/** The cartoon while she is in it (so that she reads against it), and the room's light on her (its share). */
+TvFlash.DIM = 0.55;
+TvFlash.ROOM = 4;
 /** For the checks: count how much of each flash's picture is her (a read-back: never on in play). */
 TvFlash.MEASURE = false;
