@@ -1021,17 +1021,9 @@ function begin() {
   caption('Jo is on the couch with the television on. She is yours to walk.');
 }
 $('begin').addEventListener('click', begin);
-// The other way in: without sound (the Sound pad turns it on later).
-$('begin-quiet').addEventListener('click', () => {
-  if (app.dataset.loading === 'true') return;
-  if (!sound.muted) toggleSound();
-  begin();
-});
 /** The card that starts it, once everything is loaded: the way in, and whether it will make a noise. */
 function door() {
   $('begin-go').textContent = 'Begin';
-  $('begin-note').textContent = sound.muted ? 'Sound is off. The Sound pad turns it on.' : 'With sound. The Scare pad is loud.';
-  $('begin-quiet').hidden = sound.muted;
 }
 canvas.addEventListener('click', (e) => {
   if (app.dataset.begun !== 'true') return begin();

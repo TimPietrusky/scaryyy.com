@@ -148,7 +148,7 @@ export class Intro {
       pointerEvents: "none",
     });
     const title = (this.title = document.createElement("p"));
-    title.textContent = "Scary Scary Game";
+    title.textContent = "scaryyy";
     Object.assign(title.style, {
       position: "absolute",
       left: "0",
