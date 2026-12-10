@@ -742,7 +742,7 @@ body {
     left: 50%;
     bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--pad) + 32px + var(--jo-meter, 0px));
     transform: translateX(-50%);
-    width: calc(5 * var(--pad) + 56px);
+    width: calc(6 * var(--pad) + 64px);
     grid-template-columns: 1fr auto;
     align-items: center;
     padding: 10px 12px;
@@ -757,12 +757,12 @@ body {
     left: 50%;
     right: auto;
     transform: translateX(-50%);
-    grid-template-columns: repeat(5, var(--pad));
+    grid-template-columns: repeat(6, var(--pad));
   }
 
-  /* (five in the row: each as wide as a narrow phone leaves it) */
+  /* (six in the row: each as wide as a narrow phone leaves it) */
   :root {
-    --pad: min(74px, calc((100vw - 60px) / 5));
+    --pad: min(74px, calc((100vw - 84px) / 6));
   }
 
   #pad-scare {
@@ -784,6 +784,10 @@ body {
   #pad-again .pad-name {
     font-size: 8px;
     letter-spacing: 0;
+    /* (six in the row: 'Start over' on two lines) */
+    white-space: normal;
+    line-height: 1;
+    text-align: center;
   }
 
   /* (The card that starts it stands where the pads will: the room over it is seen whole, as on a poster.) */
@@ -818,6 +822,14 @@ body {
   #deck {
     padding: 9px;
     gap: 6px;
+  }
+
+  /* (six pads in three rows: the scare pad one wide here, so the card stays under the Ready strip) */
+  #pad-scare {
+    grid-column: auto;
+    width: var(--pad);
+    grid-auto-flow: row;
+    gap: 2px;
   }
 
   #stage {

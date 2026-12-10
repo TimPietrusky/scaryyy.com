@@ -40,6 +40,9 @@ out vec4 o;
 uniform sampler2D uLayer;
 uniform vec2 uPx, uGrain;
 uniform float uExposure, uEnc, uFade, uCool;
+// (the scare's one-frame tear, as the room's last pass has it (main.js TEAR): kind 1 a scanline offset, 2 the
+// colours split, 3 a pop of light; how much; its seed)
+uniform vec4 uTear;
 vec3 filmic(vec3 x) {
   const mat3 into = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051, 0.0784335999999992, 0.878468636469772, 0.0784336, 0.0792237451477643, 0.0791661274605434, 0.879142973793104);
   const mat3 back = mat3(1.19687900512017, -0.0528968517574562, -0.0529716355144438, -0.0980208811401368, 1.15190312990417, -0.0980434501171241, -0.0990297440797205, -0.0989611768448433, 1.15107367264116);
@@ -63,10 +66,23 @@ vec4 at(vec2 uv) {
   vec4 t = texture(uLayer, uv);
   return vec4(uEnc > 0.5 ? t.rgb * t.rgb * 8.0 : t.rgb, t.a);
 }
+vec2 tearUv(vec2 uv) {
+  if (uTear.x < 0.5 || uTear.x > 1.5) return uv;
+  float band = floor(uv.y * (12.0 + 18.0 * fract(uTear.z * 0.618)));
+  float h = hash(vec2(band, uTear.z));
+  return vec2(uv.x + (h - 0.5) * 0.16 * uTear.y * step(0.4, h), uv.y);
+}
 void main() {
+  vec2 uv = tearUv(vUv);
   // (as soft at her edge as the room's own pictures are: live.js, OVER_FRAG)
-  vec4 c = at(vUv) * 0.28;
-  c += (at(vUv + uPx * vec2(1.15, 0.45)) + at(vUv + uPx * vec2(-0.45, 1.15)) + at(vUv + uPx * vec2(-1.15, -0.45)) + at(vUv + uPx * vec2(0.45, -1.15))) * 0.18;
+  vec4 c = at(uv) * 0.28;
+  c += (at(uv + uPx * vec2(1.15, 0.45)) + at(uv + uPx * vec2(-0.45, 1.15)) + at(uv + uPx * vec2(-1.15, -0.45)) + at(uv + uPx * vec2(0.45, -1.15))) * 0.18;
+  if (uTear.x > 1.5 && uTear.x < 2.5) {
+    vec2 s = vec2(0.014 * uTear.y, 0.0);
+    vec4 r = at(uv + s);
+    vec4 b = at(uv - s);
+    c = vec4(r.r, c.g, b.b, max(c.a, max(r.a, b.a)));
+  }
   if (c.a < 0.003) {
     o = vec4(0.0);
     return;
@@ -75,6 +91,7 @@ void main() {
   float grey = dot(l, vec3(0.2126, 0.7152, 0.0722));
   l = mix(l, mix(vec3(grey), l, 0.9) * vec3(0.93, 0.99, 1.09), uCool);
   l = filmic(l);
+  if (uTear.x > 2.5) l = min(l * (1.0 + 0.9 * uTear.y) + 0.08 * uTear.y, vec3(1.0));
   float n = (hash(floor(gl_FragCoord.xy / 1.6) + uGrain) + hash(gl_FragCoord.xy + uGrain.yx) - 1.0) * 0.5;
   l += n * (0.05 * (1.0 - 0.6 * dot(l, vec3(0.333))) + 1.0 / 255.0);
   o = vec4(max(l, vec3(0.0)) * uFade * c.a, c.a);
@@ -114,6 +131,11 @@ export class Front {
     this.on = false;
     this.told = null;
     this.brought = 0;
+    /** The scare's: where her mouth is put at the end of a lunge, off the middle of the page (shares of it, across and down); and how much of the page's shorter side her face then takes (null: `Front.FACE_FILL`). */
+    this.aim = [0, 0];
+    this.fill = null;
+    /** The scare's tear on this frame: [kind (1 scanlines, 2 colours split, 3 a pop of light), how much, seed, 0], or null. */
+    this.tear = null;
     const el = (this.el = document.createElement('canvas'));
     el.id = 'front';
     el.hidden = true;
@@ -211,7 +233,7 @@ export class Front {
     // mouth that is aimed, at a little under the middle of the page.
     const k = this.brought;
     const walked = H > W ? Front.FACE_AT[1] : Front.FACE_AT[0];
-    const to = [0.5, walked + (Front.MOUTH_AT - walked) * k];
+    const to = [0.5 + this.aim[0], walked + (Front.MOUTH_AT - walked) * k + this.aim[1]];
     const u = ((to[0] - room[2]) / room[0] - 0.5) / view.zoom + 0.5 + view.pan[0];
     const v = ((to[1] - room[3]) / room[1] - 0.5) / view.zoom + 0.5 + view.pan[1];
     // the point of the lens's axis in the plane (square to the view) through the end of the room's floor
@@ -239,7 +261,7 @@ export class Front {
     // A lunge: she is brought along the axis from where she is to where her face nearly fills the page (brow to
     // chin most of the page's shorter side), and the lens draws back as she comes, so that what it makes of
     // her face so near is still a face.
-    const close = (Math.min(W, H) * Front.FACE_FILL) / (Front.BROW_CHIN * perMetre);
+    const close = (Math.min(W, H) * (this.fill ?? Front.FACE_FILL)) / (Front.BROW_CHIN * perMetre);
     const farAt1 = Math.max(far, close * Front.LUNGE_AT);
     // (how large the lens makes her face, with her face that far out and the lens that far)
     const makes = (out, lens) => 1 + (lens / Math.max(lens - out, 0.12) - 1) * smooth(out, Front.FROM, Front.FROM + Front.OVER);
@@ -369,6 +391,8 @@ export class Front {
       gl.uniform1f(pr.u.uEnc, enc);
       gl.uniform1f(pr.u.uFade, p.fade);
       gl.uniform1f(pr.u.uCool, p.cool);
+      const tear = this.tear;
+      gl.uniform4f(pr.u.uTear, tear?.[0] ?? 0, tear?.[1] ?? 0, tear?.[2] ?? 0, 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, twin.quad);
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);

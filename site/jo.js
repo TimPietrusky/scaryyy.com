@@ -228,6 +228,8 @@ export class Man {
     this.pivoting = !!JO.clips.run;
     this.look = { yaw: new Spring(13, 0.5), pitch: new Spring(13, 0.6), chest: 0, to: null, much: 0 };
     this.trace = [];
+    // (his knee's height as he stands: Finish it's check counts what of him is seen above it, live.js Live.SPLIT)
+    this.drawn.knee = (this.restAt(this.B.calf_l)[1] + this.restAt(this.B.calf_r)[1]) / 2;
     this.reset();
     this.ready = true;
     return this;
@@ -242,6 +244,11 @@ export class Man {
     this.lampWas = true;
     this.broken = false;        // the lamp, kicked over
     this.gone = false;
+    // (Finish it, main.js: `fell`. Start over brings him back.)
+    this.dead = false;
+    this.downSpot = null;
+    this.kicking = 0;
+    this.kickT = 0;
     this.wait = 0;
     this.from = null;           // the pose a change of what he does started from, and how far the change has got
     this.blend = 1;
@@ -259,6 +266,13 @@ export class Man {
     this.fright = null;
     this.alarm = null;
     this.jolt = null;
+    // (her voice: the ladder starts again and the television he muted comes back; `voiceN` is never reset, as `heardN`)
+    if (this.tvHushed) this.hooks.tv?.(false);
+    this.tvHushed = false;
+    this.voiceStep = 0;
+    this.voiceAt = -1e9;
+    this.lastLines = [];
+    this.heardVoice = [];
     this.voice?.stop?.(); // (a scream does not go on over a start over)
     this.voice = null;
     this.breath = 0;
@@ -298,9 +312,28 @@ export class Man {
   get head() {
     return this.wp[this.B.head];
   }
+  /**
+   * Finish it (main.js): she has him. He goes down on his back on the floor, over `over` seconds, his feet at
+   * `at` (x, z) and pointing +x (to the door), his head away from it. From then on he does nothing of his own:
+   * `kicking` (0..1, the page sets it each frame) is how hard his legs kick; 0, they lie still. Start over
+   * (`reset`) brings him back. False if he is not there to be had.
+   */
+  fell(at, over = 0.45) {
+    if (!this.ready || this.gone || this.dead) return false;
+    this.voice?.stop?.();
+    this.voice = null;
+    Object.assign(this, { walk: null, next: null, turn: null, alarm: null, jolt: null, fright: null, reach: 0, reachTo: null, dead: true, kicking: 0, kickT: 0 });
+    this.downSpot = { x: at.x, z: at.z };
+    this.root = { x: at.x, y: this.seat.y, z: at.z, yaw: Math.PI / 2 };
+    for (const leg of this.legs) Object.assign(leg, { lock: null, w: 0, step: null, down: true, pivot: null });
+    this.look.to = null;
+    this.look.much = 0;
+    this.go('down', over);
+    return true;
+  }
   /** Can he see a place on the floor? What is before him and to either side, not what is behind him. */
   sees(x, z) {
-    if (this.gone) return false;
+    if (this.gone || this.dead) return false;
     const h = this.head;
     const d = angleTo(this.headYaw ?? this.root.yaw, Math.atan2(x - h[0], z - h[2]));
     return Math.abs(d) < 1.3 && Math.hypot(x - h[0], z - h[2]) > 0.25;
@@ -441,6 +474,12 @@ export class Man {
    */
   step(dt, world) {
     if (!this.ready || this.gone) return;
+    // (down on the floor: nothing of his own any more; the page moves his legs: `kicking`)
+    if (this.dead) {
+      this.t += dt;
+      this.pose(dt);
+      return;
+    }
     this.t += dt;
     this.breath += dt;
     const say = (name, gain = 0.5, delay = 0) => this.hooks.sound?.(name, gain, delay);
@@ -466,6 +505,11 @@ export class Man {
       } else this.restored = true;
     }
     this.lampWas = lampOn;
+    // ---- the television he muted at her voice: back once he is sat, calm, and nothing has been said for a while
+    if (this.tvHushed && this.state === 'sit' && !this.alarm && performance.now() - this.voiceAt > (this.voiceStep >= 2 ? 9000 : 6500) && (this.hooks.distress?.() ?? 0) < 0.3) {
+      this.tvHushed = false;
+      this.hooks.tv?.(false);
+    }
     const lamp = this.lamp;
     const lookLamp = [lamp.bulb[0], lamp.bulb[1] - 0.05, lamp.bulb[2]];
     this.look.over = 1;
@@ -488,7 +532,8 @@ export class Man {
         this.look.much = 1;
         this.look.over = 1.9;
         this.look.body = 0.34;
-        once('hm', () => say(this.anger <= 1 ? 'hm' : this.anger === 2 ? 'sigh' : 'grunt', this.anger <= 1 ? 0.5 : 0.6, 0.35));
+        // (shaken by her voice, he asks the room instead: `hearVoice`)
+        once('hm', () => (this.shaken() ? say(Math.random() < 0.5 ? 'jo_whos' : 'jo_okay', 0.6, 0.35) : say(this.anger <= 1 ? 'hm' : this.anger === 2 ? 'sigh' : 'grunt', this.anger <= 1 ? 0.5 : 0.6, 0.35)));
         if (lampOn) {
           this.restored = false;
           if (this.t > 0.5) this.go('sit', 0.4);
@@ -666,7 +711,7 @@ export class Man {
             this.go('rise', 0.2);
             say('couch', 0.4, 0.1);
           } else {
-            if (A?.sigh) say('sigh', 0.4, 0.1);
+            this.calmLine(A);
             this.alarm = null;
             this.go('sit', A?.way === 'shrink' ? 0.9 : 0.5);
           }
@@ -687,7 +732,7 @@ export class Man {
           this.alarm = null;
           if (!lampOn && !this.broken && run) this.go('ponder', 0.25);
           else {
-            if (A?.sigh) say('sigh', 0.4, 0.1);
+            this.calmLine(A);
             this.back();
           }
         }
@@ -728,6 +773,7 @@ export class Man {
 
   /** She is there, where he can see her. */
   startle(her) {
+    if (this.dead) return;
     this.fright = { at: [her.x, 1.45, her.z] };
     this.reach = 0;
     // (pulled back into the couch at a scream already: his start goes on from there)
@@ -736,7 +782,8 @@ export class Man {
     this.hooks.caption?.('Jo has seen her.');
     // His voice (the cues are sound.js's): seated or half up, the gasp, the scream, and panic all the way out;
     // on his feet already, the gasp, one sharp shout, and the panic.
-    this.voice = this.hooks.sound?.(['sit', 'wonder', 'rise', 'sitdown'].includes(this.state) ? 'jo_fright' : 'jo_shock', 1, 0.04);
+    // (having heard her voice twice or more, "...no. No no no" comes between the scream and the panic)
+    this.voice = this.hooks.sound?.(['sit', 'wonder', 'rise', 'sitdown'].includes(this.state) ? ((this.voiceStep ?? 0) >= 2 ? 'jo_fright_no' : 'jo_fright') : 'jo_shock', 1, 0.04);
     this.hooks.flinch?.();
     if (this.state === 'sit' || this.state === 'wonder' || this.state === 'heard') {
       this.go('recoil', 0.12);
@@ -767,33 +814,40 @@ export class Man {
    * the room, uneasy: on the couch he stays sat ('stare'), pulls back into it ('shrink') or gets up ('stand'); on
    * his feet he stops and comes round to it ('listen'). Never the way he took the one before. If he sees her while
    * he looks, that is `startle`, from the sight check in `step`. True if he took it (not gone, not in a fright).
+   * `soft`: her face for one frame on the television (main.js, the TV pad): a double take, not a scream. A small
+   * jolt and a catch of breath; seated he stares at the screen and looks round ('stare'), on his feet he stops and
+   * looks ('listen'). Counted in `tvN`, not `heardN` (the meter's bump for it is main.js's).
    */
-  hear(from) {
-    if (!this.ready || this.gone || this.fright) return false;
+  hear(from, soft = false) {
+    if (!this.ready || this.gone || this.fright || this.dead) return false;
     const at = [from.x, from.y ?? 1.35, from.z];
     const rnd = (a, b) => a + Math.random() * (b - a);
-    this.heardN = (this.heardN ?? 0) + 1;
-    this.heardAt = typeof performance !== 'undefined' ? performance.now() : 0;
+    if (soft) this.tvN = (this.tvN ?? 0) + 1;
+    else {
+      this.heardN = (this.heardN ?? 0) + 1;
+      this.heardAt = typeof performance !== 'undefined' ? performance.now() : 0;
+    }
     // (the jolt: how hard, and which shoulder comes up first)
-    this.jolt = { t: 0, size: rnd(0.75, 1.25), side: Math.random() < 0.5 ? -1 : 1, shudder: rnd(30, 44) };
+    this.jolt = { t: 0, size: soft ? rnd(0.3, 0.5) : rnd(0.75, 1.25), side: Math.random() < 0.5 ? -1 : 1, shudder: rnd(30, 44) };
     this.hooks.flinch?.();
-    this.voice = this.hooks.sound?.('gasp', rnd(0.36, 0.56), rnd(0.02, 0.09));
+    this.voice = this.hooks.sound?.('gasp', soft ? rnd(0.14, 0.24) : rnd(0.36, 0.56), rnd(0.02, 0.09));
     const seatedNow = this.state === 'sit' || this.state === 'wonder' || (this.state === 'heard' && this.alarm?.way !== 'stand');
     let way = 'listen';
     if (this.state === 'kick') {
       // (in the kick he cannot stop: the jolt, and the kick goes on)
       return true;
     }
-    if (seatedNow) {
+    if (seatedNow && soft) way = 'stare';
+    else if (seatedNow) {
       const ways = ['stare', 'shrink', 'stand'].filter((w) => w !== Man.lastHeard);
       way = ways[Math.floor(Math.random() * ways.length)];
     }
-    Man.lastHeard = way;
-    this.alarm = { at, way, beats: [], i: 0, t: 0, n: this.heardN, turn: rnd(0.45, 1), hold: rnd(0.38, 0.62), sigh: Math.random() < 0.5 };
+    if (!soft) Man.lastHeard = way;
+    this.alarm = { at, way, beats: [], i: 0, t: 0, n: this.heardN ?? 0, soft, turn: soft ? rnd(0.2, 0.45) : rnd(0.45, 1), hold: rnd(0.38, 0.62), sigh: Math.random() < 0.5 };
     const A = this.alarm;
-    // what he looks at, and how long: first the sound, then about the room
+    // what he looks at, and how long: first the sound, then about the room (the screen: a short stare)
     if (way === 'stand') A.beats = [{ to: at, for: rnd(0.45, 0.9), over: 1.8, body: 0.5 }];
-    else A.beats = this.lookRound(at, way === 'listen' ? rnd(1.0, 1.7) : rnd(1.3, 2.4));
+    else A.beats = this.lookRound(at, soft ? rnd(0.5, 0.9) : way === 'listen' ? rnd(1.0, 1.7) : rnd(1.3, 2.4));
     this.reach = 0;
     if (seatedNow) {
       const clip = this.state === 'heard' ? this.clipT : 0;
@@ -824,6 +878,124 @@ export class Man {
       this.go('listen', 0.22);
     }
     return true;
+  }
+  /**
+   * Her voice (the Voice pad), heard (docs/proof/voice/PLAN.md). Quiet: no jolt, no gasp. Each one he takes is a
+   * step up a ladder: the 1st, he stops and listens, and mutes the television; the 2nd, "Hello?", and he turns to
+   * it; the 3rd, he stands, "Mara?"; after that he is shaken, talks to himself, and may bolt, the likelier the more
+   * frightened he is (`hooks.distress`, the meter's). One less than `Man.VOICE_GAP` s after the last he took is no
+   * new step. `from`: { x, z, y }, where she is. Gives back the step he took (1, 2, ...), or 0.
+   */
+  hearVoice(from) {
+    if (!this.ready || this.gone || this.fright || this.dead || this.state === 'kick') return 0;
+    const now = performance.now();
+    if (now - (this.voiceAt ?? -1e9) < Man.VOICE_GAP * 1000) return 0;
+    this.voiceAt = now;
+    this.voiceN = (this.voiceN ?? 0) + 1;
+    const n = (this.voiceStep = (this.voiceStep ?? 0) + 1);
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    const at = [from.x, from.y ?? 1.4, from.z];
+    const distress = this.hooks.distress?.() ?? 0;
+    const seatedNow = this.state === 'sit' || this.state === 'wonder' || (this.state === 'heard' && this.alarm?.way !== 'stand');
+    const note = { n, at: Math.round(now), state: this.state, way: null, line: null, bolt: false, distress: Math.round(distress * 1000) / 1000 };
+    (this.heardVoice ??= []).push(note);
+    this.tvHushed = true;
+    this.hooks.tv?.(true);
+    // (from the 4th, he may bolt)
+    if (n >= 4 && Math.random() < clamp(0.15 + (0.6 * (distress - 0.35)) / 0.35 + 0.1 * (n - 4), 0, 0.85)) {
+      note.bolt = true;
+      note.line = 'jo_bolt';
+      this.bolt(at);
+      return n;
+    }
+    note.line = n === 2 ? (Math.random() < 0.5 ? 'jo_hello' : 'jo_hello_b') : n === 3 ? (distress >= 0.35 ? 'jo_mara_b' : 'jo_mara') : n >= 4 ? this.shakenLine() : null;
+    if (note.line) this.voice = this.hooks.sound?.(note.line, 0.6, rnd(0.2, 0.45));
+    // how he takes it: seated, he stares (1st, 2nd), stands (3rd), either after that; on his feet, he listens
+    let way = 'listen';
+    if (seatedNow) way = n === 3 ? 'stand' : n < 3 ? 'stare' : Math.random() < 0.5 ? 'stand' : 'stare';
+    note.way = way;
+    this.alarm = { at, way, beats: [], i: 0, t: 0, n: this.heardN ?? 0, voice: n, turn: n === 1 ? rnd(0.3, 0.6) : rnd(0.65, 1), hold: 0, sigh: false };
+    const A = this.alarm;
+    if (way === 'stand') A.beats = [{ to: at, for: rnd(0.45, 0.9), over: 1.8, body: 0.5 }];
+    else A.beats = this.lookRound(at, n === 1 ? rnd(1.3, 2.4) : n === 2 ? rnd(1.4, 2.2) : rnd(2, 3));
+    // (the first: his head goes to it, hardly his body; from the second his body comes round too)
+    if (n === 1) for (const b of A.beats) b.body = Math.min(b.body, 0.15);
+    this.reach = 0;
+    if (seatedNow) {
+      this.go('heard', 0.3);
+      this.clipT = 0;
+    } else if (this.state === 'rise') {
+      A.way = 'stand';
+      A.beats = [];
+    } else if (this.state === 'sitdown') {
+      const c = this.clips.rise;
+      const back = (c.frames - 1) / c.fps - this.clipT;
+      this.root = { ...this.seat };
+      this.sitFrom = null;
+      this.go('rise', 0.15);
+      this.clipT = Math.max(0, back);
+      A.way = 'stand';
+      A.beats = [];
+    } else {
+      if (this.state === 'turn') {
+        const e = this.clipEnd('turn', this.clipT);
+        this.rebase(e.x, e.z, e.yaw);
+      }
+      this.turn = null;
+      this.walk = null;
+      this.next = null;
+      this.go('listen', 0.25);
+    }
+    return n;
+  }
+  /** He bolts at her voice: out of the room without having seen her, with a shout and the panic under it. */
+  bolt(at) {
+    if (this.dead) return;
+    this.fright = { at, bolt: true };
+    this.alarm = null;
+    this.reach = 0;
+    this.hooks.flinch?.();
+    this.voice = this.hooks.sound?.('jo_bolt_run', 1, 0.05);
+    if (this.state === 'sit' || this.state === 'wonder' || this.state === 'heard') this.go('rise', 0.15);
+    else if (this.state === 'rise') {
+      // (he goes on getting up, faster, and out)
+    } else if (this.state === 'sitdown') {
+      const c = this.clips.rise;
+      const back = (c.frames - 1) / c.fps - this.clipT;
+      this.root = { ...this.seat };
+      this.sitFrom = null;
+      this.go('rise', 0.15);
+      this.clipT = Math.max(0, back);
+    } else {
+      if (this.state === 'turn') {
+        const e = this.clipEnd('turn', this.clipT);
+        this.rebase(e.x, e.z, e.yaw);
+      }
+      this.turn = null;
+      this.walk = null;
+      this.next = null;
+      this.flee();
+    }
+  }
+  /** Is he shaken by her voice (heard twice, or the meter's distress past `shaken`)? Then his words change. */
+  shaken() {
+    return (this.voiceStep ?? 0) >= 2 || (this.hooks.distress?.() ?? 0) >= 0.35;
+  }
+  /** One of his shaken lines, not one of the last two he said. */
+  shakenLine(from = ['jo_okay', 'jo_laugh', 'jo_house', 'jo_breath', 'jo_whos', 'jo_stop', 'jo_no']) {
+    const last = (this.lastLines ??= []);
+    const pool = from.filter((l) => !last.includes(l));
+    const list = pool.length ? pool : from;
+    const line = list[Math.floor(Math.random() * list.length)];
+    last.push(line);
+    if (last.length > 2) last.shift();
+    return line;
+  }
+  /** A look-round over: a sigh (as before), or, uneasy, a word to himself ("Okay...", "It's just the house"). */
+  calmLine(A) {
+    if ((this.hooks.distress?.() ?? 0) >= 0.2 && Math.random() < 1 / 3) return this.hooks.sound?.(this.shakenLine(['jo_laugh', 'jo_house']), 0.55, 0.15);
+    if (A?.sigh) return this.hooks.sound?.('sigh', 0.4, 0.1);
+    return null;
   }
   /** Where his eyes go after a sound: `at` for `stare` seconds, then two or three places about the room, and maybe back to it. */
   lookRound(at, stare) {
@@ -1110,6 +1282,13 @@ export class Man {
       at = add(rootPos, qrot(add_, rel));
       rot = qmul(add_, rot);
     }
+    // (down, Finish it: stood at his feet facing +x, then laid back about them, up to -x, his face to the ceiling,
+    // his back on the boards: `fell`)
+    if (this.state === 'down') {
+      const L = qaxis([0, 0, 1], Math.PI / 2);
+      at = add(add(rootPos, qrot(L, sub(at, rootPos))), [0, Man.DOWN_LIFT, 0]);
+      rot = qmul(L, rot);
+    }
     return { q: s.q, pp: at, pr: rot, down };
   }
   /** How his hips are moved when he stands (in their rest's axes): over his feet. */
@@ -1220,11 +1399,14 @@ export class Man {
       wp[n] = add(ppos, qrot(prt, this.restT[n]));
       wr[n] = qmul(qmul(prt, this.restQ[n]), [q[n * 4], q[n * 4 + 1], q[n * 4 + 2], q[n * 4 + 3]]);
     }
-    this.looking(dt);
-    this.jolting(dt);
-    this.reaching();
-    this.feet(dt, T.down);
-    this.breathing();
+    if (this.state === 'down') this.lying(dt);
+    else {
+      this.looking(dt);
+      this.jolting(dt);
+      this.reaching();
+      this.feet(dt, T.down);
+      this.breathing();
+    }
 
     // to the picture
     const out = this.drawn.boneData;
@@ -1253,6 +1435,23 @@ export class Man {
     const hf = qrot(wr[this.B.head], this.headAxis ?? (this.headAxis = this.axisOf(this.B.head, [0, 0, 1])));
     this.headYaw = Math.atan2(hf[0], hf[2]);
     if (dt > 0) this.record(dt);
+  }
+  /**
+   * Down on his back (`fell`): his legs kick as hard as `kicking` says, each on its own uneven beat, his knee up
+   * and his heel back down to the boards (the hip turned up by a, the knee bent by about 2a: the heel stays at
+   * the floor). He lies along x, so the turn is about z.
+   */
+  lying(dt) {
+    const k = clamp(this.kicking ?? 0, 0, 1);
+    this.kickT = (this.kickT ?? 0) + dt * (7 + 6 * k);
+    if (k < 1e-3) return;
+    this.legs.forEach((leg, i) => {
+      const p = this.kickT * (i ? 1.13 : 0.91) + i * 2.1;
+      const beat = Math.max(0, Math.sin(p) + 0.45 * Math.sin(p * 2.7 + 1.3) - 0.1);
+      const a = k * (0.12 + 0.42 * Math.min(1, beat));
+      this.turnAt(leg.thigh, qaxis([0, 0, 1], a));
+      this.turnAt(leg.calf, qaxis([0, 0, 1], -a * (1.75 + 0.2 * Math.sin(p * 1.7))));
+    });
   }
   /** A direction of his own space (he faces +z, up is y), in a bone's own axes at rest. */
   axisOf(bone, dir) {
@@ -1571,6 +1770,7 @@ export class Man {
 }
 Man.IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 Man.LAMP_STAND = [2.2, 0.83];   // where he stands by the lamp (x, z): at arm's length from its switch, the television's side of it
+Man.VOICE_GAP = 2.5;            // seconds: her voice again sooner than this after the one he took is no new step (`hearVoice`)
 // (The kick: false, and he goes on switching the lamp on. scripts/proof/17-jo-room.mjs shows he stays in the room through it.)
 Man.KICKS = true;
 Man.LAMP_FALLS = [0.777, 0.629];      // the way the lamp goes over (x, z), as it was rendered going over
@@ -1590,3 +1790,4 @@ Man.RUN_FROM = 1.7;     // from this speed (m/s) his walk turns into his run,
 Man.RUN_AT = 2.6;       // and from this it is all run
 Man.HEEL_BACK = 0.045;  // how far behind his ankle his heel meets the floor (m)
 Man.UNDER_DARK = 0.3;
+Man.DOWN_LIFT = 0.13;   // Finish it: how far his hips' middle is above the boards as he lies on his back (m)

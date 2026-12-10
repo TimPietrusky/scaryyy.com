@@ -12,6 +12,14 @@ const BEDS = {
 /** Jo's voice. He has one mouth: a sound of his takes over from the one before it, and all of it is in the room. */
 const VOICE = new Set(['hm', 'sigh', 'grunt', 'rage', 'gasp', 'jo_scream', 'jo_scream_b', 'jo_yelp', 'jo_panic']);
 /**
+ * Jo's spoken lines (assets/audio/voice.js, docs/proof/voice/PLAN.md), by name: each has a take `_room` (in the
+ * room, played as it is) and `_dry` (close, given the room's answer here). His one mouth, as the sounds above.
+ */
+const JO_LINES = ['jo_hello', 'jo_hello_b', 'jo_mara', 'jo_mara_b', 'jo_whos', 'jo_laugh', 'jo_okay', 'jo_breath', 'jo_no', 'jo_house', 'jo_stop', 'jo_bolt'];
+for (const line of JO_LINES) VOICE.add(line);
+/** Her takes (the Voice pad), by name: each `_room` (near, or across the room) and `_far` (the back of it). */
+const HER = ['her_jo', 'her_jo_long', 'her_jo_rev', 'her_turn', 'her_never', 'her_never_rev', 'her_sit', 'her_dont', 'her_dont_dbl', 'her_cold', 'her_shh', 'her_laugh', 'her_inhale', 'her_hum', 'her_hum_broken'];
+/**
  * How loud his two screams are played: both to the same loudness (the second take is the denser one). They are
  * the loudest thing in the room; only the jump scare (scare.js, its own <audio> at full) is louder. Measured, not
  * heard: scripts/proof/19-sound-check.mjs, docs/proof/sound/.
@@ -39,6 +47,15 @@ const CUES = {
   },
   // On his feet already (at the lamp, on his way): the gasp, one short sharp shout, and the same panic.
   jo_shock: (s) => [['gasp', 0.55, 0], ['jo_yelp', 0.66, 0.28], ['jo_panic', PANIC, 0.28 + s.seconds('jo_yelp') - 0.08, 0.1]],
+  // Seated, having heard her voice twice or more (jo.js `startle`): the gasp, the scream, then "...no. No no no"
+  // before the panic takes him out.
+  jo_fright_no: (s) => {
+    const cry = s.screams++ % 2 ? 'jo_scream_b' : 'jo_scream';
+    const no = 0.28 + s.seconds(cry) - 0.15;
+    return [['gasp', 0.55, 0], [cry, SCREAM[cry], 0.28], ['jo_no', 0.7, no, 0.15], ['jo_panic', PANIC, no + s.seconds(s.aired('jo_no')) - 0.3, 0.3]];
+  },
+  // He bolts without having seen her (her voice, jo.js `bolt`): the shout, and the panic under it out of the door.
+  jo_bolt_run: (s) => [['jo_bolt', 0.75, 0], ['jo_panic', PANIC, s.seconds(s.aired('jo_bolt')) - 0.2, 0.2]],
 };
 
 /** base64 to bytes, here (fetch('data:...') is refused where nothing may be fetched). */
@@ -103,6 +120,10 @@ export class Sound {
      */
     this.scareAt = null;
     this.envelopes = {};
+    /** Her screams backwards, made as they are decoded (the clip's rewind, `renderClip`): by name, each channel. */
+    this.reversed = {};
+    /** The clip the next scare at the glass is (scare3d.js `clipPlan`), set by the scare as it begins: `scare()` plays it. */
+    this.clipNext = null;
     /** What of the scare is sounding (its scream and its stinger's layers): `scareCut()` cuts them dead. */
     this.screaming = [];
     /** The last stinger's draw: the next is not the same (`sting`). */
@@ -118,13 +139,29 @@ export class Sound {
     await this.take('fx');
     onProgress?.(1, 1);
     this.late = this.take('beds').then(() => (this.ctx ? this.decode(Object.keys(BEDS)).then(() => this.startBeds()) : undefined));
+    // (her voice and Jo's lines, after the beds, waited for by nobody: assets/audio/voice.js)
+    this.voiced = this.late.then(() => this.take('voice')).then(() => (this.ctx ? this.decodeVoice() : undefined));
+    // (the house's own tone and its one-shots, QUEUE 16: after the voice, waited for by nobody: assets/audio/atmos-*.js)
+    this.housed = this.voiced.then(() => Promise.all([this.take('atmos'), this.take('atmosfx')])).then(() => (this.ctx ? this.house() : undefined));
   }
 
   /** One of the two modules: its sounds, as bytes. */
   async take(which) {
     try {
-      const module = await (which === 'fx' ? import('./assets/audio/fx.js') : import('./assets/audio/beds.js'));
-      for (const [name, b64] of Object.entries(module.default)) this.data[name] = bytesOf(b64);
+      const module = await (which === 'fx'
+        ? import('./assets/audio/fx.js')
+        : which === 'voice'
+          ? import('./assets/audio/voice.js')
+          : which === 'atmos'
+            ? import('./assets/audio/atmos-beds.js')
+            : which === 'atmosfx'
+              ? import('./assets/audio/atmos-fx.js')
+              : import('./assets/audio/beds.js'));
+      if (module.BROWNOUT) this.brownout = module.BROWNOUT;
+      // (the voice's takes are kept apart: decoded a few at a time, `decodeVoice`, not all with the one-shots)
+      const into = which === 'voice' ? (this.voiceData ??= {}) : this.data;
+      for (const [name, b64] of Object.entries(module.default)) into[name] = bytesOf(b64);
+      if (module.LINES) this.lines = module.LINES;
       if (module.ONSET) Object.assign(this.onset, module.ONSET);
       if (module.LENGTH) Object.assign(this.length, module.LENGTH);
       this.arrived[which] = true;
@@ -142,6 +179,7 @@ export class Sound {
           (buf) => {
             this.buffers[name] = buf;
             delete this.data[name];
+            if (/^scare/.test(name)) this.reversed[name] = Array.from({ length: buf.numberOfChannels }, (_, c) => buf.getChannelData(c).slice().reverse());
             // (how late this browser's decoder puts its start: WebKit sometimes keeps the mp3 encoder's lead-in,
             // 576 samples, 13 ms, where Chrome takes it off; then it is decoded longer than it is: `LENGTH`)
             if (this.length[name] && buf.duration > this.length[name] + 0.015) this.lag[name] = Sound.LEAD_IN;
@@ -166,7 +204,9 @@ export class Sound {
     // The beds and the television's sound go through one more gain of their own: the scare's drop-out (`drop`)
     // and the ambient pre-tells' dips (`duck`) take them down, and nothing else (Jo's voice, the one-shots).
     this.amb = ctx.createGain();
-    this.amb.connect(this.master);
+    // (and then the house's silence: as she comes near, all of it falls away, `setNear`)
+    this.quiet = ctx.createGain();
+    this.amb.connect(this.quiet).connect(this.master);
     // Past the page's own level, at full: the jump scare's scream alone (scare()).
     this.loud = ctx.createGain();
     this.loud.gain.value = this.muted ? 0 : 1;
@@ -203,6 +243,112 @@ export class Sound {
     await this.decode(Object.keys(this.data).filter((name) => !(name in BEDS)));
     await this.decode(Object.keys(BEDS));
     this.startBeds();
+    // (the voice, if it came before sound could start)
+    if (this.voiceData) this.decodeVoice();
+    // (the house, if it came before sound could start)
+    if (this.arrived.atmos || this.arrived.atmosfx) this.house();
+  }
+
+  /**
+   * The house's tone (QUEUE 16, docs/proof/atmosphere/PLAN.md 1): rain on the window, the fridge, a clock, the
+   * room's air (the `room` bed), and the house settling now and then. One value drives them all, `near` (setNear):
+   * as she comes near the camera or Jo, the rain goes first and muffles, the fridge stops, the clock stops mid-beat,
+   * and the room's air and the television fall away. The silence is the warning.
+   */
+  house() {
+    if (!this.ctx || this.housing) return;
+    this.housing = true;
+    const ctx = this.ctx;
+    this.rainFilter = ctx.createBiquadFilter();
+    this.rainFilter.type = 'lowpass';
+    this.rainFilter.frequency.value = 14000;
+    this.rainGain = ctx.createGain();
+    this.rainFilter.connect(this.rainGain).connect(this.amb);
+    this.fridgeGain = ctx.createGain();
+    this.fridgeGain.connect(this.amb);
+    // (the house's one-shots: the clock, the settling, the fridge's click; in the room, so a scare's drop takes them too)
+    this.houseFx = ctx.createGain();
+    this.houseFx.connect(this.amb);
+    this.hs = { near: 0, fridge: true, fridgeBack: 0, clock: true, tick: 0, nextTick: 0, settleAt: 0, settleLast: '', set: {} };
+    this.decode(['rain', 'fridge', 'clock_tick', 'clock_tock', 'settle_a', 'settle_b', 'settle_c', 'fridge_off', 'fridge_on', 'tv_static', 'tv_channel', 'lamp_brownout', 'frame_slip', 'door_creak_short', 'door_creak_med', 'door_creak_long']).then(() => {
+      for (const [name, gain] of Object.entries(Sound.HOUSE_BEDS)) {
+        if (!this.buffers[name] || this.bedOn[name]) continue;
+        this.bedOn[name] = true;
+        this.bed(name, gain);
+      }
+      this.hs.nextTick = Math.ceil(ctx.currentTime + 0.5);
+      this.hs.settleAt = ctx.currentTime + 9 + Math.random() * 16;
+    });
+  }
+
+  /** Sets a gain or a frequency toward `v`, only when it has moved (no writes a frame for nothing). */
+  houseSet(key, param, v, tc = 0.06) {
+    const was = this.hs.set[key];
+    if (was !== undefined && Math.abs(was - v) < 1e-3 * Math.max(1, Math.abs(v))) return;
+    this.hs.set[key] = v;
+    param.setTargetAtTime(v, this.ctx.currentTime, tc);
+  }
+
+  /**
+   * How near she is, 0 to 1 (the page, every frame: near the camera or near Jo, main.js `nearOf`), smoothed here
+   * (0.6 s coming, 2.5 s going); and the house's tone follows it. `dt`: seconds since the last frame.
+   */
+  setNear(n, dt) {
+    if (!this.ctx || !this.hs || this.rendering) return;
+    const hs = this.hs;
+    const k = 1 - Math.exp(-dt / (n > hs.near ? 0.6 : 2.5));
+    hs.near += (Math.max(0, Math.min(1, n)) - hs.near) * k;
+    const v = hs.near;
+    const ss = (a, b, x) => {
+      const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+      return t * t * (3 - 2 * t);
+    };
+    const now = this.ctx.currentTime;
+    this.houseSet('rain', this.rainGain.gain, 1 - ss(0.12, 0.5, v));
+    this.houseSet('rainF', this.rainFilter.frequency, 14000 * Math.pow(1500 / 14000, ss(0.05, 0.45, v)));
+    this.houseSet('quiet', this.quiet.gain, 1 - 0.985 * ss(0.5, 0.92, v));
+    if (this.bedGain?.room) this.houseSet('air', this.bedGain.room.gain, BEDS.room * (1 - ss(0.45, 0.9, v)));
+    // The fridge: it stops with its click when she is near, and comes on again a while after she has gone.
+    if (hs.fridge && v > 0.6) {
+      hs.fridge = false;
+      hs.fridgeBack = 0;
+      this.play('fridge_off', { gain: 0.45, into: this.houseFx });
+      this.fridgeGain.gain.setTargetAtTime(0, now + 0.05, 0.03);
+      this.hs.set.fridge = 0;
+    } else if (!hs.fridge && v < 0.2) {
+      if (!hs.fridgeBack) hs.fridgeBack = now + 6 + Math.random() * 6;
+      else if (now >= hs.fridgeBack) {
+        hs.fridge = true;
+        this.play('fridge_on', { gain: 0.4, into: this.houseFx });
+        this.fridgeGain.gain.setTargetAtTime(1, now + 0.3, 0.4);
+        this.hs.set.fridge = 1;
+      }
+    } else if (!hs.fridge && v >= 0.2) hs.fridgeBack = 0;
+    // The clock: ticks laid a little ahead on the context's clock; it stops mid-beat, and starts on a whole second.
+    if (hs.clock && v >= 0.85) {
+      hs.clock = false;
+      this.log.push({ call: 'clock', on: false, t: now });
+    } else if (!hs.clock && v < 0.3) {
+      hs.clock = true;
+      hs.nextTick = Math.ceil(now + 0.05);
+      this.log.push({ call: 'clock', on: true, t: hs.nextTick });
+    }
+    if (hs.clock && hs.nextTick) {
+      while (hs.nextTick < now + 0.2) {
+        if (hs.nextTick >= now) this.play(hs.tick % 2 ? 'clock_tock' : 'clock_tick', { gain: 0.16, delay: hs.nextTick - now, into: this.houseFx, quietLog: true });
+        hs.tick++;
+        hs.nextTick += 1;
+      }
+    }
+    // The house settling, now and then, only while she is far.
+    if (hs.settleAt && now >= hs.settleAt) {
+      if (v < 0.2) {
+        const pick = ['settle_a', 'settle_b', 'settle_c'].filter((s) => s !== hs.settleLast);
+        hs.settleLast = pick[Math.floor(Math.random() * pick.length)];
+        this.play(hs.settleLast, { gain: 0.3 + Math.random() * 0.2, pan: Math.random() * 1.2 - 0.6, into: this.houseFx });
+      }
+      hs.settleAt = now + 9 + Math.random() * 16;
+    }
   }
 
   startBeds() {
@@ -220,7 +366,8 @@ export class Sound {
     const ctx = this.ctx;
     const out = ctx.createGain();
     out.gain.value = gain;
-    out.connect(name === 'tv' ? this.tvFilter : name === 'music' ? this.musicFilter : this.amb);
+    out.connect(name === 'tv' ? this.tvFilter : name === 'music' ? this.musicFilter : name === 'rain' ? this.rainFilter : name === 'fridge' ? this.fridgeGain : this.amb);
+    (this.bedGain ??= {})[name] = out;
     const cross = Math.min(1.5, buf.duration / 4);
     // (a render has no clock to wait on: all of its passes are laid out at once)
     const all = typeof ctx.length === 'number' ? ctx.length / ctx.sampleRate : 0;
@@ -253,7 +400,7 @@ export class Sound {
    * sounding then, over `over` seconds. A cue (CUES) plays its parts. Gives back what can let it go again:
    * fade(seconds) (he is out of the door: his voice goes with him) and stop(); or null if there is no sound.
    */
-  play(name, { gain = 0.5, delay = 0, over = 0.06 } = {}) {
+  play(name, { gain = 0.5, delay = 0, over = 0.06, pan = 0, into = null, quietLog = false } = {}) {
     const ctx = this.ctx;
     if (!ctx) return null;
     // (a tab that was put away can come back with its sound held: any sound asked for lets it go on)
@@ -271,7 +418,12 @@ export class Sound {
     const g = ctx.createGain();
     g.gain.value = gain;
     const voiced = VOICE.has(name);
-    src.connect(g).connect(voiced ? (take !== name ? this.voiceDry : this.voice) : this.master);
+    // (a take with its room in it goes out as it is; one of Jo's dry lines gets the room's answer: `aired`)
+    // (`pan`: -1 hard left to 1 hard right, where the browser can: the scare's one sound in its wait)
+    const panner = pan && ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    if (panner) panner.pan.value = Math.max(-1, Math.min(1, pan));
+    src.connect(g);
+    (panner ? g.connect(panner) : g).connect(into ?? (voiced ? (take !== name && !take.endsWith('_dry') ? this.voiceDry : this.voice) : this.master));
     src.start(at);
     const n = this.log.length;
     const one = { g, src, gain, end: at + buf.duration };
@@ -292,7 +444,8 @@ export class Sound {
       this.mouth = this.mouth.filter((was) => was.end > ctx.currentTime);
       this.mouth.push(one);
     }
-    this.log.push({ call: 'play', name, take, gain, t: at, over, seconds: buf.duration });
+    // (the clock's ticks are not logged one by one: `clock` says when it stops and starts)
+    if (!quietLog) this.log.push({ call: 'play', name, take, gain, t: at, over, seconds: buf.duration, ...(pan ? { pan } : {}) });
     if (this.log.length > 4000) this.log.splice(0, 1000);
     const letGo = (seconds, when) => {
       const t = Math.max(when ?? ctx.currentTime, at);
@@ -314,7 +467,7 @@ export class Sound {
    * With it, the stinger (`sting`), all of it on the same onset; `scream`/`sting` false leave either out (for the
    * loudness checks). Whatever of an earlier one still sounds is cut first.
    */
-  scare(at, hit, { scream = true, sting = true } = {}) {
+  scare(at, hit, { scream = true, sting = true, clip = this.clipNext } = {}) {
     const ctx = this.ctx;
     const name = this.aired('scare');
     const buf = this.buffers[name];
@@ -323,26 +476,45 @@ export class Sound {
       ctx.resume?.().catch(() => undefined);
       return false;
     }
+    // (at the glass the hit is a clip: its sound made from its own remap)
+    if (clip) return this.playClip(clip, at, hit);
     // `hit`: seconds from now to the moment it is for (her face's hit, scare3d.js): the scream begins there, as it
     // is heard (its onset, and the way to the loudspeaker as the browser says it). Too late for that: it is begun
     // at once, that much into it.
     const late = this.rendering ? 0 : (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
+    // Never the same scream twice: played faster or slower (up to two semitones, never as the one before), and
+    // most times begun past its onset, in the middle of it (`Sound.SCREAM_VARY`). `pos`: the place in the take that
+    // is heard on the hit. Rendered (the loudness checks): as it is.
+    const [most, apart, plain, deepest] = Sound.SCREAM_VARY;
+    let semis = 0;
+    let start = 0;
+    if (!this.rendering) {
+      for (let i = 0; i < 20; i++) {
+        semis = (Math.random() * 2 - 1) * most;
+        if (this.lastSemis === undefined || Math.abs(semis - this.lastSemis) >= apart) break;
+      }
+      this.lastSemis = semis;
+      start = Math.random() < plain ? 0 : 0.04 + Math.random() * (deepest - 0.04);
+    }
+    const rate = Math.pow(2, semis / 12);
+    const pos = this.onsetOf(name) + start;
     let when = at ?? ctx.currentTime;
-    let into = 0;
+    let into = start > 0 ? pos : 0;
     if (typeof hit === 'number') {
-      const lead = hit - this.onsetOf(name) - late;
+      const lead = hit - (pos - into) / rate - late;
       if (lead >= 0) when += lead;
-      else into = Math.min(-lead, this.onsetOf(name));
+      else into = Math.min(into - lead * rate, pos);
     }
     this.scareCut(0.004, when);
     if (scream) {
-      this.layer(name, Sound.SCREAM_GAIN, 1, when, into);
-      this.log.push({ call: 'scare', take: name, t: when, into, seconds: buf.duration });
+      this.layer(name, Sound.SCREAM_GAIN, rate, when, into);
+      this.log.push({ call: 'scare', take: name, t: when, into, rate, start, seconds: buf.duration });
     }
-    // (`now`: when the start of the sound is, or would have been, heard)
-    if (!this.rendering) this.scareAt = { ctx: when, now: performance.now() + (when - ctx.currentTime + late - into) * 1000, seconds: buf.duration, name, onset: this.onsetOf(name) };
+    // (`now`: when the start of the take is, or would have been, heard; `onset`: seconds after that, the place of
+    // it heard on the hit; `rate`: how fast it is played)
+    if (!this.rendering) this.scareAt = { ctx: when, now: performance.now() + (when - ctx.currentTime + late - into / rate) * 1000, seconds: buf.duration / rate, name, onset: pos / rate, rate };
     // The stinger, its layers' onsets on the scream's (`at` + `hit` on the context's clock, the way out counted)
-    if (sting) this.sting(when - into + this.onsetOf(name));
+    if (sting) this.sting(when + (pos - into) / rate);
     return true;
   }
 
@@ -356,6 +528,11 @@ export class Sound {
     src.playbackRate.value = rate;
     const g = ctx.createGain();
     g.gain.value = gain;
+    // (begun in the middle of a sound: in 4 ms, not with a click)
+    if (into > 0.01) {
+      g.gain.setValueAtTime(0, when);
+      g.gain.linearRampToValueAtTime(gain, when + 0.004);
+    }
     src.connect(g).connect(this.loud);
     src.start(when, into);
     const one = { src, g, end: when + (buf.duration - into) / rate };
@@ -395,6 +572,174 @@ export class Sound {
     const shift = shifts[Math.floor(Math.random() * shifts.length)];
     put('sting_cluster', Sound.STING[2], Math.pow(2, shift / 12));
     this.lastSting = { cracks: pair, shift };
+  }
+
+  /** The stinger's layers as `sting` would draw them (never the pair or the shift of the last): [name, gain, rate]. */
+  stingDraw() {
+    const pairs = ['ab', 'ac', 'bc'].filter((p) => p !== this.lastSting.cracks);
+    const pair = pairs[Math.floor(Math.random() * pairs.length)];
+    const shifts = [-2, -1, 0, 1, 2].filter((k) => k !== this.lastSting.shift);
+    const shift = shifts[Math.floor(Math.random() * shifts.length)];
+    this.lastSting = { cracks: pair, shift };
+    return [...[...pair].map((c) => [`sting_crack_${c}`, Sound.STING[0], 0.92 + Math.random() * 0.16]), ['sting_sub', Sound.STING[1], 0.96 + Math.random() * 0.08], ['sting_cluster', Sound.STING[2], Math.pow(2, shift / 12)]];
+  }
+
+  /**
+   * The clip's sound (scare3d.js `clipPlan`), made here, sample by sample, from the same remap as its picture: every
+   * frame of 60 a second plays the take from where the frame shown has it to where the next has it (spun up
+   * through IN, as it is in the pose, backwards through OUT from its reversed copy), so a frame held is a stutter,
+   * a frame run ahead is a zip, a frame twitched back is heard backwards, and a tear is a dropout or a stutter. Its
+   * level and its heat as drawn; the stinger under its start; cut dead at the end of OUT; no sample over the
+   * ceiling. An AudioBuffer (`peak`: its highest sample), or null.
+   */
+  renderClip(plan) {
+    const ctx = this.ctx;
+    const take = this.buffers[plan.take] ? plan.take : this.aired('scare');
+    const src = this.buffers[take];
+    if (!ctx || !src) return null;
+    const S = plan.sound;
+    const sr = ctx.sampleRate;
+    const n = Math.ceil((plan.outEnd / 60 + 0.01) * sr);
+    const L = new Float32Array(n);
+    const R = new Float32Array(n);
+    const fwd = [src.getChannelData(0), src.getChannelData(Math.min(1, src.numberOfChannels - 1))];
+    const rv = this.reversed[take] ?? (this.reversed[take] = fwd.map((c) => c.slice().reverse()));
+    const back = [rv[0], rv[Math.min(1, rv.length - 1)]];
+    const len = src.length;
+    const onset = this.onsetOf(take);
+    const g = Math.pow(10, plan.gainDb / 20);
+    const drive = plan.hot ? plan.drive : 0;
+    const norm = drive ? Math.tanh(drive) : 1;
+    const per = sr / 60;
+    const fadeN = Math.max(1, Math.round(S.fade * sr));
+    const drops = [];
+    let was = null;
+    let chunk = null;
+    for (let k = 0; k < plan.outEnd; k++) {
+      const x0 = plan.d[k];
+      const x1 = plan.d[k + 1];
+      let a0 = plan.audioAt(x0);
+      let a1 = x1 === x0 ? a0 + (plan.audioAt(x0 + 1) - a0) : plan.audioAt(x1);
+      const tear = plan.tears.find((q) => q[0] === k);
+      const i0 = Math.round(k * per);
+      const i1 = Math.min(n, Math.round((k + 1) * per));
+      if (tear && tear[4] === 'drop') {
+        drops.push([i0, i1]);
+        was = null;
+        continue;
+      }
+      if (tear && chunk) [a0, a1] = chunk;
+      // (a jump: the frame before faded out at its end, this one faded in)
+      const jump = was !== null && Math.abs(a0 - was) * sr > 2;
+      if (jump) for (let i = Math.max(0, i0 - fadeN); i < i0; i++) {
+        const e = (i0 - i) / fadeN;
+        L[i] *= e;
+        R[i] *= e;
+      }
+      const rev = a1 < a0;
+      const [cl, cr] = rev ? back : fwd;
+      for (let i = i0; i < i1; i++) {
+        const u = (i - i0) / (i1 - i0);
+        const p = (a0 + (a1 - a0) * u + onset) * sr;
+        if (p < 0 || p >= len - 1) continue;
+        const q = rev ? len - 1 - p : p;
+        const j = Math.floor(q);
+        const fr = q - j;
+        let l = (cl[j] + (cl[j + 1] - cl[j]) * fr) * g;
+        let r = (cr[j] + (cr[j + 1] - cr[j]) * fr) * g;
+        if (drive) {
+          l = Math.tanh(drive * l) / norm;
+          r = Math.tanh(drive * r) / norm;
+        }
+        const e = jump ? Math.min(1, (i - i0) / fadeN) : 1;
+        L[i] = l * e;
+        R[i] = r * e;
+      }
+      was = a1;
+      chunk = [a0, a1];
+    }
+    // the stinger, every layer's onset on the hit
+    for (const [name, gain, rate] of this.stingDraw()) {
+      const b = this.buffers[name];
+      if (!b) continue;
+      const cl = b.getChannelData(0);
+      const cr = b.getChannelData(Math.min(1, b.numberOfChannels - 1));
+      const from = this.onsetOf(name) * b.sampleRate;
+      for (let i = 0; i < n; i++) {
+        const p = from + i * rate * (b.sampleRate / sr);
+        const j = Math.floor(p);
+        if (j >= b.length - 1) break;
+        const fr = p - j;
+        L[i] += (cl[j] + (cl[j + 1] - cl[j]) * fr) * gain;
+        R[i] += (cr[j] + (cr[j + 1] - cr[j]) * fr) * gain;
+      }
+    }
+    // dropouts (all of it), and the hard cut at the end of OUT
+    for (const [i0, i1] of drops) for (let i = Math.max(0, i0 - fadeN); i < Math.min(n, i1 + fadeN); i++) {
+      const e = i < i0 ? (i0 - i) / fadeN : i >= i1 ? (i - i1) / fadeN : 0;
+      L[i] *= e;
+      R[i] *= e;
+    }
+    const cut = Math.round((plan.outEnd / 60) * sr);
+    for (let i = Math.max(0, cut - fadeN); i < n; i++) {
+      const e = i < cut ? (cut - i) / fadeN : 0;
+      L[i] *= e;
+      R[i] *= e;
+    }
+    let peak = 0;
+    for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(L[i]), Math.abs(R[i]));
+    const ceiling = Math.pow(10, S.ceiling / 20);
+    if (peak > ceiling) {
+      const k = ceiling / peak;
+      for (let i = 0; i < n; i++) {
+        L[i] *= k;
+        R[i] *= k;
+      }
+    }
+    const out = ctx.createBuffer(2, n, sr);
+    out.copyToChannel(L, 0);
+    out.copyToChannel(R, 1);
+    out.peak = Math.min(peak, ceiling);
+    out.peakBefore = peak;
+    return out;
+  }
+
+  /**
+   * The clip played, its first sample heard `hit` seconds from now (from `at` on the context's clock, if given).
+   * Made a frame later than asked (`renderClip` takes a few milliseconds, kept off the tap's own frame); made too
+   * late, it is begun that much into itself. `scareAt` as for a scream: `now` when its start is heard, `cut` when
+   * it is cut dead (seconds after that).
+   */
+  playClip(plan, at, hit) {
+    const ctx = this.ctx;
+    const late = this.rendering ? 0 : (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
+    // (may be in the past, asked with no time to spare (a second tap): then it is begun that far into itself, so
+    // what is heard keeps time with what is seen)
+    const when = (at ?? ctx.currentTime) + (hit ?? 0) - late;
+    this.scareCut(0.004, ctx.currentTime);
+    // (asked again before it was made, a second tap in the wait: only the last is made)
+    const token = (this.clipToken = (this.clipToken ?? 0) + 1);
+    const go = () => {
+      if (token !== this.clipToken || (this.clipNext !== plan && !this.rendering)) return;
+      const made = performance.now();
+      const buf = this.renderClip(plan);
+      if (!buf) return;
+      const now = ctx.currentTime;
+      const into = Math.max(0, now - when);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const g = ctx.createGain();
+      g.gain.value = Sound.SCREAM_GAIN;
+      src.connect(g).connect(this.loud);
+      src.start(Math.max(when, now), into);
+      this.screaming.push({ src, g, end: when + buf.duration });
+      this.lastClip = buf;
+      this.log.push({ call: 'clip', take: plan.take, t: when, semis: plan.semis, gainDb: plan.gainDb, hot: plan.hot, drive: plan.drive, start: plan.start, peak: buf.peak, peakBefore: buf.peakBefore, ms: performance.now() - made, into });
+      if (!this.rendering) this.scareAt = { ctx: when, now: performance.now() + (when - now + late) * 1000, seconds: buf.duration, name: plan.take, onset: 0, rate: plan.rate, clip: true, cut: plan.outEnd / 60 };
+    };
+    if (this.rendering) go();
+    else requestAnimationFrame(() => setTimeout(go, 0));
+    return true;
   }
 
   /** The scare's scream and stinger cut dead, over `seconds` (let go at the glass), at `at`. */
@@ -456,6 +801,31 @@ export class Sound {
     this.log.push({ call: 'duck', db, t, hold });
   }
 
+  /**
+   * The beds stepped down (the scare at the glass, as she is gone): `list` of [seconds from `at`, dB], each step
+   * taken in 15 ms. `drop(false)` brings them back.
+   */
+  steps(list, at) {
+    const ctx = this.ctx;
+    if (!ctx || !this.amb) return;
+    const t0 = Math.max(at ?? ctx.currentTime, ctx.currentTime);
+    const g = this.amb.gain;
+    if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(t0);
+    else {
+      g.cancelScheduledValues(t0);
+      g.setValueAtTime(g.value, t0);
+    }
+    let level = null;
+    for (const [s, db] of list) {
+      const t = t0 + s;
+      const v = Math.pow(10, db / 20);
+      if (level !== null) g.setValueAtTime(level, t);
+      g.linearRampToValueAtTime(v, t + 0.015);
+      level = v;
+      this.log.push({ call: 'step', db, t });
+    }
+  }
+
   /** The lamp's buzz (0.2 s), past the beds' cut, at `at`. */
   buzz(at, gain = Sound.BUZZ) {
     const ctx = this.ctx;
@@ -472,8 +842,130 @@ export class Sound {
     this.log.push({ call: 'buzz', t, gain });
   }
 
+  /**
+   * The voice's takes decoded, each once: `names`, or (none given) every `_room` take, hers and Jo's, the ones
+   * played most (about 56 s of sound). The rest are decoded the first time they are asked for.
+   */
+  decodeVoice(names) {
+    const ctx = this.ctx;
+    const data = this.voiceData ?? {};
+    if (!ctx) return Promise.resolve();
+    names ??= Object.keys(data).filter((n) => n.endsWith('_room'));
+    return Promise.all(
+      names.map((name) => {
+        if (this.buffers[name] || !data[name]) return this.decoding[name];
+        return (this.decoding[name] ??= new Promise((res, rej) => ctx.decodeAudioData(data[name].buffer, res, rej)).then(
+          (buf) => {
+            this.buffers[name] = buf;
+            delete data[name];
+          },
+          () => undefined, // Not decoded: not played.
+        ));
+      }),
+    );
+  }
+
+  /**
+   * Her voice: the Voice pad (docs/proof/voice/PLAN.md). One take, never one of the last three (the first of a
+   * run: "Jo..."), a pitch of its own (±1.5 semitones, as a rate, at least half a semitone from the last), panned
+   * where she is across the view, and as near as she is: `at` { pan -1..1, metres from the camera, glass (out
+   * before the room, near the camera) }. She has one mouth: what of hers still sounds is let go (60 ms).
+   * Gives back what she says: { take, line, seconds (as played), rate, pan, near, sounded }; with no sound (not
+   * begun, muted, or the voice not come yet) `sounded` is false and the rest is as it would have been, so that Jo
+   * can still hear her.
+   */
+  whisper(at = {}) {
+    const ctx = this.ctx;
+    const last = (this.herLast ??= []);
+    const pool = last.length ? HER.filter((t) => !last.includes(t)) : HER.slice(0, 3);
+    const name = pool[Math.floor(Math.random() * pool.length)];
+    last.push(name);
+    if (last.length > 3) last.shift();
+    let semis;
+    do semis = (Math.random() * 2 - 1) * 1.5;
+    while (this.herSemis !== undefined && Math.abs(semis - this.herSemis) < 0.5);
+    this.herSemis = semis;
+    const rate = Math.pow(2, semis / 12);
+    const pan = Math.max(-1, Math.min(1, (at.pan ?? 0) * (at.glass ? 0.3 : 0.8) + (Math.random() * 2 - 1) * 0.15));
+    const m = at.metres ?? 3;
+    const near = at.glass ? 'ear' : m < Sound.NEAR[0] ? 'near' : m < Sound.NEAR[1] ? 'mid' : 'far';
+    let take = `${name}_${near === 'far' ? 'far' : 'room'}`;
+    const out = { take, line: this.lines?.[name] ?? '', rate, pan, near, semis, sounded: false };
+    const len = (t) => (this.buffers[t]?.duration ?? this.length[t] ?? 1.5) / rate;
+    if (!ctx || this.muted) return { ...out, seconds: len(take) };
+    if (!this.rendering && ctx.state !== 'running') ctx.resume?.().catch(() => undefined);
+    // (a take not decoded yet: the room one in its place, muffled a little further off; it is decoded for next time)
+    let far = false;
+    if (!this.buffers[take]) {
+      this.decodeVoice([take]);
+      far = near === 'far';
+      take = `${name}_room`;
+    }
+    const buf = this.buffers[take];
+    if (!buf) return { ...out, seconds: len(take) };
+    const t = ctx.currentTime;
+    for (const was of this.herMouth ?? []) {
+      if (was.end <= t) continue;
+      was.g.gain.setValueAtTime(was.g.gain.value, t);
+      was.g.gain.linearRampToValueAtTime(0, t + 0.06);
+      was.src.stop(t + 0.08);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    const g = ctx.createGain();
+    const db = near === 'ear' ? 2 : near === 'mid' ? -4 : far ? -6 : 0;
+    g.gain.value = Sound.HER_GAIN * Math.pow(10, db / 20);
+    let node = src.connect(g);
+    if (near === 'mid' || far) {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = far ? 2600 : 6000;
+      node = node.connect(lp);
+    }
+    if (ctx.createStereoPanner) {
+      const p = ctx.createStereoPanner();
+      p.pan.value = pan;
+      node = node.connect(p);
+    }
+    node.connect(this.master);
+    src.start(t);
+    const seconds = buf.duration / rate;
+    this.herMouth = [{ g, src, end: t + seconds }];
+    this.log.push({ call: 'whisper', take, t, now: performance.now(), rate, pan, near, gain: g.gain.value, seconds });
+    if (this.log.length > 4000) this.log.splice(0, 1000);
+    return { ...out, take, seconds, sounded: true };
+  }
+
+  /** The television hushed (Jo has muted it: -24 dB in 0.25 s), or given back (over `seconds`). */
+  hushTv(on, seconds = 1.5) {
+    const ctx = this.ctx;
+    this.tvHushed = on;
+    if (!ctx || !this.tvFilter || !this.amb) return;
+    if (!this.tvHush) {
+      // (made the first time it is needed: between the television's filter and the beds' gain)
+      this.tvHush = ctx.createGain();
+      this.tvFilter.disconnect();
+      this.tvFilter.connect(this.tvHush).connect(this.amb);
+    }
+    const g = this.tvHush.gain;
+    const t = ctx.currentTime;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(g.value, t);
+    if (on) g.linearRampToValueAtTime(Math.pow(10, -24 / 20), t + 0.25);
+    else g.linearRampToValueAtTime(1, t + seconds);
+    this.log.push({ call: 'hushTv', on, t, seconds: on ? 0.25 : seconds });
+  }
+
   /** Which take of a sound is played as where she is now (`AIRED`): the one with the room in it, if it has come. */
   aired(name) {
+    if (JO_LINES.includes(name)) {
+      // Jo's lines: close to the camera, dry (the room's answer is added); else the take with the room in it.
+      const want = `${name}_${this.joNear ? 'dry' : 'room'}`;
+      if (this.buffers[want]) return want;
+      this.decodeVoice([want]);
+      return this.buffers[`${name}_room`] ? `${name}_room` : name;
+    }
     if (!AIRED.has(name)) return name;
     const take = `${name}_${this.outside ? 'far' : 'room'}`;
     return this.buffers[take] ? take : name;
@@ -601,7 +1093,11 @@ export class Sound {
   }
 }
 Sound.DROP = 0.01;              // the beds in a scare's drop-out: -40 dB
+Sound.HOUSE_BEDS = { rain: 0.5, fridge: 0.35 };   // the house's two loops (assets/audio/atmos-beds.js), under `near` (setNear)
 Sound.SCREAM_GAIN = 1;          // her scream, past the page's own level (as it always was)
 Sound.LEAD_IN = 576 / 44100;    // the mp3 encoder's lead-in, where a decoder leaves it in (WebKit, now and then)
 Sound.STING = [0.28, 0.42, 0.22];   // the stinger's layers: each of its two cracks, the weight under it, the cluster
 Sound.BUZZ = 0.3;               // the lamp's buzz as the scare is armed
+Sound.SCREAM_VARY = [2, 0.5, 0.3, 0.3];   // her scream: most semitones faster or slower, at least this far from the one before, how often begun at its onset, and at most how far past it when not (seconds)
+Sound.HER_GAIN = 0.85;          // her voice (the Voice pad): -21 LUFS takes, a little over the beds (docs/proof/voice/README.md)
+Sound.NEAR = [2.5, 4.5];        // metres from the camera: nearer, her `_room` take at full; to the second, 4 dB down and 6 kHz; past it, `_far`

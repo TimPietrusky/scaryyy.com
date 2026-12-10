@@ -31,6 +31,12 @@ export const TV_GLSL = `
 uniform sampler2D uShow;
 uniform vec4 uShowAt;    // the part of the programme's sheet that is on the screen: x, y, w, h (w = 0: nothing is on)
 uniform vec4 uShowK;     // how bright the picture is on the glass; 1 / the level of the light the page was given
+uniform vec2 uSnow;      // the set dropped to static (QUEUE 16, house.js): how much of it, and a seed that moves on each frame
+float tvSnowHash(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
 // tv: the room's television pass at this point, which on the screen is the blank lit glass. lightNow: the light
 // the room has from the set at this moment (the shot's light, with whatever the page does to it: it dims as she
 // arrives). The picture takes the glass (its shading, its soft edge, how far the eye holds it back) and the
@@ -39,9 +45,16 @@ vec3 tvPicture(vec3 tv, vec3 lightNow, vec2 in01, float onScreen, float roll) {
   vec2 dx = dFdx(in01) * uShowAt.zw * 0.8;
   vec2 dy = dFdy(in01) * uShowAt.zw * 0.8;
   if (onScreen < 0.5 || uShowAt.z <= 0.0) return tv;
+  if (isnan(roll) || isinf(roll)) roll = 0.0;
   vec2 q = vec2(in01.x, roll != 0.0 ? fract(in01.y + roll) : in01.y);
   vec3 pic = textureGrad(uShow, uShowAt.xy + q * uShowAt.zw, dx, dy).rgb;
   pic = pow(pic, vec3(2.2));
+  if (uSnow.x > 0.0) {
+    // static: grain the size of a broadcast line, and the slow bar of a picture that has lost its hold
+    float g = tvSnowHash(floor(q * vec2(180.0, 120.0)) + uSnow.y);
+    float bar = 0.78 + 0.22 * sin(6.2832 * (q.y * 1.3 + uSnow.y * 0.0021));
+    pic = mix(pic, vec3(g * g * bar), uSnow.x);
+  }
   vec3 glass = tv / max(lightNow, vec3(1e-4));
   float level = dot(lightNow, vec3(0.2126, 0.7152, 0.0722)) * uShowK.y;
   return glass * pic * (uShowK.x * level);
@@ -180,7 +193,54 @@ export class Television {
 
   /** What the page gives the room as S.tvLight: linear RGB, [1, 1, 1] the white the room was rendered under. */
   light() {
-    return this.frame().light;
+    // (her, for one frame: tvflash.js. The light she throws instead of the programme's.)
+    if (this.flashing) return this.flashing.light;
+    const l = this.frame().light;
+    // (static: a flickering grey; the two black frames of a channel change: nearly nothing)
+    if (this.black > performance.now()) return [0.02, 0.02, 0.025];
+    const s = this.snowLevel;
+    if (s <= 0) return l;
+    const g = 0.55 * (0.75 + 0.5 * hash(Math.floor(performance.now() / 33)));
+    return l.map((c) => c + (g - c) * s);
+  }
+
+  /** How much of the glass is static now (0..1): `snow`. */
+  get snowLevel() {
+    const left = (this.snowUntil ?? 0) - performance.now();
+    if (left <= 0) return 0;
+    return Math.min(1, left / 120, (performance.now() - this.snowFrom) / 40);
+  }
+
+  /** The set drops to static for a while (QUEUE 16, house.js): picture, light and sound. */
+  snow(seconds = 0.5) {
+    this.snowFrom = performance.now();
+    this.snowUntil = this.snowFrom + seconds * 1000;
+    if (this.gain && this.ctx) {
+      const now = this.ctx.currentTime;
+      this.gain.gain.cancelScheduledValues(now);
+      this.gain.gain.setTargetAtTime(LOUD * 0.1, now, 0.01);
+      this.gain.gain.setTargetAtTime(LOUD, now + seconds, 0.05);
+    }
+  }
+
+  /** The set changes channel by itself (QUEUE 16, house.js): two black frames, then 7 to 20 shots further on. */
+  channel() {
+    const shots = show.shots;
+    const to = shots[(this.at + 7 + Math.floor(Math.random() * 14)) % shots.length];
+    const t = to.at + 0.05;
+    if (this.held !== null) this.held = t;
+    else this.t0 = performance.now() - t * 1000;
+    this.last = null;
+    this.black = performance.now() + 70;
+    this.rollFrom = performance.now() + 70;
+    if (this.ctx) this.play();
+    return to.n;
+  }
+
+  /** The picture's roll just after a channel change (0..1 of the screen, 0: none), for the room pass's uRoll. */
+  get roll() {
+    const u = (performance.now() - (this.rollFrom ?? -1e9)) / 300;
+    return u > 0 && u < 1 ? (1 - u) * (1 - u) * 0.6 : 0;
   }
 
   /** Loads the sheet with the page's own picture loader (so it counts toward the page's loading, and a failure is named). */
@@ -212,12 +272,25 @@ export class Television {
   /** The room program's uniforms for the picture (`u`: its uniform locations by name), on a texture unit. */
   bind(gl, u, unit) {
     const f = this.frame();
+    if (this.flashing) {
+      // Her, for one frame (tvflash.js `flash`): her picture on the whole glass, through the same glass as the
+      // programme's; no static, no roll. The programme's clock runs on under it.
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, this.flashing.texture);
+      gl.uniform1i(u.uShow, unit);
+      gl.uniform4f(u.uShowAt, 0, 0, 1, 1);
+      gl.uniform4f(u.uShowK, GLASS, 1 / Math.max(luma(this.flashing.light), 1e-4), 0, 0);
+      gl.uniform2f(u.uSnow, 0, 0);
+      this.flashing.bound = (this.flashing.bound ?? 0) + 1;
+      return;
+    }
     gl.activeTexture(gl.TEXTURE0 + unit);
     gl.bindTexture(gl.TEXTURE_2D, this.texture ?? this.blank);
     gl.uniform1i(u.uShow, unit);
     if (this.texture) gl.uniform4fv(u.uShowAt, f.rect);
     else gl.uniform4f(u.uShowAt, 0, 0, 0, 0);
-    gl.uniform4f(u.uShowK, GLASS * f.flash, 1 / Math.max(luma(f.light), 1e-4), 0, 0);
+    gl.uniform4f(u.uShowK, this.black > performance.now() ? 0 : GLASS * f.flash, 1 / Math.max(luma(f.light), 1e-4), 0, 0);
+    gl.uniform2f(u.uSnow, this.snowLevel, Math.floor(performance.now() / 33) % 997);
   }
 
   // ---------------------------------------------------------------- sound

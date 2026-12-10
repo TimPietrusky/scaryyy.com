@@ -27,6 +27,11 @@
 //     glass: jo.js `hear`)                                     room. Less than seeing her, more than a cut; each
 //                                                              further one lands by TUNE.repeat. If he then turns
 //                                                              and sees her, that is 'ghost' as well
+//   she speaks (the Voice pad) and he hears it     'voice'     this room's own (Tim, Dec 2026): quiet, but someone
+//     (jo.js `hearVoice`)                                      is in his room. More than a glimpse, less than a
+//                                                              scream he did not see; each further one lands by
+//                                                              TUNE.repeat. Enough of them alone can make him want
+//                                                              out. A bolt at it (jo.js `bolt`) is no sight of her
 //   he loses sight of her two seconds and has it   'glimpse'   perceive (twice a showing at most): this is what
 //     again (she jumps about, he turns away)                   her jumping about comes to; a jump is no rule itself
 //   nothing happens                                decay       decay: distress 0.012 a second (half that in the
@@ -57,10 +62,17 @@ const IMPACT = {
   lightcut: { d: 0.08, s: 0.25, c: 0.45 },
   // (between the two: a real fright, but no face)
   heard: { d: 0.22, s: 0.4, c: 0.25 },
+  // (between a glimpse and a scream he did not see: a voice in his room; he wants to know where it came from)
+  voice: { d: 0.12, s: 0.3, c: 0.3 },
   nothing: { d: 0, s: 0.2, c: 0 },
+  // (her face for one frame on the television, the TV pad: less than her voice; each one in TV_RECENT s after
+  // another lands by 1 / (1 + how many there were), so mashing the pad is worth less than spacing it)
+  tv: { d: 0.06, s: 0.1, c: 0.12 },
   glimpse: { d: 0.06, s: 0.05, c: 0 },
 };
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
+/** The TV flashes that still count against the next one (seconds of the run). */
+const TV_RECENT = 10;
 
 /** What the card says he is doing, for a screen reader (the simulation's `doing` lines for the same activities). */
 const DOING = {
@@ -99,7 +111,7 @@ export class JoMeter {
     this.distress = 0;
     this.wantsOut = false;
     this.activity = 'routine';
-    this.saw = { ghost: 0, lightcut: 0, heard: 0 };
+    this.saw = { ghost: 0, lightcut: 0, heard: 0, voice: 0 };
     this.mem = { foundNothing: 0, shaken: 0, panicked: 0, calmed: 0 };
     this.lampWas = true;
     this.showingWas = false;
@@ -109,6 +121,7 @@ export class JoMeter {
     this.scareWas = this.scareWas ?? null; // (a scare that is over is not a new one after Start over)
     this.scareDue = 0;
     this.heardWas = this.heardWas ?? null; // (as with a scare: one heard before Start over is not a new one)
+    this.voiceWas = this.voiceWas ?? null; // (the same for her voice: jo.js `voiceN`)
     this.seesGhost = false;
     this.lostSight = 0;       // seconds since he last had her in sight
     this.glimpses = 0;
@@ -126,7 +139,7 @@ export class JoMeter {
     if (this.activity === 'out') return;
     const imp = IMPACT[kind];
     const seenBefore = kind in this.saw ? this.saw[kind] : 0;
-    const rep = TUNE.repeat[Math.min(seenBefore, TUNE.repeat.length - 1)];
+    const rep = kind === 'tv' ? 1 / (1 + this.events.filter((e) => e.kind === 'tv' && this.time - e.t < TV_RECENT).length) : TUNE.repeat[Math.min(seenBefore, TUNE.repeat.length - 1)];
     const before = this.distress;
     // The more on edge he already is, the harder the next thing lands.
     const amp = 1 + TUNE.edgeAmp * Math.min(1, before / TUNE.shaken);
@@ -136,11 +149,11 @@ export class JoMeter {
     if (kind in this.saw) this.saw[kind] += 1;
     if (kind === 'nothing') this.mem.foundNothing += 1;
     if (before < TUNE.shaken && this.distress >= TUNE.shaken) this.mem.shaken += 1;
-    if (!this.wantsOut && this.distress >= TUNE.panic && this.saw.ghost + this.saw.lightcut + this.saw.heard > 0) {
+    if (!this.wantsOut && this.distress >= TUNE.panic && this.saw.ghost + this.saw.lightcut + this.saw.heard + this.saw.voice > 0) {
       this.wantsOut = true;
       this.mem.panicked += 1;
     }
-    this.events.push({ t: Math.round(this.time * 100) / 100, kind, rep, distress: this.distress, suspicion: this.suspicion, curiosity: this.curiosity });
+    this.events.push({ t: Math.round(this.time * 100) / 100, kind, rep, before, distress: this.distress, suspicion: this.suspicion, curiosity: this.curiosity });
   }
 
   /**
@@ -223,6 +236,9 @@ export class JoMeter {
     // (a scream he heard: jo.js counts the ones he took; one taken outside a run is not kept for later)
     const heard = !!man && (man.heardN ?? 0) !== this.heardWas && this.heardWas !== null;
     if (man) this.heardWas = man.heardN ?? 0;
+    // (her voice, heard: jo.js counts the ones he took, as it does the screams)
+    const voiced = !!man && (man.voiceN ?? 0) !== this.voiceWas && this.voiceWas !== null;
+    if (man) this.voiceWas = man.voiceN ?? 0;
     if (!man || !world.run) {
       this.frightWas = !!man?.fright;
       return;
@@ -232,10 +248,11 @@ export class JoMeter {
     // ---- what happens to him (sim: processPending, perceive)
     if (cut && !man.gone) this.stim('lightcut');
     if (heard && !man.gone && !man.fright) this.stim('heard');
+    if (voiced && !man.gone && !(man.fright && !man.fright.bolt)) this.stim('voice');
     const fright = !!man.fright;
     // (He has her in sight only once he has started at her: until jo.js says so, he has not taken her in.)
     const sees = fright && !man.gone && !!world.her && man.sees(world.her.x, world.her.z);
-    if (fright && !this.frightWas) {
+    if (fright && !this.frightWas && !man.fright.bolt) {
       this.seenManifest = this.manifest;
       this.glimpses = 0;
       this.stim('ghost');

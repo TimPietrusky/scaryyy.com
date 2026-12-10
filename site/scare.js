@@ -112,7 +112,7 @@ export class JumpScare {
         /** How many have played, what her face is told at this moment, how her head is wrenched in this one, and how often each copy of it has been drawn. */
         get state() {
           const h = self.her?.() ?? {};
-          return self.three ? { count: self.three.count, running: self.three.running, mode: self.three.mode, holding: self.three.holding, shows: self.three.shows, pose: self.three.pose ?? null, t0: self.three.t0, hitIn: self.three.hitIn, wind: self.three.lead, winding: self.three.winding, back: self.three.back ?? null, ends: self.three.running ? self.three.ends() : null, struck: self.three.struck, tells: (self.three.tells ?? []).map((x) => x.kind), tellAt: (self.three.tells ?? []).map((x) => x.at), minis: self.three.minis ?? 0, miniDue: self.three.miniAt ?? null, twist: h.live?.twist ? [...h.live.twist] : null, face: { ...self.three.state }, drawn: [h.live?.face?.drawn ?? 0, h.front?.twin?.face?.drawn ?? 0] } : null;
+          return self.three ? { count: self.three.count, running: self.three.running, mode: self.three.mode, holding: self.three.holding, shows: self.three.shows, pose: self.three.pose ?? null, t0: self.three.t0, hitIn: self.three.hitIn, wind: self.three.lead, winding: self.three.winding, back: self.three.back ?? null, ends: self.three.running ? self.three.ends() : null, struck: self.three.struck, tells: (self.three.tells ?? []).map((x) => x.kind), tellAt: (self.three.tells ?? []).map((x) => x.at), minis: self.three.minis ?? 0, miniDue: self.three.miniAt ?? null, hunt: self.three.hunt ?? null, hidden: !!self.three.hidden, phase: self.three.phase ?? null, sigma: self.three.sigma ?? 0, clip: self.three.clip ? (({ d, sigma, phaseOf, audioAt, sound, ...c }) => c)(self.three.clip) : null, faceBox: self.three.faceBox ?? null, facingLens: self.three.facingLens, twist: h.live?.twist ? [...h.live.twist] : null, face: { ...self.three.state }, drawn: [h.live?.face?.drawn ?? 0, h.front?.twin?.face?.drawn ?? 0] } : null;
         },
         /** The last press that began one (`JumpScare.at`). */
         get at() {
@@ -161,6 +161,11 @@ export class JumpScare {
     this.sound = new Audio(new URL(`${this.base}scream.mp3`, document.baseURI).href);
     this.sound.preload = 'auto';
     this.sound.load();
+  }
+
+  /** At the glass, gone from the tap until she comes ("where is she"): she is not drawn. */
+  get hiding() {
+    return !!(this.three?.running && this.three.hidden);
   }
 
   /** True while her face is on the screen. */

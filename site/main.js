@@ -15,6 +15,7 @@ import { JumpScare } from './scare.js';
 import { Front } from './front.js';
 import { Television, TV_GLSL } from './tv.js';
 import { JoMeter } from './meter.js';
+import { House } from './house.js';
 
 const params = new URLSearchParams(location.search);
 const app = document.getElementById('app');
@@ -162,6 +163,8 @@ uniform float uRestW;
 uniform vec4 uTvRect;    // the screen, in the picture: x, y, w, h
 uniform float uRoll;
 uniform float uLampLevel;
+uniform vec4 uCut;       // the fill cut: the lamp's bounce far from it, the TV's bounce near the set, far from it, the rest
+uniform vec4 uCutD;      // over what distance (m): the lamp's bounce from and to, the TV's from and to
 uniform vec4 uJoAt0, uJoRect0, uJoAt1, uJoRect1, uGhostAt, uGhostRect;
 uniform vec3 uShadow;    // how much of Jo's shadow shows, how far between its two frames, how much of hers
 ${ROOM_SHADOWS}
@@ -212,6 +215,15 @@ void main() {
   tv *= mix(1.0, tvShade(uHerTv, uTvVP, uHerT, at), 1.0 - onScreen);
   lamp *= lampShade(uJoLamp, uJoLampVP, uJoL, at);
   tv *= mix(1.0, tvShade(uJoTv, uJoTvVP, uJoT, at), 1.0 - onScreen);
+  // The fill is cut, the key kept (QUEUE 16, docs/proof/atmosphere/PLAN.md 5). The lamp's bounce goes down with the
+  // distance from it, its straight light never; the TV's bounce too, and with the lamp out the TV is the only light,
+  // so its bounce stays near the set and paints the room in the programme's colours. gStraight: from worldAt.
+  float lampOn = clamp(uLampLevel, 0.0, 1.0);
+  float bLamp = mix(1.0, uCut.x, smoothstep(uCutD.x, uCutD.y, distance(at, uLampAt)));
+  lamp *= gStraight.x + (1.0 - gStraight.x) * bLamp;
+  float bTv = mix(uCut.y, uCut.z, smoothstep(uCutD.z, uCutD.w, distance(at, uTvAt)));
+  tv *= mix(1.0, gStraight.y + (1.0 - gStraight.y) * bTv, 1.0 - onScreen);
+  rest *= uCut.w;
   vec3 c = lamp + tv + rest;
   c *= footShade(uFoot0, at, 0.085) * footShade(uFoot1, at, 0.085) * footShade(uUnder, at, 0.27);
   c *= footShade(uJoFoot0, at, 0.1) * footShade(uJoFoot1, at, 0.1) * footShade(uJoUnder, at, 0.3);
@@ -308,6 +320,24 @@ void main() {
   o = vec4(c, 1.0);
 }`;
 
+// The scare's one-frame tear (scare3d.js `SCARE_CLIP`), in whichever pass is last to the screen: `uTear` kind 1 a
+// scanline offset (bands of the picture pushed across), 2 the colours split, 3 a hard pop of light; how much; seed.
+const TEAR = `uniform vec4 uTear;
+float tearHash(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+vec2 tearUv(vec2 uv) {
+  if (uTear.x < 0.5 || uTear.x > 1.5) return uv;
+  float band = floor(uv.y * (12.0 + 18.0 * fract(uTear.z * 0.618)));
+  float h = tearHash(vec2(band, uTear.z));
+  return vec2(uv.x + (h - 0.5) * 0.16 * uTear.y * step(0.4, h), uv.y);
+}
+vec3 tearPop(vec3 c) {
+  return uTear.x > 2.5 ? min(c * (1.0 + 0.9 * uTear.y) + 0.08 * uTear.y, vec3(1.0)) : c;
+}`;
+
 // The room out of focus (the scare at the glass: `defocus`): the finished picture, and a copy of it blurred at half
 // size, mixed. It was a CSS blur on this canvas; the compositor worked that out anew every frame, the room under it
 // being a new picture every frame, and frames ran to 33 ms.
@@ -317,8 +347,15 @@ in vec2 vUv;
 out vec4 o;
 uniform sampler2D uSharp, uSoft;
 uniform float uMix;
+${TEAR}
 void main() {
-  o = vec4(mix(texture(uSharp, vUv).rgb, texture(uSoft, vUv).rgb, uMix), 1.0);
+  vec2 uv = tearUv(vUv);
+  vec3 c = mix(texture(uSharp, uv).rgb, texture(uSoft, uv).rgb, uMix);
+  if (uTear.x > 1.5 && uTear.x < 2.5) {
+    vec2 s = vec2(0.014 * uTear.y, 0.0);
+    c = vec3(mix(texture(uSharp, uv + s).r, texture(uSoft, uv + s).r, uMix), c.g, mix(texture(uSharp, uv - s).b, texture(uSoft, uv - s).b, uMix));
+  }
+  o = vec4(tearPop(c), 1.0);
 }`;
 
 // The last pass: a gentle loss of focus toward the edges, the glow of what is bright, exposure, one filmic curve
@@ -330,6 +367,10 @@ out vec4 o;
 uniform sampler2D uScene, uSoft, uBloom;
 uniform float uExposure, uEnc, uTime, uFade, uCool, uAspect;
 uniform vec2 uFocus, uGrain;
+uniform vec4 uFin;       // the finish (scripts/proof/finish.py): mid power, toe from, toe to, corners (< 0: as before)
+uniform vec4 uFin2;      // the darks' cool pull with the lamp on, out; how much of their own hue they keep, on, out
+uniform vec2 uFin3;      // grain, how far out the lamp is
+${TEAR}
 vec3 lin(vec3 t) { return uEnc > 0.5 ? t * t * 8.0 : t; }
 // The curve: AgX (the base curve Blender's own view uses, in Benjamin Wrensch's compact form). It keeps the
 // shadows open and lets what is bright roll off to a pale tone of its own colour instead of clipping to white.
@@ -354,10 +395,12 @@ float hash(vec2 p) {
   return fract((q.x + q.y) * q.z);
 }
 void main() {
-  vec4 scene = texture(uScene, vUv);
+  vec2 uv = tearUv(vUv);
+  vec4 scene = texture(uScene, uv);
   vec3 sharp = lin(scene.rgb);
-  vec3 soft = lin(texture(uSoft, vUv).rgb);
-  vec3 bloom = lin(texture(uBloom, vUv).rgb);
+  if (uTear.x > 1.5 && uTear.x < 2.5) sharp = vec3(lin(texture(uScene, uv + vec2(0.014 * uTear.y, 0.0)).rgb).r, sharp.g, lin(texture(uScene, uv - vec2(0.014 * uTear.y, 0.0)).rgb).b);
+  vec3 soft = lin(texture(uSoft, uv).rgb);
+  vec3 bloom = lin(texture(uBloom, uv).rgb);
   vec2 at = vec2(vUv.x, 1.0 - vUv.y);
   vec2 away = (at - uFocus) * vec2(uAspect, 1.0);
   float edge = smoothstep(0.42, 1.05, length(away));
@@ -373,13 +416,31 @@ void main() {
   float grey = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = mix(c, mix(vec3(grey), c, 0.9) * vec3(0.93, 0.99, 1.09), uCool);
   c = filmic(c);
-  c *= 1.0 - 0.2 * smoothstep(0.6, 1.25, length((at - 0.5) * vec2(uAspect, 1.0)));
+  if (uFin.w < 0.0) {
+    c *= 1.0 - 0.2 * smoothstep(0.6, 1.25, length((at - 0.5) * vec2(uAspect, 1.0)));
+  } else {
+    // The finish, as scripts/proof/finish.py steps 2 to 5 (its step 1, the key fall-off, is done with light now,
+    // in the room's pass): depth in the middle, the toe (true black), the darks a little cool (with the lamp out
+    // they keep the TV's colour), the corners.
+    const vec3 LW = vec3(0.2126, 0.7152, 0.0722);
+    float l = dot(c, LW);
+    float deep = 0.5 * pow(max(l, 0.0) / 0.5, uFin.x);
+    float l2 = mix(deep, l, smoothstep(0.25, 0.75, l));
+    float l3 = l2 * smoothstep(uFin.y, uFin.z, l2);
+    c *= l3 / max(l, 1e-6);
+    float s = (1.0 - smoothstep(0.04, 0.35, l3)) * smoothstep(uFin.y, 0.03, l3) * mix(uFin2.x, uFin2.y, uFin3.y);
+    vec3 cool = vec3(0.78, 0.95, 1.30) / dot(vec3(0.78, 0.95, 1.30), LW);
+    vec3 keepHue = c * (cool / max(dot(c * cool, LW) / max(l3, 1e-6), 1e-6));
+    c = mix(c, mix(l3 * cool, keepHue, mix(uFin2.z, uFin2.w, uFin3.y)), s);
+    c *= 1.0 - uFin.w * smoothstep(0.5, 1.3, length((at - 0.5) * vec2(uAspect, 1.0)));
+  }
   // (What is outside under the open sky, at the foot of the frame, is held down: the room is the picture.)
   // One grain over everything, room and people alike: clumps a pixel and a half across with a finer one in them,
   // strongest in the middle tones, as film's is.
   float n = (hash(floor(gl_FragCoord.xy / 1.6) + uGrain) + hash(gl_FragCoord.xy + uGrain.yx) - 1.0) * 0.5;
-  c += n * (0.05 * (1.0 - 0.6 * dot(c, vec3(0.333))) + 1.0 / 255.0);
-  o = vec4(c * uFade, 1.0);
+  // (true black stays black under the finish)
+  c += n * (uFin3.x * (1.0 - 0.6 * dot(c, vec3(0.333))) + 1.0 / 255.0) * (uFin.w < 0.0 ? 1.0 : step(1e-5, max(c.r, max(c.g, c.b))));
+  o = vec4(tearPop(c) * uFade, 1.0);
 }`;
 
 function program(vs, fs) {
@@ -569,9 +630,35 @@ const EXPOSURE = Number(params.get('exposure')) || 2.1;
 const LAMP = Number(params.get('lamp')) || 1.0;
 /** How far the eyes open when the lamp goes. */
 const DARK_GAIN = 1.6;
+// The night's light (QUEUE 16, docs/proof/atmosphere/PLAN.md 3 and 5; mock 3, accepted): the fill cut and the film
+// finish. ?finish=0 shows the room as it was before. k: the lamp's bounce far from it, the TV's bounce near the set,
+// far from it, the rest group (window, hall, world). d: metres, the lamp's cut from and to, the TV's from and to.
+// The house getting worse can move them (CUT is not frozen).
+const FINISH_ON = params.get('finish') !== '0';
+// (The TV's bounce is the same with the lamp on or out: its light does not care about the lamp. Switching the lamp
+// off never brightens anything: scripts/proof/29-atmos-lampcheck.py.) ?cut=a,b,c,d and ?cutd=... try other numbers.
+const numbersOf = (name, n) => {
+  const v = (params.get(name) ?? '').split(',').map(Number);
+  return v.length === n && v.every(Number.isFinite) ? v : null;
+};
+const CUT = FINISH_ON
+  ? { k: numbersOf('cut', 4) ?? [0.22, 0.55, 0.25, 0.12], d: numbersOf('cutd', 4) ?? [1.0, 3.2, 0.6, 2.2], figTv: 0.45 }
+  : { k: [1, 1, 1, 1], d: [0.9, 2.4, 0.9, 2.6], figTv: 1 };
+// finish.py's steps 2 to 6 in the post pass: mid power, toe from and to, cool pull with the lamp on and out, hue kept
+// on and out, the corners, grain.
+const FINISH = FINISH_ON
+  ? { mid: 1.5, toe: [0.014, 0.075], cool: [0.8, 0.4], keep: [0.4, 0.9], vig: 0.3, grain: 0.06, lift: Number(params.get('eyelift') ?? 0) }
+  : { mid: 1, toe: [0, 0], cool: [0, 0], keep: [0, 0], vig: -1, grain: 0.05, lift: 1 };
+// The eyes open for the dark, but under the finish only this much (0: not at all): the lamp going out must leave the
+// room darker, not lift it past where it was (Tim, piece 1).
+const EYES_DARK = 1 + (DARK_GAIN - 1) * FINISH.lift;
+// (her and Jo are lit by the measured bounce, worked out once at the start: the same cut on it)
+Live.BOUNCE_CUT = [CUT.k[0], CUT.figTv];
 const sound = new Sound(manifest.audio);
 // The television's programme (tv.js): its picture, its light on the room, its sound. It runs on its own clock.
 const telly = new Television();
+// The house gets worse as a run goes on (house.js): the set's static, the lamp's brownout, a channel change.
+const house = new House(sound, telly);
 sound.television = telly;
 // Jo's meter (meter.js): the whole game's resident card, over the pads. It reads Jo; it changes nothing.
 const meter = new JoMeter($('jo-meter'));
@@ -643,6 +730,8 @@ function joSees() {
 /** Start over: back to Prepare (through black). She keeps her spot. */
 function startOver() {
   if (S.again >= 0) return;
+  // (her voice, said before: Jo does not hear it after the start over)
+  clearTimeout(voiceTimer);
   S.again = S.time;
   S.againTo = 'prepare';
   S.fadeTo = 0;
@@ -708,6 +797,7 @@ function countStep() {
   }
 }
 function reset(to = 'prepare') {
+  house.reset();
   S.lampOn = true;
   S.lampLevel = 1;
   S.lampAt = -10;
@@ -776,8 +866,9 @@ function toggleJo(to = !joWanted) {
 }
 // The Scare pad: her face at the glass, screaming (scare.js). It is for whoever is watching: nobody in the room
 // reacts to it, and nothing in the room changes.
-const scare = new JumpScare({ base: 'assets/scare/', muted: () => sound.muted, play: (hit) => sound.scare(undefined, hit), still: () => matchMedia('(prefers-reduced-motion: reduce)').matches && !params.has('motion'), her: () => ({ live: FILM_GHOST ? null : live, front, sound, set: SET, jo: man?.ready ? man : null, shown: S.ghost, again: S.again >= 0, lamp: scareLamp, tv: tvHiccup, boxes, defocus: (px) => (S.defocus = px) }) });
+const scare = new JumpScare({ base: 'assets/scare/', muted: () => sound.muted, play: (hit) => sound.scare(undefined, hit), still: () => matchMedia('(prefers-reduced-motion: reduce)').matches && !params.has('motion'), her: () => ({ live: FILM_GHOST ? null : live, front, sound, set: SET, jo: man?.ready ? man : null, shown: S.ghost, again: S.again >= 0, lamp: scareLamp, tv: tvHiccup, boxes, defocus: (px) => (S.defocus = px), tear: (v) => (S.tear = v), hide: () => showGhost(false) }) });
 let scareLit = false;
+let scareHiding = false;
 let scareHeld = false;
 /**
  * The scare at the glass puts the lamp out and gives it back (scare3d.js): `v` 0..1, how far it is out on top of
@@ -796,7 +887,21 @@ let scareDue = null;
  * frames and then on where it would have been, with one frame slipped; 'drop', one frame held. Its sound goes on.
  */
 let tvGlitch = null;
+let tvFrozen = false;
 function tvHiccup(kind) {
+  // ('freeze': the picture stopped where it is until 'free': the scare at the glass, while she is gone)
+  if (kind === 'freeze') {
+    if (telly.held === null && !tvGlitch) {
+      telly.hold(telly.time);
+      tvFrozen = true;
+    }
+    return;
+  }
+  if (kind === 'free') {
+    if (tvFrozen) telly.release();
+    tvFrozen = false;
+    return;
+  }
   if (tvGlitch || telly.held !== null) return;
   tvGlitch = { t0: telly.t0, frames: kind === 'drop' ? 1 : 2, slip: kind === 'drop' ? 0 : 0.15 + Math.random() * 0.5 };
   telly.hold(telly.time);
@@ -886,7 +991,7 @@ function jumpScare() {
 }
 /** She, out before the room: once a frame, after the room is drawn. */
 function drawFront() {
-  if (front && live) front.frame(live, { view: view(), show: FILM_GHOST ? 0 : Math.max(S.ghostOpacity, scare.shows), exposure: EXPOSURE * S.exposure, cool: S.cool * 0.5 * (1 - S.lampLevel), fade: S.fade, time: S.time });
+  if (front && live) front.frame(live, { view: view(), show: FILM_GHOST || scare.hiding ? 0 : Math.max(S.ghostOpacity, scare.shows), exposure: EXPOSURE * S.exposure, cool: S.cool * 0.5 * (1 - S.lampLevel), fade: S.fade, time: S.time });
 }
 /**
  * A click or a tap: on the floor, she goes there. Below where the floor ends, she comes out toward the camera, all
@@ -918,7 +1023,30 @@ function sayTheWayOut() {
     caption(touch ? 'She is at the glass. Scare. A tap on the room sends her back in.' : 'She is at the glass. Scare (3). The up arrow or a click on the room sends her back in.');
   }
 }
-const ACTIONS = { 'pad-lamp': () => cutLamp(S.lampOn), 'pad-ghost': () => showGhost(!S.ghost), 'pad-scare': jumpScare, 'pad-again': startOver, 'pad-sound': toggleSound };
+// The Voice pad: her voice (sound.js `whisper`: a whisper, a hum, a breath; never the same twice running; as near
+// and as far across as she is). In a run Jo hears it once it has been said (jo.js `hearVoice`), if he is there and
+// not frightened already; in Prepare nobody reacts. (docs/proof/voice/PLAN.md)
+let voiceTimer = 0;
+let voiceLit = 0;
+function speak() {
+  const at = live?.at;
+  const glass = !!live?.outside;
+  const p = at ? [at.x, 1.5, at.z] : null;
+  const said = sound.whisper(p ? { pan: live.onScreen(p, view())[0] * 2 - 1, metres: live.depthOf(p), glass } : {});
+  // (lit while she speaks, as Scare is while her face shows)
+  clearTimeout(voiceLit);
+  $('pad-voice').classList.add('is-on');
+  voiceLit = setTimeout(() => $('pad-voice').classList.remove('is-on'), said.seconds * 1000);
+  caption(said.line ? `She whispers: ${said.line}` : 'She whispers.');
+  clearTimeout(voiceTimer);
+  if (S.phase !== 'run' || !p || !man?.ready || man.gone || man.fright) return;
+  const from = { x: at.x, y: 1.45, z: glass ? Math.max(at.z, 4.8) : at.z };
+  voiceTimer = setTimeout(() => {
+    voiceTimer = 0;
+    if (S.phase === 'run' && man?.ready && !man.gone && !man.fright) man.hearVoice(from);
+  }, (said.seconds + 0.25) * 1000);
+}
+const ACTIONS = { 'pad-lamp': () => cutLamp(S.lampOn), 'pad-ghost': () => showGhost(!S.ghost), 'pad-scare': jumpScare, 'pad-voice': speak, 'pad-again': startOver, 'pad-sound': toggleSound };
 function press(id, byKey) {
   const pad = $(id);
   if (byKey) {
@@ -926,7 +1054,8 @@ function press(id, byKey) {
     void pad.offsetWidth;
     pad.classList.add('is-hit');
   }
-  if (id !== 'pad-sound' || sound.muted) sound.play('press', { gain: 0.3 });
+  // (no pad's click in a scare: Scare itself never clicks, and nothing does while one runs)
+  if ((id !== 'pad-sound' || sound.muted) && id !== 'pad-scare' && !scare.showing) sound.play('press', { gain: 0.3 });
   ACTIONS[id]();
 }
 for (const id of Object.keys(ACTIONS)) $(id).addEventListener('click', () => press(id, false));
@@ -1021,7 +1150,7 @@ function begin() {
   caption('Jo is on the couch with the television on. She is yours to walk.');
 }
 $('begin').addEventListener('click', begin);
-/** The card that starts it, once everything is loaded: the way in, and whether it will make a noise. */
+/** The card that starts it, once everything is loaded: the way in. */
 function door() {
   $('begin-go').textContent = 'Begin';
 }
@@ -1149,9 +1278,12 @@ function step(dt) {
   if (since > 0.6 && !S.lampOn) S.lampLevel = 0;
   // (the scare at the glass has it out: `scareLamp`)
   if (S.scareDark > 0) S.lampLevel *= 1 - S.scareDark;
+  // (the house: its lamp browns out once, and stays a little dimmer: house.js)
+  house.step(dt, { run: S.phase === 'run', level: man?.ready && !man.gone ? meter.mood().level : 0, scaring: !!scare.at || scare.showing, fright: meter.activity === 'startled', lampOn: S.lampOn });
+  S.lampLevel *= house.brown;
   // The eyes: they open slowly for the dark (after a beat of seeing nothing much), and close fast for the light.
   // (not for the scare's: there is no time for the eyes to open, and the room is to go dark)
-  const want = S.lampOn ? 1 : DARK_GAIN;
+  const want = S.lampOn ? 1 : EYES_DARK;
   const lag = want > S.exposure ? (since < 0.25 ? 1e9 : 0.85) : 0.22;
   S.exposure += (want - S.exposure) * (1 - Math.exp(-dt / lag));
   // The film: a run of shots, a second or four long, each with its own brightness; within a shot it shimmers.
@@ -1179,6 +1311,20 @@ function step(dt) {
     live.shown = S.ghostOpacity > 0.5 && !FILM_GHOST;
     // (the screams are heard as where she is: in the room, or out before it: sound.js `aired`)
     sound.outside = !!live.outside;
+    // The house goes quiet as she comes near (QUEUE 16, sound.js `setNear`): near the camera (1 at the room's open
+    // side and past it, 0 from 2.2 m back) or near Jo (1 within 0.9 m, 0 past 2.6 m); shown or not.
+    {
+      const ss = (a, b, x) => {
+        const u = Math.max(0, Math.min(1, (x - a) / (b - a)));
+        return u * u * (3 - 2 * u);
+      };
+      const head = live.joAt;
+      const toJo = head ? 1 - ss(0.9, 2.6, Math.hypot(live.at.x - head[0], live.at.z - head[2])) : 0;
+      S.near = Math.max(ss(-2.2, 0, live.out), toJo);
+      sound.setNear(S.near, dt);
+    }
+    // (Jo's lines dry when his head is near the camera, else with the room in them: sound.js `aired`)
+    sound.joNear = !!man?.ready && !man.gone && !!man.head && live.depthOf(man.head) < Sound.NEAR[0];
     // (the scare's ambient pre-tells: only in a run)
     scare.ambient(dt, S.phase === 'run');
     live.step(dt);
@@ -1232,6 +1378,12 @@ function step(dt) {
   // (A spring, a little under-damped: the nudge goes out and comes back once.)
   S.nudgeV += (-S.nudge * 60 - S.nudgeV * 11) * dt;
   S.nudge += S.nudgeV * dt;
+  // Jo's fear, slowly (4 s coming, 8 s going): the camera pushes in with it (view()). Calm is nothing.
+  {
+    const lv = S.fearHold ?? (man?.ready && !man.gone ? meter.mood().level : 0);
+    const want = Math.max(0, Math.min(1, (lv - 0.3) / 0.7));
+    S.fear = (S.fear ?? 0) + (want - (S.fear ?? 0)) * (1 - Math.exp(-dt / (want > (S.fear ?? 0) ? 4 : 8)));
+  }
   // Start over: down to black, everything back, up again.
   S.fade += (S.fadeTo - S.fade) * (1 - Math.exp(-dt / 0.09));
   countStep();
@@ -1279,16 +1431,35 @@ function around(seq, pos, loop) {
 function view() {
   const t = S.time;
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches && !params.has('motion');
-  // The camera drifts: a few centimetres of sway, turned into parallax by the depth pass. Never still, never fast.
+  // The camera is held by hand: a few centimetres of sway, turned into parallax by the depth pass, never still, never
+  // fast. Smoothed noise in two octaves (a slow drift, and a quicker unsteadiness), and a breath (QUEUE 16, PLAN.md 4):
+  // a slow sine reads as a screensaver. With Jo's fear it pushes in toward him, slowly (S.fear, step()).
   const k = still || params.get('drift') === '0' ? 0 : 1;
-  const ax = (0.0042 * Math.sin(t * 0.13) + 0.0018 * Math.sin(t * 0.057 + 1.3)) * k + S.nudge * 0.035;
-  const ay = (0.002 * Math.sin(t * 0.091 + 2.1)) * k + S.nudge * 0.012;
+  const breath = Math.sin(t * 2 * Math.PI * 0.22 + 0.4 * handNoise(t * 0.22, 7)) * (1 + 0.025 * handNoise(t * 0.22, 8));
+  const ax = (0.0042 * handNoise(t * 0.07, 1) + 0.0016 * handNoise(t * 0.31, 2)) * k + S.nudge * 0.035;
+  const ay = (0.002 * handNoise(t * 0.07, 3) + 0.0008 * handNoise(t * 0.31, 4) + 0.0005 * breath) * k + S.nudge * 0.012;
+  const fear = (S.fear ?? 0) * k;
   const range = (manifest.depth.far - manifest.depth.near) * manifest.pxPerMetre;
   // (A little inside the rendered frame all round: room for the drift, and the frame's last centimetres, which
   // are the upper floor above and the ground below, stay out of the picture.)
-  const zoom = 1.042 + 0.004 * Math.sin(t * 0.07) * k + S.nudge * 0.09;
+  const zoom = 1.042 + (0.004 * handNoise(t * 0.05, 5) + 0.0012 * breath) * k + 0.06 * fear + S.nudge * 0.09;
   const pivot = (manifest.joDepth - manifest.depth.near) / (manifest.depth.far - manifest.depth.near);
-  return { shear: [(ax * range) / FW, (ay * range) / FH], pan: [0.0015 * Math.sin(t * 0.05) * k, -0.002 + 0.0008 * Math.sin(t * 0.043 + 1) * k], zoom, pivot, range };
+  // (the push-in eases the frame's middle about 30 % of the way toward Jo on the sofa)
+  const pan = [0.0015 * handNoise(t * 0.05, 6) * k + 0.3 * fear * (JO_FRAME[0] - 0.5) * (1 - 1 / zoom), -0.002 + 0.0008 * handNoise(t * 0.043, 9) * k + 0.3 * fear * (JO_FRAME[1] - 0.5) * (1 - 1 / zoom)];
+  return { shear: [(ax * range) / FW, (ay * range) / FH], pan, zoom, pivot, range };
+}
+/** Where Jo sits in the frame (0..1 across, down): the push-in eases toward it. */
+const JO_FRAME = [0.4, 0.5];
+/** Smoothed value noise, -1..1, one octave: `seed` picks the run. Pure: view() is asked for more than once a frame. */
+function handNoise(x, seed) {
+  const h = (i) => {
+    const s = Math.sin(i * 127.1 + seed * 311.7) * 43758.5453;
+    return (s - Math.floor(s)) * 2 - 1;
+  };
+  const i = Math.floor(x);
+  const f = x - i;
+  const u = f * f * f * (f * (f * 6 - 15) + 10);
+  return h(i) + (h(i + 1) - h(i)) * u;
 }
 const where = {};
 const depth01 = (metres) => (metres - manifest.depth.near) / (manifest.depth.far - manifest.depth.near);
@@ -1348,7 +1519,7 @@ function draw() {
 
   // What she is lit by at this moment: each of the room's pictures has a weight, and her light has the same.
   // (`scare.shows`: hidden, she is drawn all the same for as long as the scare as her runs)
-  const showHer = FILM_GHOST || !live ? 0 : Math.max(S.ghostOpacity, scare.shows);
+  const showHer = FILM_GHOST || !live || scare.hiding ? 0 : Math.max(S.ghostOpacity, scare.shows);
   // (Her light from the television was measured under the scene's own bluish one: TV_MEASURED.)
   const herLight = live ? { lamp: lampTint, tv: tvL.map((c, ch) => c / TV_MEASURED[ch]), rest: 1 } : null;
   // Jo, when he is the live figure: the frame of his film he is at, as bones.
@@ -1393,10 +1564,15 @@ function draw() {
   gl.uniform4f(pr.u.uSub, 0, 0, 1, 1);
   gl.uniform3f(pr.u.uPatch, 1, 1, 0);
   gl.uniform1f(pr.u.uRestW, kRoom('room_rest'));
+  gl.uniform4fv(pr.u.uCut, CUT.k);
+  gl.uniform4fv(pr.u.uCutD, CUT.d);
   const xs = manifest.tv.map((c) => c[0]);
   const ys = manifest.tv.map((c) => c[1]);
   gl.uniform4f(pr.u.uTvRect, Math.min(...xs) / FW, Math.min(...ys) / FH, (Math.max(...xs) - Math.min(...xs)) / FW, (Math.max(...ys) - Math.min(...ys)) / FH);
-  gl.uniform1f(pr.u.uRoll, S.roll >= 1 ? 0 : S.roll);
+  // (a number, always: a tv.js kept from before, without `roll`, gave undefined here, NaN on the glass, and the
+  // programme smeared into vertical bars: Tim, 2026-12-10)
+  const rollNow = S.roll >= 1 || S.roll <= 0 ? telly.roll : S.roll;
+  gl.uniform1f(pr.u.uRoll, Number.isFinite(rollNow) ? rollNow : 0);
   gl.uniform1f(pr.u.uLampLevel, S.lampLevel);
   gl.uniform4fv(pr.u.uJoAt0, js0.at);
   gl.uniform4fv(pr.u.uJoRect0, js0.rect);
@@ -1558,6 +1734,12 @@ function draw() {
   // (Focus is on the couch and the set: the middle of the room, a little left.)
   gl.uniform2f(pr.u.uFocus, 0.44, 0.52);
   gl.uniform2f(pr.u.uGrain, Math.floor(S.time * 24) * 17.0, Math.floor(S.time * 24) * 29.0);
+  gl.uniform4f(pr.u.uFin, FINISH.mid, FINISH.toe[0], FINISH.toe[1], FINISH.vig);
+  gl.uniform4f(pr.u.uFin2, FINISH.cool[0], FINISH.cool[1], FINISH.keep[0], FINISH.keep[1]);
+  gl.uniform2f(pr.u.uFin3, FINISH.grain, Math.min(1, Math.max(0, 1 - S.lampLevel)));
+  // (the scare's tear, in this pass when it is the last to the screen, else in the mix below)
+  const tear = S.tear ?? null;
+  gl.uniform4f(pr.u.uTear, defocus ? 0 : tear?.[0] ?? 0, tear?.[1] ?? 0, tear?.[2] ?? 0, 0);
   drawQuad();
   if (!defocus) return;
   // 6. the room out of focus: the finished picture blurred twice at half size, across and down (the kernel above is
@@ -1577,6 +1759,7 @@ function draw() {
   bind(pr, 'uSharp', 0, targets.post.t);
   bind(pr, 'uSoft', 1, targets.defB.t);
   gl.uniform1f(pr.u.uMix, Math.min(1, defocus / 2));
+  gl.uniform4f(pr.u.uTear, tear?.[0] ?? 0, tear?.[1] ?? 0, tear?.[2] ?? 0, 0);
   drawQuad();
 }
 
@@ -1604,6 +1787,8 @@ function tick(now) {
   placeSpot();
   // (the Scare pad is lit for as long as her face is on the screen)
   if (scare.showing !== scareLit) $('pad-scare').classList.toggle('is-on', (scareLit = scare.showing));
+  // (while she is gone at the glass the pad says what a second tap does: she comes now)
+  if (scare.hiding !== scareHiding) $('pad-scare').querySelector('.pad-name').textContent = (scareHiding = scare.hiding) ? 'Now' : 'Scare';
   // (held at the glass, the Scare pad is a pad that is down: the next press lets her go)
   if (scare.held !== scareHeld) (scareHeld = scare.held) ? $('pad-scare').setAttribute('aria-pressed', 'true') : $('pad-scare').removeAttribute('aria-pressed');
   requestAnimationFrame(tick);
@@ -1626,6 +1811,9 @@ async function main() {
   man = new Man(gl, live, {
     sound: (name, gain, delay = 0) => sound.play(name, { gain, delay }),
     caption,
+    // (her voice: he mutes the television, and how frightened he is, as the meter has it)
+    tv: (on) => sound.hushTv(on),
+    distress: () => meter.distress,
     lamp: (on) => cutLamp(!on, 'jo'),
     flinch: () => {
       S.nudgeV += 0.055;
@@ -1754,6 +1942,25 @@ window.__proof = {
   press: (id) => press(id, true),
   /** Jo's meter (meter.js): his three numbers, what he is doing, and what the card shows. */
   meter: () => meter.read(),
+  /** Holds Jo's fear level for the camera's push-in (0..1; null lets it go back to the meter's): for the checks. */
+  fear: (level) => (S.fearHold = level),
+  /** The house (house.js): holds its dread at `x` (null lets it go), fires an event now (`fire`), or reads it. */
+  house: () => house.state(),
+  dread: (x) => (house.held = x),
+  fire: (name) => house.fire(name),
+  /** The Voice pad: what she said (the sound's log), Jo's ladder, the television. For scripts/proof/28-voice-check.mjs. */
+  voice: () => ({
+    ready: Object.keys(sound.buffers).filter((k) => k.startsWith('her_') && k.endsWith('_room')).length >= 15,
+    said: sound.log.filter((l) => l.call === 'whisper'),
+    tv: sound.log.filter((l) => l.call === 'hushTv'),
+    hushed: !!sound.tvHushed,
+    lines: sound.log.filter((l) => l.call === 'play' && /^jo_(hello|mara|whos|laugh|okay|breath|no|house|stop|bolt)/.test(l.name ?? '')).map((l) => ({ name: l.name, take: l.take, t: l.t })),
+    ladder: man?.heardVoice ?? [],
+    step: man?.voiceStep ?? 0,
+    n: man?.voiceN ?? 0,
+    lit: $('pad-voice').classList.contains('is-on'),
+    ctx: sound.ctx ? { now: sound.ctx.currentTime, state: sound.ctx.state } : null,
+  }),
   /** True while the jump scare's face is on the screen. */
   scaring: () => scare.showing,
   /** The room out of focus, as the scare at the glass asks for it (CSS pixels of blur; drawn in the last pass): with a value, set. */
@@ -1795,7 +2002,7 @@ window.__proof = {
     if (to.lamp !== undefined) {
       S.lampOn = !!to.lamp;
       S.lampLevel = to.lamp ? 1 : 0;
-      S.exposure = to.lamp ? 1 : DARK_GAIN;
+      S.exposure = to.lamp ? 1 : EYES_DARK;
       S.lampAt = -10;
     }
     if (to.ghost !== undefined) {
