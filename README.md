@@ -1,4 +1,4 @@
-# Scaryyy
+# scaryyy
 
 A small browser horror game. You sit in a house at night; something moves through it, live, and
 you never know where it will be.

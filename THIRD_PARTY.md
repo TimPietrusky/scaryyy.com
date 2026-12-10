@@ -1,6 +1,6 @@
 # Third-party notices
 
-Scaryyy ships with, or was made with, the following.
+scaryyy ships with, or was made with, the following.
 
 ## Shipped in `site/`
 
