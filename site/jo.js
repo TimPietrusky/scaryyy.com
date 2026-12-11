@@ -127,14 +127,17 @@ export class Man {
   async load() {
     const gl = this.gl;
     const live = this.live;
-    // (the rebuilt Jo of scripts/proof/26-jo-rebuild.py, jo-next.js; `?jobody=old` for step 11's, jo.js, to compare;
-    // Man.ASSET overrides both)
+    // (Meshy Jo v5 on the game's skeleton, jo-meshy.js: scripts/proof/35-jo-meshy-pack.mjs. `?jobody=next` for the
+    // rebuilt Jo of scripts/proof/26-jo-rebuild.py, jo-next.js, `?jobody=old` for step 11's, jo.js, to compare;
+    // Man.ASSET overrides all three)
     const asked = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('jobody') : null;
-    const { JO, JO_DATA } = await import(Man.ASSET ?? (asked === 'old' ? './assets/live/jo.js' : './assets/live/jo-next.js'));
+    const { JO, JO_DATA } = await import(Man.ASSET ?? (asked === 'old' ? './assets/live/jo.js' : asked === 'next' ? './assets/live/jo-next.js' : './assets/live/jo-meshy.js'));
     const D = unpack(JO_DATA, JO.arrays);
     this.meta = JO;
     this.D = D;
-    await Promise.all([live.picture('jo_colour', 'jo_colour.webp', true), live.picture('jo_normal', 'jo_normal.webp', true), live.picture('jo_face', 'jo_face.webp', true), JO.hairMap ? live.picture('jo_hair', 'jo_hair.webp', true) : null]);
+    // (a Jo with `maps` is one piece in one picture of its own, and no picture of its folds: Meshy's)
+    const own = JO.maps ?? null;
+    await Promise.all(own ? [live.picture('jo_own_colour', own.colour, true)] : [live.picture('jo_colour', 'jo_colour.webp', true), live.picture('jo_normal', 'jo_normal.webp', true), live.picture('jo_face', 'jo_face.webp', true), JO.hairMap ? live.picture('jo_hair', 'jo_hair.webp', true) : null]);
     const flat = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, flat);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB8, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array([128, 128, 255]));
@@ -159,6 +162,7 @@ export class Man {
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, index, gl.STATIC_DRAW);
       const body = name === 'jo_body';
+      if (own) return { vao, count: index.length, type: index instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, colour: live.pictures.jo_own_colour, normal: flat, bump: 0, hairMap: null };
       return { vao, count: index.length, type: index instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, colour: body ? live.pictures.jo_colour : live.pictures.jo_face, normal: body ? live.pictures.jo_normal : flat, bump: body ? 1 : 0, hairMap: !body && JO.hairMap ? live.pictures.jo_hair : null };
     });
     // his hair's tufts: all on his head's bone
@@ -1093,7 +1097,7 @@ export class Man {
     const haste = W.haste ?? HASTE[Math.min(this.anger, HASTE.length - 1)];
     // (a rebuilt Jo walks at his walk's own pace times the same haste, and runs from her at his run's)
     const run = W.haste && this.clips.run;
-    const top = run ? this.clips.run.speed * Man.RUN_PACE : this.clips.run ? Math.min(c.speed * haste * Man.WALK_PACE, c.speed * Man.WALK_MOST) : c.speed * haste;
+    const top = run ? this.clips.run.speed * (this.meta.runPace ?? Man.RUN_PACE) : this.clips.run ? Math.min(c.speed * haste * Man.WALK_PACE, c.speed * Man.WALK_MOST) : c.speed * haste;
     let [tx, tz] = W.way[0];
     let dx = tx - this.root.x;
     let dz = tz - this.root.z;
@@ -1190,7 +1194,9 @@ export class Man {
     const rootPos = [this.root.x, this.root.y, this.root.z];
     let s;
     let down = [true, true];
-    const stand = () => this.sample('rise', 1e9);
+    // (standing: his idle, where his asset has one (Meshy's, jo-meshy.js), going on all the time; or the end of getting up)
+    this.idleT = (this.idleT ?? 0) + dt;
+    const stand = () => this.standPose();
     switch (this.state) {
       case 'sit':
       case 'wonder':
@@ -1261,6 +1267,8 @@ export class Man {
         s.move = this.standMove();
         break;
     }
+    // (which clip this is, for the checks: `playing`)
+    this.playing = this.state === 'walk' ? (this.running > 0.5 ? 'run' : (this.walk?.speed ?? 0) < 0.2 ? 'idle' : 'walk') : { sit: 'sit', wonder: 'sit', heard: this.alarm?.way === 'shrink' ? 'recoil' : 'sit', recoil: 'recoil', rise: 'rise', sitdown: 'rise', turn: 'turn', kick: 'kick', scared: 'scared', down: 'down' }[this.state] ?? (this.clips.idle ? 'idle' : 'stand');
     // his hips in the room
     const P = this.pelvis;
     let pr = rootRot;
@@ -1292,8 +1300,14 @@ export class Man {
     }
     return { q: s.q, pp: at, pr: rot, down };
   }
+  /** How he stands: his idle at this moment of it, or the last of getting up. */
+  standPose() {
+    // (down, Finish it: laid back from the end of getting up, legs straight, as always; the idle bends a knee)
+    return this.clips.idle && this.state !== 'down' ? this.sample('idle', this.idleT ?? 0, true) : this.sample('rise', 1e9);
+  }
   /** How his hips are moved when he stands (in their rest's axes): over his feet. */
   standMove() {
+    if (this.clips.idle && this.state !== 'down') return this.standPose().move;
     if (!this.standAt) {
       const c = this.clips.rise;
       const e = this.sample('rise', 1e9);
@@ -1340,7 +1354,7 @@ export class Man {
     }
     const slow = 1 - smooth(W.speed, 0.0, 0.45);
     if (slow > 0.001) {
-      const st = this.sample('rise', 1e9);
+      const st = this.standPose();
       for (let i = 0; i < s.q.length; i += 4) s.q.set(qmix([s.q[i], s.q[i + 1], s.q[i + 2], s.q[i + 3]], [st.q[i], st.q[i + 1], st.q[i + 2], st.q[i + 3]], slow), i);
       s.move = mix3(s.move, this.standMove(), slow);
       if (slow > 0.6) down = [true, true];
@@ -1457,8 +1471,10 @@ export class Man {
       this.turnAt(leg.thigh, qaxis(Y, -s * Man.LIE_SPLAY));
       this.turnAt(leg.foot, qaxis(Z, -Man.LIE_FOOT));
       // (the knee a little bent, as a leg lies when it is let go: the calf down on the boards with the heel)
-      this.turnAt(leg.thigh, qaxis(Z, Man.LIE_KNEE));
-      this.turnAt(leg.calf, qaxis(Z, -2 * Man.LIE_KNEE));
+      // (an asset's own `lieKnee`, for legs of other lengths: Meshy Jo's)
+      const knee = this.meta.lieKnee ?? Man.LIE_KNEE;
+      this.turnAt(leg.thigh, qaxis(Z, knee));
+      this.turnAt(leg.calf, qaxis(Z, -2 * knee));
       if (k > 1e-3) {
         const p = this.kickT * (i ? 1.13 : 0.91) + i * 2.1;
         const beat = Math.max(0, Math.sin(p) + 0.45 * Math.sin(p * 2.7 + 1.3) - 0.1);
@@ -1466,7 +1482,7 @@ export class Man {
         this.turnAt(leg.thigh, qaxis(Y, -s * k * Man.KICK_SCRAPE * Math.sin(p * 0.8 + i)));
         this.turnAt(leg.thigh, qaxis(Z, a));
         this.turnAt(leg.calf, qaxis(Z, -2 * a));
-        this.turnAt(leg.foot, qaxis(Z, -k * 0.35 * Math.max(0, Math.sin(p * 1.9))));
+        this.turnAt(leg.foot, qaxis(Z, -k * (this.meta.kickFoot ?? 0.35) * Math.max(0, Math.sin(p * 1.9))));
       }
     });
     // on the boards: each leg turned down (or up) about its hip until its lowest point lies on the floor
@@ -1868,7 +1884,7 @@ Man.TV_TAKES = 0.9;
 Man.ABOUT = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 Man.FOOT_DARK = 0.6;
 // (A rebuilt Jo, with a run: scripts/proof/26-jo-rebuild.py.)
-Man.ASSET = null;       // which of his packed numbers to load (null: ./assets/live/jo-next.js, or jo.js with ?jobody=old)
+Man.ASSET = null;       // which of his packed numbers to load (null: ./assets/live/jo-meshy.js, or jo-next.js with ?jobody=next, jo.js with ?jobody=old)
 Man.WALK_PACE = 1.0;    // his walk's pace against the captured walk's (times HASTE; the capture is a brisk walk, 1.95 m/s)
 Man.WALK_MOST = 0.97;   // and never faster than this share of it: faster than that, a walk is a race
 Man.RUN_PACE = 1.0;     // fleeing, his run's pace against the captured run's
