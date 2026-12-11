@@ -1193,14 +1193,19 @@ export class Scare3D {
     const h = this.her();
     // (at the glass she is gone, "where is she": the beds step down, the television's picture stops where it is,
     // and the pads that may come over her face are measured now, while nothing is to be laid out again)
+    // (Tim, 2026-12-11: the scare plays on top; the beds, the music and the television's sound keep playing:
+    // `Scare3D.KEEP_BEDS`. False brings back the drop-out.)
+    const cut = !Scare3D.KEEP_BEDS;
     if (this.hunt) {
-      if (h.sound?.steps) h.sound.steps(Scare3D.STEPS);
-      else h.sound?.drop?.(true);
+      if (cut) {
+        if (h.sound?.steps) h.sound.steps(Scare3D.STEPS);
+        else h.sound?.drop?.(true);
+      }
       h.tv?.('freeze');
       this.frozen = true;
       this.measureUi();
-    } else h.sound?.drop?.(true);
-    this.dropped = true;
+    } else if (cut) h.sound?.drop?.(true);
+    this.dropped = cut;
     const frame = (now) => {
       if (!this.running || this.held !== null) return;
       const t = (now - this.t0) / 1000;
@@ -1222,7 +1227,7 @@ export class Scare3D {
     if (!this.holding && !(this.clip && this.winding)) return false;
     // (let go in the windup: it is called off, the beds come back)
     if (this.winding) {
-      if (this.held === null) this.her().sound?.drop?.(false, undefined, 0.4);
+      if (this.held === null && this.dropped) this.her().sound?.drop?.(false, undefined, 0.4);
       this.dropped = false;
       this.end();
       return true;
@@ -1548,7 +1553,7 @@ export class Scare3D {
         } else dark = 1;
         h.lamp(dark);
       }
-      if (going && g >= e2) once('beds', () => (sound?.drop?.(false, undefined, Scare3D.BEDS_BACK[0]), (this.dropped = false)));
+      if (going && g >= e2) once('beds', () => (this.dropped && sound?.drop?.(false, undefined, Scare3D.BEDS_BACK[0]), (this.dropped = false)));
       if (going && this.frozen) once('tv', () => (h.tv?.('free'), (this.frozen = false)));
       const off = this.lampWas ? dark : 1;
       const flick = calm ? 1 : 0.86 + 0.14 * hash(Math.floor(raw * 20) + this.count * 13);
@@ -1558,7 +1563,7 @@ export class Scare3D {
       st.bounce = Scare3D.BOUNCE.map((c) => c * shown);
       st.nearOn = 1 - off;
       if (this.nearWas) live.constructor.NEAR = this.nearWas.map((v, i) => (i < 3 ? v * (1 - off) : v));
-    } else if (going && g >= e1) once('beds', () => (sound?.drop?.(false, undefined, Scare3D.BEDS_BACK[1]), (this.dropped = false)));
+    } else if (going && g >= e1) once('beds', () => (this.dropped && sound?.drop?.(false, undefined, Scare3D.BEDS_BACK[1]), (this.dropped = false)));
     // ---- she is drawn although hidden (from the hit)
     this.shows = armed ? 0 : going ? (lens ? (lunge > 0 ? 1 : 0) : 1 - smooth(g - e2, 0, Scare3D.FALL)) : clamp(t / 0.03, 0, 1);
     const app = this.dom?.app ?? document.getElementById('app') ?? document.body;
@@ -1800,7 +1805,7 @@ export class Scare3D {
     this.shows = armed || this.hidden ? 0 : shown ? 1 : 1 - fell;
     // the room back once she has gone out: the beds (the clip's sound is cut dead there), the television's picture
     if (after >= 0) {
-      once('beds', () => (sound?.drop?.(false, undefined, Scare3D.BEDS_BACK[1]), (this.dropped = false)));
+      once('beds', () => (this.dropped && sound?.drop?.(false, undefined, Scare3D.BEDS_BACK[1]), (this.dropped = false)));
       if (this.frozen) once('tv', () => (h.tv?.('free'), (this.frozen = false)));
     }
     // no tear in the picture (Tim: "not the RGB glitch ... just a normal white flash"; the plan's tears are its
@@ -1941,7 +1946,7 @@ export class Scare3D {
     }
     // the room back once she is gone: the beds (the clip's sound is cut dead there), the television's picture
     if (!armed && t >= outAt) {
-      once('beds', () => (sound?.drop?.(false, undefined, Scare3D.BEDS_BACK[0]), (this.dropped = false)));
+      once('beds', () => (this.dropped && sound?.drop?.(false, undefined, Scare3D.BEDS_BACK[0]), (this.dropped = false)));
       if (this.frozen) once('tv', () => (h.tv?.('free'), (this.frozen = false)));
     }
     const lit = live.lit?.light;
@@ -2328,10 +2333,10 @@ export class Scare3D {
     this.tell = null;
     let kind = 'calm';
     if (Math.random() >= quiet) {
-      const kinds = ['lamp', 'tv', 'duck'].filter((k) => k !== this.lastTell);
+      const kinds = ['lamp', 'tv', 'duck'].filter((k) => k !== this.lastTell && !(k === 'duck' && Scare3D.KEEP_BEDS));
       kind = kinds[Math.floor(Math.random() * kinds.length)];
     }
-    if (kind === 'lamp' && !(typeof h.lamp === 'function' && h.lamp())) kind = 'duck';
+    if (kind === 'lamp' && !(typeof h.lamp === 'function' && h.lamp())) kind = Scare3D.KEEP_BEDS ? 'tv' : 'duck';
     this.lastTell = kind;
     (this.tells ??= []).push({ kind, at: performance.now() });
     if (this.tells.length > 200) this.tells.splice(0, 100);
@@ -2427,4 +2432,5 @@ Scare3D.FALL = 0.35;             // and then her hair falls shut and she comes u
 Scare3D.MINI = [0.25, 2, 6, 0.033, 0.105];   // the second fright at the glass: how likely, least and most seconds after, how long her face is there, its crack's gain (12 dB under the stinger's)
 Scare3D.PRETELL = [4, 12, 1 / 3];   // the ambient pre-tells: least and most seconds apart, and how many are false calm
 Scare3D.DIP = [0.15, 0.1];       // a pre-tell of the lamp: how far it dips, for how long (seconds)
+Scare3D.KEEP_BEDS = true;        // Tim, 2026-12-11: a scare never pauses, cuts or dips the other sound; it plays on top
 Scare3D.DUCK = [-6, 0.5];        // a pre-tell of the beds: how far they dip (dB), for how long (seconds)

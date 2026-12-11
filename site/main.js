@@ -924,6 +924,20 @@ function scareLamp(v) {
 // She, walked out of the room's open side toward the camera: drawn on a canvas of its own over the page (front.js).
 let front = null;
 let scareDue = null;
+let herWait = 0;
+/** Scare pressed before her face is on her: she is shown, her face asked for, and the scare fired once it can play (15 s at most). */
+function waitForHer() {
+  if (herWait) return;
+  if (!S.ghost) showGhost(true);
+  void scare.loadHer?.();
+  const t0 = performance.now();
+  const tick = () => {
+    herWait = 0;
+    if (scare.three?.ready) return jumpScare();
+    if (performance.now() - t0 < 15000) herWait = requestAnimationFrame(tick);
+  };
+  herWait = requestAnimationFrame(tick);
+}
 /**
  * The television's picture, for the scare's start and the ambient pre-tells (scare3d.js): 'hiccup', held for two
  * frames and then on where it would have been, with one frame slipped; 'drop', one frame held. Its sound goes on.
@@ -1037,6 +1051,9 @@ function screamsAtHim(body = true) {
   return toward > (scare.three?.constructor?.TO_JO ?? 0.6) && (!body || Math.abs(off) < 1.3);
 }
 function jumpScare() {
+  // (Tim, 2026-12-11: always her, never the old flat picture. Her face not on her yet (a fresh load, nothing
+  // pressed before): she shows herself, and the scare comes as soon as she can play it, as if she had been shown first.)
+  if (!FILM_GHOST && !scare.three?.ready) return waitForHer();
   // (With her out before the room and to be seen, the cut lands on a jump of hers: she jumps now, and her face
   // comes with the jump: `step`. With a windup before the hit (scare3d.js) the tap is answered at once instead:
   // the hit lands in its own time after it.)

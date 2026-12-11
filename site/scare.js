@@ -244,6 +244,9 @@ export class JumpScare {
       requestAnimationFrame(watch);
       return true;
     }
+    // (Tim, 2026-12-11: never the old flat picture. Not ready as her yet, nothing here: the page shows her and
+    // waits for her face (main.js `waitForHer`). `JumpScare.PICTURE` true brings the picture back.)
+    if (!JumpScare.PICTURE) return false;
     this.at = { mode: 'lens', time, facingJo: false };
     this.running = true;
     const still = !!this.still();
@@ -298,3 +301,4 @@ export class JumpScare {
     return true;
   }
 }
+JumpScare.PICTURE = false;   // Tim, 2026-12-11: the old flat picture scare is never shown
