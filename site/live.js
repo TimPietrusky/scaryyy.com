@@ -421,7 +421,6 @@ uniform vec2 uShadowPx;    // a texel of the shadow map, and how wide its edge i
 uniform float uClose;      // (as her points are told: how near she is seen, 0 in the room)
 uniform vec4 uNear;        // out before the room, where none of its light is on her front: a little cold light from this side (rgb), and how much more of it her hair's sheen takes (0 in the room)
 const float SEEN_OVER = 2.0;   // how far over the edge of what hides it a figure is drawn, in its own pixels
-const float SEEN_FULL = 1.0;   // 1 / how many of the five looks must see it for it to be whole (five: 0.2, as it was)
 float roomDepth(vec2 uv) {
   vec3 e = texelFetch(uDepth16, ivec2(clamp(uv, 0.0, 0.99999) * uD16Size), 0).rgb;
   return (e.r * 65280.0 + e.g * 255.0) / 65535.0;
@@ -439,12 +438,13 @@ float seen(float mine) {
   // picture along the sofa's top, under Jo.)
   vec2 px = uSoftEdge * SEEN_OVER / uD16Size;
   float v = 0.0;
-  v += smoothstep(-0.0006, 0.0012, roomDepth(uv) - mine);
   v += smoothstep(-0.0006, 0.0012, roomDepth(uv + px * vec2(0.9, 0.35)) - mine);
   v += smoothstep(-0.0006, 0.0012, roomDepth(uv + px * vec2(-0.35, 0.9)) - mine);
   v += smoothstep(-0.0006, 0.0012, roomDepth(uv + px * vec2(-0.9, -0.35)) - mine);
   v += smoothstep(-0.0006, 0.0012, roomDepth(uv + px * vec2(0.35, -0.9)) - mine);
-  return min(1.0, v * SEEN_FULL);
+  // Skip the centre texel so an isolated hole surrounded by closer
+  // upholstery stays covered. Preserve coverage at the silhouette.
+  return min(1.0, v);
 }
 // The lamp's straight light on a point: its strength there (by the angle it leaves the lamp at, and how far),
 // the way it comes, and how much of it the furniture and she herself let through.
@@ -1080,8 +1080,13 @@ uniform vec2 uPx;
 void main() {
   // (As soft as the room is: the room's pictures were rendered with a filter a pixel and a half wide and are
   // drawn smaller than they are; she is drawn at the canvas's own size, and is given the same softness here.)
-  vec4 c = texture(uLayer, vUv) * 0.28;
-  c += (texture(uLayer, vUv + uPx * vec2(1.15, 0.45)) + texture(uLayer, vUv + uPx * vec2(-0.45, 1.15)) + texture(uLayer, vUv + uPx * vec2(-1.15, -0.45)) + texture(uLayer, vUv + uPx * vec2(0.45, -1.15))) * 0.18;
+  vec4 centre = texture(uLayer, vUv);
+  vec4 ring = (texture(uLayer, vUv + uPx * vec2(1.15, 0.45)) + texture(uLayer, vUv + uPx * vec2(-0.45, 1.15)) + texture(uLayer, vUv + uPx * vec2(-1.15, -0.45)) + texture(uLayer, vUv + uPx * vec2(0.45, -1.15))) * 0.25;
+  vec4 c = mix(centre, ring, .72);
+  // Fill subpixel cracks surrounded by opaque hair. Keep premultiplied
+  // colour and leave deliberate fades and the outer silhouette alone.
+  if (ring.a > .95 && centre.a < ring.a) c = ring;
+  if (c.a > .9 && max(centre.a, ring.a) > .995) c /= c.a;
   o = c;
 }`;
 
@@ -1115,12 +1120,14 @@ vec3 worldAt(vec2 uv) {
 uniform float uGlassZ;   // how far the glass is from the back of the room, metres (0: not known)
 float glassAt(vec2 uv) {
   if (uGlassZ <= 0.0 || uD16.z < 2.0) return 1.0;
-  float z = 1e9;
+  // Test the nearest surface under the filter footprint. One sample of
+  // distant glass cannot make a foreground cushion into a display.
+  float z = -1e9;
   for (int i = 0; i < 5; i++) {
-    vec2 q = uv + vec2(i == 1 ? 1.0 : i == 2 ? -1.0 : 0.0, i == 3 ? 1.0 : i == 4 ? -1.0 : 0.0) / uD16.zw;
+    vec2 q = uv + vec2(i == 1 ? 1.0 : i == 2 ? -1.0 : 0.0, i == 3 ? 1.0 : i == 4 ? -1.0 : 0.0) * 1.65 / uD16.zw;
     vec3 e = texelFetch(uDepth16, ivec2(clamp(q, 0.0, 0.99999) * uD16.zw), 0).rgb;
     float s = uD16.x + (e.r * 65280.0 + e.g * 255.0) / 65535.0 * (uD16.y - uD16.x) + uCam2.z;
-    z = min(z, -(uCam.z - q.y * uCam.w) * uCam2.y - s * uCam2.x);
+    z = max(z, -(uCam.z - q.y * uCam.w) * uCam2.y - s * uCam2.x);
   }
   return step(z, uGlassZ + 0.08);
 }

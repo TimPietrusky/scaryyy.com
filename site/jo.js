@@ -93,7 +93,7 @@ class Spring {
     const h = dt / n;
     for (let i = 0; i < n; i++) {
       this.v += ((to - this.x) * this.stiff * this.stiff - 2 * this.damp * this.stiff * this.v) * h;
-      this.x += this.v * h;
+      this.x += clamp(this.v, -4.6, 4.6) * h;
     }
     return this.x;
   }
@@ -231,9 +231,12 @@ export class Man {
     this.seat = { x: JO.seat.x, y: JO.seat.y ?? 0, z: JO.seat.z, yaw: JO.seat.yaw };
     this.legs = ['l', 'r'].map((s) => ({ s, thigh: this.B[`thigh_${s}`], calf: this.B[`calf_${s}`], foot: this.B[`foot_${s}`], ball: this.B[`ball_${s}`], lock: null, w: 0, step: null, down: true, pivot: null }));
     this.pivoting = !!JO.clips.run;
-    this.look = { yaw: new Spring(13, 0.5), pitch: new Spring(13, 0.6), chest: 0, to: null, much: 0 };
+    // The retargeted socks sit closer to the ankle than the rig's old
+    // heel and toe markers. Offsets measured on the dressed mesh.
+    this.sock = JO.rebuilt?.mesh ? .06 : 0;
+    this.look = { yaw: new Spring(11, 0.9), pitch: new Spring(13, 0.6), chest: 0, to: null, much: 0 };
     this.trace = [];
-    this.traceMax = new URLSearchParams(location.search).has('trace') ? 4000 : 0;
+    this.traceMax = new URLSearchParams(globalThis.location?.search).has('trace') ? 4000 : 0;
     // (his knee's height as he stands: Finish it's check counts what of him is seen above it, live.js Live.SPLIT)
     this.drawn.knee = (this.restAt(this.B.calf_l)[1] + this.restAt(this.B.calf_r)[1]) / 2;
     this.reset();
@@ -271,6 +274,12 @@ export class Man {
     this.sight = 0;
     this.clipT = 0;
     this.sitT = 0;
+    this.idleT = 0;
+    this.ground = 0;
+    this.neckYaw = null;
+    this.reachSide = null;
+    this.lastReach = 0;
+    this.releaseArm = null;
     this.reach = 0;
     this.reachTo = null;
     this.fright = null;
@@ -290,7 +299,7 @@ export class Man {
     for (const leg of this.legs) Object.assign(leg, { lock: null, w: 0, step: null, down: true, pivot: null });
     this.look.to = null;
     this.look.much = 0;
-    this.look.chest = 0;
+    this.look.chest = this.look.twist = 0;
     this.look.yaw.x = this.look.yaw.v = this.look.pitch.x = this.look.pitch.v = 0;
     this.cur = null;
     this.pose(0);
@@ -301,6 +310,13 @@ export class Man {
     this.from = this.cur ? { q: this.cur.q.slice(), pp: [...this.cur.pp], pr: [...this.cur.pr] } : null;
     this.blend = this.from ? 0 : 1;
     this.blendFor = over;
+    // If a sound or sight interrupts a reach, let the same arm retract
+    // instead of dropping the switch constraint on the next frame.
+    if (this.reachSide && this.lastReach > .001 && state !== 'down') {
+      this.releaseArm = { side:this.reachSide, to:this.reachTo, weight:this.lastReach, age:0 };
+    }
+    this.reachSide = null;
+    this.lastReach = 0;
     this.state = state;
     if (state === 'settle') {
       // The switch or dial is behind him as soon as he pivots. Release that
@@ -337,6 +353,8 @@ export class Man {
    */
   fell(at, over = 0.45, thrown = false) {
     if (!this.ready || this.gone || this.dead) return false;
+    const start = this.capturePose();
+    this.releaseArm = null;
     this.thrown = thrown;
     this.voice?.stop?.();
     this.voice = null;
@@ -347,6 +365,7 @@ export class Man {
     this.look.to = null;
     this.look.much = 0;
     this.go('down', over);
+    this.from = start;
     return true;
   }
 
@@ -512,7 +531,10 @@ export class Man {
   }
   toCouch() {
     const u = this.up;
-    this.walkTo(u.x, u.z, 'sitdown', u.yaw);
+    if (Math.hypot(u.x-this.root.x, u.z-this.root.z) < .1) {
+      this.next = {state:'sitdown',face:u.yaw};
+      this.go('settle',.25);
+    } else this.walkTo(u.x, u.z, 'sitdown', u.yaw);
   }
 
   /**
@@ -847,7 +869,7 @@ export class Man {
         this.look.to = this.fright.at;
         this.look.much = 1;
         if (this.clipT >= (c.frames - 1) / c.fps) {
-          this.go('rise', 0.12);
+          this.go('rise', 0.23);
           say('couch', 0.45, 0.05);
         }
         break;
@@ -877,6 +899,11 @@ export class Man {
   /** She is there, where he can see her. */
   startle(her) {
     if (this.dead) return;
+    if (this.state === 'kick') {
+      // The kick travels almost a metre away from its starting mark.
+      const hips = this.wp[this.pelvis];
+      this.rebase(hips[0], hips[2], this.root.yaw);
+    }
     this.fright = { at: [her.x, 1.45, her.z] };
     this.reach = 0;
     // (pulled back into the couch at a scream already: his start goes on from there)
@@ -908,7 +935,7 @@ export class Man {
       }
       this.turn = null;
       this.walk = null;
-      this.go('scared', 0.14);
+      this.go('scared', 0.26);
     }
   }
   /**
@@ -934,7 +961,7 @@ export class Man {
     this.jolt = { t: 0, size: soft ? rnd(0.3, 0.5) : rnd(0.75, 1.25), side: Math.random() < 0.5 ? -1 : 1, shudder: rnd(30, 44) };
     this.hooks.flinch?.();
     this.voice = this.hooks.sound?.('gasp', soft ? rnd(0.14, 0.24) : rnd(0.36, 0.56), rnd(0.02, 0.09));
-    const seatedNow = this.state === 'sit' || this.state === 'wonder' || (this.state === 'heard' && this.alarm?.way !== 'stand');
+    const seatedNow = this.state === 'sit' || this.state === 'wonder' || this.state === 'heard';
     let way = 'listen';
     if (this.state === 'kick') {
       // (in the kick he cannot stop: the jolt, and the kick goes on)
@@ -999,7 +1026,7 @@ export class Man {
     const rnd = (a, b) => a + Math.random() * (b - a);
     const at = [from.x, from.y ?? 1.4, from.z];
     const distress = this.hooks.distress?.() ?? 0;
-    const seatedNow = this.state === 'sit' || this.state === 'wonder' || (this.state === 'heard' && this.alarm?.way !== 'stand');
+    const seatedNow = this.state === 'sit' || this.state === 'wonder' || this.state === 'heard';
     const note = { n, at: Math.round(now), state: this.state, way: null, line: null, bolt: false, distress: Math.round(distress * 1000) / 1000 };
     (this.heardVoice ??= []).push(note);
     this.tvHushed = true;
@@ -1147,13 +1174,14 @@ export class Man {
   flee() {
     const d = this.live.meta.door;
     this.anger = Math.max(this.anger, 3);
-    this.walkTo(d.ax - 0.78, (d.az + d.bz) / 2 - 0.13, 'door', Math.PI / 2);
+    this.walkTo(d.ax - 0.53, (d.az + d.bz) / 2 - 0.13, 'door', Math.PI / 2);
     this.walk.haste = 1.35;
   }
   /** Back to the couch: round on the spot first, if it is behind him. */
   back() {
     const u = this.up;
     this.reach = 0;
+    if (Math.hypot(u.x-this.root.x, u.z-this.root.z) < .1) return this.toCouch();
     this.turnThen(() => this.toCouch(), Math.atan2(u.x - this.root.x, u.z - this.root.z));
   }
   /** Turns round (the captured turn) if where he is to go is behind him, and then does what follows. */
@@ -1223,8 +1251,13 @@ export class Man {
     let goal = top * (W.stopping ? 0 : 1) * (run ? clamp(1.25 - Math.abs(off) * Man.RUN_TURN, 0.25, 1) : clamp(1.25 - Math.abs(off) * 0.7, 0.35, 1));
     if (last && W.then !== 'gone') goal = Math.min(goal, Math.max(0.25, far * 2.6));
     W.speed += clamp(goal - W.speed, -dt * 3.2, dt * (run && Math.abs(off) < 0.35 ? Man.RUN_PUSH : 2.6));
-    this.root.yaw += clamp(off, -dt * 3.4, dt * 3.4) * (W.speed > 0.05 ? 1 : 0);
-    const move = W.speed * dt;
+    // A close waypoint can be inside his turning circle. Turn in place
+    // when it is behind him and shorten the stride as he comes around.
+    const turn = clamp(off, -dt * 3.4, dt * 3.4);
+    this.root.yaw += turn;
+    const facing = Math.max(0, Math.cos(off - turn));
+    const move = Math.min(far, W.speed * dt * facing);
+    W.pace = dt > 0 ? move / dt : 0;
     this.root.x += Math.sin(this.root.yaw) * move;
     this.root.z += Math.cos(this.root.yaw) * move;
     W.dist += move;
@@ -1410,6 +1443,11 @@ export class Man {
       at = add(add(rootPos, qrot(L, sub(at, rootPos))), [0, Man.DOWN_LIFT, 0]);
       rot = qmul(L, rot);
     }
+    // Take up the difference in sole height with the pelvis before
+    // solving the knees. Ease back to the authored couch and fall poses.
+    const mobile = this.playing === 'idle' || this.state === 'walk' || this.state === 'turn';
+    this.ground += ((mobile ? this.sock : 0)-this.ground)*(1-Math.exp(-dt/.1));
+    if (this.state !== 'down') at[1] -= this.ground;
     return { q: s.q, pp: at, pr: rot, down };
   }
   /** How he stands: his idle at this moment of it, or the last of getting up. */
@@ -1451,7 +1489,8 @@ export class Man {
       this.strikeAt = { walk: at('walk', cw.frames), run: at('run', cr.frames) };
     }
     // (only running from her: an angry walk to the lamp stays a walk)
-    const k = W.haste ? smooth(W.speed, Man.RUN_FROM, Man.RUN_AT) : 0;
+    const pace = W.pace ?? W.speed;
+    const k = W.haste ? smooth(pace, Man.RUN_FROM, Man.RUN_AT) : 0;
     const stride = cw.stride + (cr.stride - cw.stride) * k;
     if (W.phase === undefined) W.phase = (W.dist ?? 0) / cw.stride;
     W.phase += (W.dist - (W.phaseDist ?? W.dist)) / stride;
@@ -1467,7 +1506,7 @@ export class Man {
       s.move = mix3(s.move, r.move, k);
       if (k > 0.5) down = this.downAt('run', fr);
     }
-    const slow = 1 - smooth(W.speed, 0.0, 0.45);
+    const slow = 1 - smooth(pace, 0.0, 0.58);
     if (slow > 0.001) {
       const st = this.standPose();
       for (let i = 0; i < s.q.length; i += 4) s.q.set(qmix([s.q[i], s.q[i + 1], s.q[i + 2], s.q[i + 3]], [st.q[i], st.q[i + 1], st.q[i + 2], st.q[i + 3]], slow), i);
@@ -1495,7 +1534,13 @@ export class Man {
         this.next = null;
         if (n.then) n.then();
         else {
-          if (n.state === 'sitdown') this.sitFrom = { ...this.root };
+          if (n.state === 'sitdown') {
+            // The reversed rise already includes the full seat-to-standing
+            // translation. Carry just the small navigation error into the clip.
+            const up = this.up;
+            this.sitFrom = this.root = { ...this.seat,
+              x:this.seat.x + this.root.x - up.x, z:this.seat.z + this.root.z - up.z };
+          }
           this.go(n.state, n.state === 'sitdown' ? 0.3 : 0.22);
         }
       }
@@ -1552,7 +1597,7 @@ export class Man {
     else {
       this.looking(dt);
       this.jolting(dt);
-      this.reaching();
+      this.reaching(dt);
       this.feet(dt, T.down);
       this.breathing();
     }
@@ -1593,7 +1638,7 @@ export class Man {
    */
   lying(dt) {
     // During the throw the knees and heels are free until the landing.
-    const contact = this.thrown ? smooth(this.blend,.68,1) : 1;
+    const contact = smooth(this.blend, this.thrown ? .68 : .43, 1);
     if (!contact) return;
     const k = clamp(this.kicking ?? 0, 0, 1);
     this.kickT = (this.kickT ?? 0) + dt * (7 + 6 * k);
@@ -1740,7 +1785,10 @@ export class Man {
       const d = sub(L.to, h);
       // (`over`: seen from behind, a look of twenty degrees is no look at all: seated, he turns farther than his
       // eyes need, as a man does who wants to know what a lamp is playing at)
-      yaw = clamp(angleTo(chestYaw, Math.atan2(d[0], d[2])) * (L.over ?? 1), -1.9, 1.9) * (L.much || 1);
+      let side = angleTo(chestYaw, Math.atan2(d[0], d[2]));
+      // Don't swap shoulders when a target behind him crosses ±pi.
+      if (Math.abs(side) > 2.65 && Math.abs(L.yaw.x) > .3) side = Math.sign(L.yaw.x)*Math.abs(side);
+      yaw = clamp(side * (L.over ?? 1), -1.65, 1.65) * (L.much || 1);
       pitch = clamp(Math.atan2(d[1], Math.hypot(d[0], d[2])) * (L.over ?? 1), -0.6, 0.5) * (L.much || 1);
     }
     if (this.state === 'settle') {
@@ -1752,16 +1800,25 @@ export class Man {
     const p = dt > 0 ? L.pitch.step(dt, pitch) : L.pitch.x;
     // (his chest follows his head a tenth of a second behind, and takes more of the turn the farther it is)
     if (dt > 0) L.chest += (y - L.chest) * (1 - Math.exp(-dt / 0.11));
-    const body = L.chest * ((L.body ?? 0.22) + 0.2 * smooth(Math.abs(L.chest), 0.6, 1.6));
+    const want = clamp(L.chest * ((L.body ?? 0.22) + 0.15 * smooth(Math.abs(L.chest), 0.6, 1.6)), -.83, .83);
+    // Each look beat can change the chest share. Ease the final rotation,
+    // not just its input, so switching clips cannot snap both shoulders.
+    L.twist += clamp((want - L.twist) * (1 - Math.exp(-dt / .065)), -3*dt, 3*dt);
+    const body = L.twist;
     this.chestFacing = chestYaw + body;
-    if (Math.abs(y) < 1e-4 && Math.abs(p) < 1e-4 && Math.abs(body) < 1e-4) return;
+
     const up = [0, 1, 0];
     if (B.spine_02 !== undefined) this.turnAt(B.spine_02, qaxis(up, body * 0.5));
     if (B.spine_03 !== undefined) this.turnAt(B.spine_03, qaxis(up, body * 0.5));
     // Bound the *combined* twist of the captured pose and procedural gaze.
     const head = qrot(this.wr[B.head], this.headAxis ??= this.axisOf(B.head, [0, 0, 1]));
     const twist = angleTo(this.chestFacing, Math.atan2(head[0], head[2]));
-    const rest = clamp(twist + y - body, -1.02, 1.02) - twist;
+    // A rapid glance in the capture may coincide with a scripted
+    // glance. Limit their combined turn relative to the moving rib cage.
+    const desired = clamp(twist + y - body, -.97, .97);
+    this.neckYaw ??= desired;
+    this.neckYaw += clamp(desired-this.neckYaw, -5.2*dt, 5.2*dt);
+    const rest = this.neckYaw - twist;
     const side = unit(cross(up, [Math.sin(chestYaw + y), 0, Math.cos(chestYaw + y)]));
     if (B.neck_01 !== undefined) this.turnAt(B.neck_01, qmul(qaxis(up, rest * 0.4), qaxis(side, -p * 0.35)));
     this.turnAt(B.head, qmul(qaxis(up, rest * 0.6), qaxis(side, -p * 0.65)));
@@ -1800,34 +1857,53 @@ export class Man {
     }
   }
   /** An arm up to something (the lamp's switch): the nearer arm, by how far the reach has got. */
-  reaching() {
-    if (this.reach <= 0.001 || !this.reachTo) return;
+  reaching(dt) {
     const B = this.B;
-    const to = this.reachTo;
-    const sides = ['l', 'r'].map((s) => ({ s, d: len(sub(this.wp[B[`upperarm_${s}`]], to)) }));
-    const s = sides[0].d < sides[1].d ? 'l' : 'r';
+    let to = this.reachTo;
+    let w = this.reach;
+    let s = this.reachSide;
+    if (this.releaseArm) {
+      const arm = this.releaseArm;
+      arm.age += dt;
+      w = arm.weight * (1-smooth(arm.age,0,.24));
+      s = arm.side;
+      to = arm.to;
+      if (w <= .001) this.releaseArm = null;
+    } else {
+      this.lastReach = w;
+      if (w <= .001 || !to) return;
+      // Commit to one hand for the entire action, including the backward
+      // glance while he is still holding the door handle.
+      s = this.reachSide ??= len(sub(this.wp[B.upperarm_l], to)) < len(sub(this.wp[B.upperarm_r], to)) ? 'l' : 'r';
+    }
+    if (!to || w <= .001) return;
     const up = B[`upperarm_${s}`];
     const low = B[`lowerarm_${s}`];
     const hand = B[`hand_${s}`];
-    const w = this.reach;
     // (he leans to it a little from the hips up)
     const lean = unit(cross([0, 1, 0], [to[0] - this.wp[this.pelvis][0], 0, to[2] - this.wp[this.pelvis][2]]));
-    if (B.spine_01 !== undefined) this.turnAt(B.spine_01, qaxis(lean, 0.16 * w));
+    if (B.spine_01 !== undefined) this.turnAt(B.spine_01, qaxis(lean, .21 * w));
     const root = this.wp[up];
     const l1 = len(sub(this.wp[low], root));
     const l2 = len(sub(this.wp[hand], this.wp[low]));
-    const aim = mix3(this.wp[hand], to, w);
+    // The target is touched by his fingertips, not the wrist joint.
+    const wrist = add(to, mul(unit(sub(root,to)), .095));
+    const aim = mix3(this.wp[hand], wrist, w);
     const reachable = add(root, mul(unit(sub(aim, root)), Math.min(len(sub(aim, root)), (l1 + l2) * 0.985)));
     // (his elbow out and down from the line, as an arm lifts)
-    const bend = add(this.wp[low], [s === 'l' ? 0.1 : -0.1, -0.25, 0]);
+    const out = s === 'l' ? 1 : -1;
+    const bend = add(this.wp[low], [out * .16 * Math.cos(this.root.yaw), -.25, -out * .16 * Math.sin(this.root.yaw)]);
     const { mid, end } = twoBone(root, reachable, bend, l1, l2);
-    this.turnAt(up, between(sub(this.wp[low], root), sub(mid, root)));
-    this.turnAt(low, between(sub(this.wp[hand], this.wp[low]), sub(end, this.wp[low])));
+    const blend = smooth(w,0,.36);
+    const relax = q => qmix([0,0,0,1],q,blend);
+    this.turnAt(up, relax(between(sub(this.wp[low], root), sub(mid, root))));
+    this.turnAt(low, relax(between(sub(this.wp[hand], this.wp[low]), sub(end, this.wp[low]))));
   }
 
   /** A foot that is down stays where it came down; one that is left far from where it should be steps there. */
   feet(dt, down) {
     const floor = this.root.y + this.meta.footHeight;
+    const planted = this.root.y + (this.sock ? .142 : this.meta.footHeight);
     const seated = this.state === 'sit' || this.state === 'wonder' || this.state === 'recoil' || this.state === 'heard';
     for (let i = 0; i < 2; i++) {
       const leg = this.legs[i];
@@ -1836,6 +1912,7 @@ export class Man {
       const isDown = down[i];
       // a step sound when a foot comes down on its way somewhere
       if (isDown && !leg.down && dt > 0 && !seated && (this.state === 'walk' || this.state === 'turn')) this.hooks.sound?.(`step_${'abc'[Math.floor(Math.random() * 3)]}`, 0.16 + 0.07 * Math.min(3, this.anger) + (this.walk?.haste ? 0.08 : 0));
+      const landing = !leg.down && isDown;
       leg.down = isDown;
       if (isDown) {
         if (this.pivoting && !leg.step) {
@@ -1854,10 +1931,19 @@ export class Man {
             leg.on = onBall;
           }
           leg.lock = add(fk, sub(leg.pivot, P));
+          if (this.sock) {
+            // Use the sole, not the height of the rolling toe joint, for
+            // standing contacts. Retain the heel lift at push-off.
+            const push = Math.max(0, fk[1] - ball[1] - .115);
+            leg.lock[1] = planted + push;
+          }
         } else if (!leg.lock) leg.lock = [fk[0], Math.min(fk[1], floor + 0.02), fk[2]];
         // (held from the moment it is down, wholly: eased in, it went on with the capture's foot for a few frames
         // and then came back to where it had landed)
-        leg.w = 1;
+        // An airborne foot landing during a crossfade should ease onto
+        // the boards, not teleport to the contact marker in a single frame.
+        if (landing) leg.w = 0;
+        leg.w = dt > 0 ? Math.min(1, leg.w + dt/.095) : leg.w;
         // (left behind by more than a short step while he stands: it steps to where it should be)
         const off = Math.hypot(fk[0] - leg.lock[0], fk[2] - leg.lock[2]);
         const other = this.legs[1 - i];
@@ -1875,9 +1961,9 @@ export class Man {
         const st = leg.step;
         st.t += dt / st.over;
         const u = smooth(st.t);
-        leg.lock = [st.from[0] + (fk[0] - st.from[0]) * u, floor + 0.055 * Math.sin(Math.PI * clamp(st.t, 0, 1)), st.from[2] + (fk[2] - st.from[2]) * u];
+        leg.lock = [st.from[0] + (fk[0] - st.from[0]) * u, st.from[1] + (planted-st.from[1])*u + .055 * Math.sin(Math.PI * clamp(st.t, 0, 1)), st.from[2] + (fk[2] - st.from[2]) * u];
         if (st.t >= 1) {
-          leg.lock = [fk[0], floor, fk[2]];
+          leg.lock = [fk[0], planted, fk[2]];
           leg.step = null;
           if (dt > 0 && !seated) this.hooks.sound?.(`step_${'abc'[Math.floor(Math.random() * 3)]}`, 0.14);
         }
@@ -1893,7 +1979,12 @@ export class Man {
       // (a rebuilt Jo's knee may come nearly straight, as a walking man's does: held to 0.995 of the leg it never
       // came straighter than 11 degrees, a crouch in every step)
       const aim = add(hip, mul(unit(reach), Math.min(len(reach), (l1 + l2) * (this.pivoting ? 0.9995 : 0.995))));
-      const { mid, end } = twoBone(hip, aim, knee, l1, l2);
+      // With an almost straight leg the old knee can cross the new
+      // hip-to-ankle line. Use its anatomical hinge as the bend reference.
+      const hinge = leg.hinge ??= this.axisOf(leg.thigh,[1,0,0]);
+      const forward = unit(cross(unit(reach),qrot(this.wr[leg.thigh],hinge)));
+      const pole = add(hip,forward);
+      const { mid, end } = twoBone(hip, aim, pole, l1, l2);
       this.turnAt(leg.thigh, between(sub(knee, hip), sub(mid, hip)));
       this.turnAt(leg.calf, between(sub(this.wp[leg.foot], this.wp[leg.calf]), sub(end, this.wp[leg.calf])));
       // (the foot itself keeps the way it lay)

@@ -1440,13 +1440,18 @@ body {
   pointer-events: none;
   left: 7%;
   right: 7%;
-  background: url('ui/vent.svg') center / 14px 34px repeat-x;
-  mask: repeating-linear-gradient(90deg, transparent 0 2%, black 2% 23%, transparent 23% 25%);
+  display: grid;
+  padding-inline: 1.72%;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  column-gap: 4%;
   max-height: 100%;
   opacity: 0.92;
 }
-.upper { top: 0; height: var(--rail-t); }
-.lower { bottom: 0; height: calc(100vh - var(--rail-b) - var(--rail-h)); }
+.vents i {
+  background: url('ui/vent.svg') center / 14px min(34px, 100%) round no-repeat;
+}
+.upper { top: 0; height: max(0px, var(--rail-t)); }
+.lower { bottom: 0; height: max(0px, 100vh - var(--rail-b) - var(--rail-h)); }
 #app[data-ui="0"] .vents { display: none; }
 
 /* Silk screen and jewelled key lights. */
@@ -1991,10 +1996,10 @@ body {
   filter: drop-shadow(0 1px #665d49) drop-shadow(0 2px 1px #030503);
 }
 .upper {
-  mask: linear-gradient(90deg, transparent 2%,black 2% 20%,transparent 20% 23%,
-    black 23% calc(50% - 98px),transparent calc(50% - 98px) calc(50% + 98px),
-    black calc(50% + 98px) 77%,transparent 77% 80%,black 80% 98%,transparent 98%);
+  grid-template-columns: repeat(2, 1fr) clamp(70px, 10vw, 155px) repeat(2, 1fr);
+  column-gap: 3%;
 }
+.upper i:nth-child(3) { grid-column: 4; }
 
 /* A single indicator and goal under smoked glass. */
 #stage {
@@ -2038,7 +2043,7 @@ body {
 }
 @media (orientation: landscape) and (min-height:521px) {
   #label { top: max(11px,calc(var(--rail-t) / 2)); }
-  #label b { font-size:clamp(14px,calc(var(--rail-t) * .55),37px); }
+  #label b { font-size:clamp(14px,calc(var(--rail-t) * .55),min(3vw,37px)); }
   #stage { top: var(--bez-y); padding-block: 13px 17px; }
 }
 @media (orientation: portrait) {
@@ -2058,4 +2063,39 @@ body {
   #stage { top: max(5px,min(var(--bez-y),calc(50vh - 154px))); gap: 8px; padding: 10px 10px 12px; }
   #steps { font-size: 10px; height: 34px; }
 
+}
+
+/* The readouts and the engraved keys share one type scale. */
+#app {
+  --title-size: 15px;
+  --readout-size: 22px;
+  --key-type: 12px;
+  --legend-size: 11px;
+}
+@media (orientation: portrait) {
+  #app { --title-size: 14px; --readout-size: 20px; --key-type: 11px; }
+}
+@media (orientation: portrait) and (max-height: 669px), (orientation: landscape) and (max-height: 520px) {
+  #app { --title-size: 11px; --readout-size: 15px; --key-type: 9px; --legend-size: 9px; }
+}
+#steps, #transport #ready, .monitor .who b {
+  font: 700 var(--title-size)/1.1 var(--font);
+  letter-spacing: .01em;
+}
+#steps { padding-inline: 1em; }
+#transport #ready { letter-spacing: .1em; }
+#app[data-phase='run'] #transport #activity, #fear-hint:not([hidden]) {
+  font: 700 var(--key-type)/1.15 var(--font);
+}
+#deck .pad-name, #deck #pad-finish .pad-name {
+  font: 700 var(--key-type)/1.15 var(--font);
+  letter-spacing: .035em;
+}
+#deck .pad::before, #finish-hint, .monitor .mood, .monitor .rate {
+  font: 700 var(--legend-size)/1.15 var(--font);
+  letter-spacing: .045em;
+}
+.monitor .rate strong {
+  font: 700 var(--readout-size)/1.05 var(--font);
+  letter-spacing: -.025em;
 }

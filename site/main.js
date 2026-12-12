@@ -221,11 +221,15 @@ void main() {
   vec2 in01 = (uv - uTvRect.xy) / uTvRect.zw;
   float onScreen = step(0.0, in01.x) * step(in01.x, 1.0) * step(0.0, in01.y) * step(in01.y, 1.0);
   // (Only where the glass itself is in the picture, not what stands before it in this rectangle: glassAt, live.js.)
+  float screenBounds = onScreen;
   if (onScreen > 0.5) onScreen = glassAt(uv);
   if (onScreen > 0.5 && uRoll != 0.0) tuv.y = uTvRect.y + fract(in01.y + uRoll) * uTvRect.w;
   if (tuv.y != uv.y && glassAt(tuv) < 0.5) tuv.y = uv.y;
   vec3 lamp = light(uLampLo, uLampHi, uv) * uLampW;
   vec3 tvPass = light(uTv0Lo, uTv0Hi, tuv) * uTvW.z;
+  // The baked emitter is white. When a foreground object blocks the
+  // programme, also exclude the emitter bleeding from adjacent texels.
+  if (screenBounds > onScreen) tvPass = min(tvPass, vec3(.035));
   vec3 tv = tvPass * uTvLight;
   // (Eyes that have opened up for a dark room still see the picture on the screen, not a white rectangle.)
   vec2 soft = smoothstep(vec2(0.0), vec2(0.03), in01) * smoothstep(vec2(0.0), vec2(0.03), 1.0 - in01);
