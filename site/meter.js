@@ -87,6 +87,17 @@ const DOING = {
 };
 /** The words under a resident who has gone (src/ui/hud.ts, the `.gone` line and the card's aria-label). */
 const GONE_LINE = 'left the house';
+// One presentation row per resident, independent of the action switches.
+export function addMonitor(id, name, portrait) {
+  const row = document.getElementById('monitor-row').content.firstElementChild.cloneNode(true);
+  row.id = id + '-meter';
+  row.setAttribute('aria-label', name);
+  row.querySelector('.portrait img').src = portrait;
+  row.querySelector('.who b').textContent = name;
+  document.getElementById('residents').append(row);
+  return row;
+}
+
 export class JoMeter {
   /** `el`: the resident monitor (index.html: #jo-meter). Without one it only keeps the numbers. */
   constructor(el) {

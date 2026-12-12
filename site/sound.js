@@ -211,10 +211,8 @@ export class Sound {
     // The beds and the television's sound go through one more gain of their own: the scare's drop-out (`drop`)
     // and the ambient pre-tells' dips (`duck`) take them down, and nothing else (Jo's voice, the one-shots).
     this.amb = ctx.createGain();
-    // (and then the house's silence: as she comes near, all of it falls away, `setNear`)
-    this.hs = { near: 0, set: {} };
-    this.quiet = ctx.createGain();
-    this.amb.connect(this.quiet).connect(this.master);
+    // Crossing the glass changes her own sound only. Keep the room mix at unity.
+    this.amb.connect(this.master);
     // Past the page's own level, at full: the jump scare's scream alone (scare()).
     this.loud = ctx.createGain();
     this.loud.gain.value = this.muted ? 0 : 1;
@@ -256,32 +254,6 @@ export class Sound {
     this.startBeds();
     // (the voice, if it came before sound could start)
     if (this.voiceData) this.decodeVoice();
-  }
-
-  /** Sets a gain or a frequency toward `v`, only when it has moved (no writes a frame for nothing). */
-  houseSet(key, param, v, tc = 0.06) {
-    const was = this.hs.set[key];
-    if (was !== undefined && Math.abs(was - v) < 1e-3 * Math.max(1, Math.abs(v))) return;
-    this.hs.set[key] = v;
-    param.setTargetAtTime(v, this.ctx.currentTime, tc);
-  }
-
-  /**
-   * How near she is, 0 to 1 (the page, every frame: near the camera or near Jo, main.js `nearOf`), smoothed here
-   * (0.6 s coming, 2.5 s going); and the house's tone follows it. `dt`: seconds since the last frame.
-   */
-  setNear(n, dt) {
-    if (!this.ctx || !this.hs || this.rendering) return;
-    const hs = this.hs;
-    const k = 1 - Math.exp(-dt / (n > hs.near ? 0.6 : 2.5));
-    hs.near += (Math.max(0, Math.min(1, n)) - hs.near) * k;
-    const v = hs.near;
-    const ss = (a, b, x) => {
-      const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
-      return t * t * (3 - 2 * t);
-    };
-    this.houseSet('quiet', this.quiet.gain, 1 - 0.985 * ss(0.5, 0.92, v));
-    if (this.bedGain?.room) this.houseSet('air', this.bedGain.room.gain, BEDS.room * (1 - ss(0.45, 0.9, v)));
   }
 
   startBeds() {

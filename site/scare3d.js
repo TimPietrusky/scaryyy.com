@@ -13,8 +13,8 @@
 //     `live.face.draw(live, common, her)` after her body and before her hair's ribbons; that is the whole hook.
 //   * `Scare3D`: the choreographer. It owns no drawing of its own: once a frame while a scare runs it writes the
 //     controls (docs/proof/scare3d/CONTROLS.md): `live.face` (its jaw, gaze and how much of it shows),
-//     `live.hairPart`, and `live.jolt` in the room, or `live.stare` and `front.lunge` at the glass; and it shakes
-//     the page. At the glass it puts the lamp out first (main.js `scareLamp`: the picture's lamp, not the pad's),
+//     `live.hairPart`, and `live.jolt` in the room, or `live.stare` and `front.lunge` at the glass.
+//     At the glass it puts the lamp out first (main.js `scareLamp`: the picture's lamp, not the pad's),
 //     lets the room behind her go out of focus, and lights her face by the television. Back at 0, nothing of it is
 //     left and the lamp is as the pad has it.
 //
@@ -1308,6 +1308,20 @@ export class Scare3D {
     return [(hash(n + 1) * 2 - 1) * d, (hash(n + 2) * 2 - 1) * d * 0.7, (hash(n + 3) * 2 - 1) * d * 0.5];
   }
 
+  // Only the ghost crosses the glass. Independent CSS properties let the
+  // impact ride on top of the existing face zoom without moving the cabinet.
+  glassImpact(front, t, still) {
+    if (!front?.el) return;
+    const duration = Scare3D.JOLT[4];
+    const k = still || t < 0 || t >= duration ? 0
+      : Math.exp(-t / .06) * Math.cos(2 * Math.PI * 11 * t) * (1 - t/duration);
+    const {px,dir,roll} = this.joltWay;
+    css(front.el, Math.abs(k) > .005 ? {
+      translate: `${(px*k*Math.cos(dir)).toFixed(1)}px ${(px*k*Math.sin(dir)).toFixed(1)}px`,
+      rotate: `${(roll*k).toFixed(2)}deg`,
+    } : {translate:'', rotate:''});
+  }
+
   /** Everything, `t` seconds from the tap. */
   at(t) {
     const { live, front, sound } = this.her();
@@ -1543,14 +1557,8 @@ export class Scare3D {
     } else if (going && g >= e1) once('beds', () => (this.dropped && sound?.drop?.(false, undefined, Scare3D.BEDS_BACK[1]), (this.dropped = false)));
     // ---- she is drawn although hidden (from the hit)
     this.shows = armed ? 0 : going ? (lens ? (lunge > 0 ? 1 : 0) : 1 - smooth(g - e2, 0, Scare3D.FALL)) : clamp(t / 0.03, 0, 1);
-    const app = this.dom?.app ?? document.getElementById('app') ?? document.body;
-    // ---- the camera's jolt at the hit: one decaying impulse, a little roll and a few pixels, over a quarter of a
-    // second by the clock, then still
-    const ju = t - S0;
-    const jd = calm || going || ju < 0 || ju > Scare3D.JOLT[4] ? 0 : Math.exp(-ju / 0.06) * Math.cos(2 * Math.PI * 11 * ju) * (1 - ju / Scare3D.JOLT[4]);
-    const J = this.joltWay;
-    css(app, { transform: Math.abs(jd) > 0.005 ? `translate(${(J.px * jd * Math.cos(J.dir)).toFixed(1)}px, ${(J.px * jd * Math.sin(J.dir)).toFixed(1)}px) rotate(${(J.roll * jd).toFixed(2)}deg)` : '' });
     if (!lens) return;
+    this.glassImpact(front, t-S0, calm || going);
     // ---- at the glass: the room stays behind her, out of focus as she comes; held, a jerk of hers stirs her hair
     if (tw && tw.i !== this.twitched) {
       this.twitched = tw.i;
@@ -1779,14 +1787,11 @@ export class Scare3D {
       once('beds', () => (this.dropped && sound?.drop?.(false, undefined, Scare3D.BEDS_BACK[1]), (this.dropped = false)));
     }
     h.tear?.(null);
-    // the camera: pushed in toward her for the hit (in as she comes, held, eased back as she goes), and its jolt as she lands
+    // Only the camera inside the room moves. Its WebGL projection is clipped
+    // by the monitor, so the bezel and controls stay fixed at every size.
     const pin = calm || armed ? 0 : out3(clamp(t / (C.inT / 60 + R.push[2]), 0, 1));
     const pout = calm || armed ? 0 : smooth(t - C.outStart / 60, 0, R.push[3]);
     h.push?.(1 + (C.push - 1) * pin * (1 - pout));
-    const app = this.dom?.app ?? document.getElementById('app') ?? document.body;
-    const jd = calm || !shown || ju < 0 || ju > Scare3D.JOLT[4] ? 0 : Math.exp(-ju / 0.06) * Math.cos(2 * Math.PI * 11 * ju) * (1 - ju / Scare3D.JOLT[4]);
-    const J = this.joltWay;
-    css(app, { transform: Math.abs(jd) > 0.005 ? `translate(${(J.px * jd * Math.cos(J.dir)).toFixed(1)}px, ${(J.px * jd * Math.sin(J.dir)).toFixed(1)}px) rotate(${(J.roll * jd).toFixed(2)}deg)` : '' });
   }
 
   /**
@@ -1917,12 +1922,8 @@ export class Scare3D {
     this.shows = on;
     h.tear?.(null);
     if ('tear' in front) front.tear = null;
-    // the camera's jolt as she lands in the pose
-    const app = this.dom?.app ?? document.getElementById('app') ?? document.body;
     const ju = t - C.inT / 60;
-    const jd = calm || !shown || ju < 0 || ju > Scare3D.JOLT[4] ? 0 : Math.exp(-ju / 0.06) * Math.cos(2 * Math.PI * 11 * ju) * (1 - ju / Scare3D.JOLT[4]);
-    const J = this.joltWay;
-    css(app, { transform: Math.abs(jd) > 0.005 ? `translate(${(J.px * jd * Math.cos(J.dir)).toFixed(1)}px, ${(J.px * jd * Math.sin(J.dir)).toFixed(1)}px) rotate(${(J.roll * jd).toFixed(2)}deg)` : '' });
+    this.glassImpact(front, ju, calm || !shown);
     const d = this.layers();
     const A = h.boxes?.().app;
     const W = A?.w || d.app.clientWidth || innerWidth;
@@ -2103,7 +2104,7 @@ export class Scare3D {
     if (front) {
       if (typeof front.lunge === 'number') front.lunge = 0;
       front.away = front.fracture = null;
-      if (front.el) css(front.el, { zIndex: '', transform: '', transformOrigin: '' });
+      if (front.el) css(front.el, { zIndex: '', transform: '', transformOrigin: '', translate: '', rotate: '' });
       if ('aim' in front) front.aim = [0, 0];
       if ('fill' in front) front.fill = null;
     }
@@ -2146,8 +2147,6 @@ export class Scare3D {
       css(this.dom.dim, { display: 'none', opacity: '0', zIndex: '' });
       css(this.dom.shade, { display: 'none', opacity: '0', zIndex: '' });
     }
-    const app = this.dom?.app ?? document.getElementById('app');
-    if (app) css(app, { transform: '' });
     removeEventListener('keydown', this.onKey);
     document.removeEventListener('visibilitychange', this.onHide);
     removeEventListener('pagehide', this.onHide);

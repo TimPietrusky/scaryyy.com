@@ -15,7 +15,7 @@ import { JumpScare } from './scare.js';
 import { Front } from './front.js';
 import { Television, TV_GLSL } from './tv.js';
 import { TvFlash } from './tvflash.js';
-import { JoMeter } from './meter.js';
+import { JoMeter, addMonitor } from './meter.js';
 import { Radio, RADIO_GLSL, DIAL } from './radio.js';
 import { House } from './house.js';
 
@@ -559,7 +559,7 @@ function setup() {
 // a box read in a frame, after the scare has written its styles (the blur, the dark round her face, her layer's
 // transform), has the browser work out the whole page's style and layout again first, every frame. Where the
 // room's canvas is, is kept as its place within #app; the narrow screen's pan (`follow`, which moves it by a
-// transform) is put back on from `pan.px`, and #app's own jolt (the scare's) moves both alike.
+// transform) is put back on from `pan.px`. Scare effects never move the cabinet.
 const layout = { dirty: true, app: { w: 0, h: 0, left: 0, top: 0 }, canvas: { w: 0, h: 0, x: 0, y: 0 } };
 // Allow room for all three rows and the scope, even on a short laptop.
 // The cabinet and its controls scale together. Phones have their own layout.
@@ -725,7 +725,10 @@ sound.television = telly;
 // The TV pad (tvflash.js): her, for one frame, on his television. `tvFlashed`: what it does to Jo.
 const tvFlash = gl ? new TvFlash(gl, telly, { start: () => sound.play('tv_static', { gain: 0.32, into: sound.tvFilter, quietLog: true }), shown: (rec) => tvFlashed(rec) }) : null;
 // Jo's meter (meter.js): the whole game's resident card, over the pads. It reads Jo; it changes nothing.
-const meter = new JoMeter($('jo-meter'));
+const meter = new JoMeter(addMonitor('jo', 'Jo', 'ui/jo.png'));
+const rateLabel = meter.el.querySelector('.rate strong');
+rateLabel.id = 'bpm';
+meter.el.append($('fear-hint'));
 // Jo's own sounds (scripts/proof/14-sounds.mjs, packed by 15-now-pack.mjs).
 for (const name of ['hm', 'sigh', 'grunt', 'rage', 'couch_sit', 'step_a', 'step_b', 'step_c', 'kick', 'crash', 'bulb']) sound.files[name] = { file: `audio/${name}.mp3`, loop: false };
 window.__proofSound = sound;
@@ -1867,8 +1870,8 @@ function readPanel(dt) {
   if (S.time >= panelAt && S.time < panelAt + 0.2 && !!absent === (meter.el.dataset.signal === 'lost')) return;
   panelAt = S.time;
   const rate = absent ? '—' : String(Math.round(bpm));
-  if ($('bpm').textContent !== rate) {
-    $('bpm').textContent = rate;
+  if (rateLabel.textContent !== rate) {
+    rateLabel.textContent = rate;
     // Change speed without jumping to a different phase of the trace.
     const trace = meter.el.querySelector('.trace svg').getAnimations?.()[0];
     trace?.updatePlaybackRate?.(bpm / 60);
@@ -1926,18 +1929,6 @@ function step(dt) {
     live.shown = S.ghostOpacity > 0.5 && !FILM_GHOST;
     // (the screams are heard as where she is: in the room, or out before it: sound.js `aired`)
     sound.outside = !!live.outside;
-    // The house goes quiet as she comes near (QUEUE 16, sound.js `setNear`): near the camera (1 at the room's open
-    // side and past it, 0 from 2.2 m back) or near Jo (1 within 0.9 m, 0 past 2.6 m); shown or not.
-    {
-      const ss = (a, b, x) => {
-        const u = Math.max(0, Math.min(1, (x - a) / (b - a)));
-        return u * u * (3 - 2 * u);
-      };
-      const head = live.joAt;
-      const toJo = head ? 1 - ss(0.9, 2.6, Math.hypot(live.at.x - head[0], live.at.z - head[2])) : 0;
-      S.near = Math.max(ss(-2.2, 0, live.out), toJo);
-      sound.setNear(S.near, dt);
-    }
     // (Jo's lines dry when his head is near the camera, else with the room in them: sound.js `aired`)
     sound.joNear = !!man?.ready && !man.gone && !!man.head && live.depthOf(man.head) < Sound.NEAR[0];
     // (the scare's ambient pre-tells: only in a run)
@@ -2561,7 +2552,7 @@ window.__proof = {
     S.held = held;
   },
   /** Finish it: the pad (open or locked), the kill as it goes, his legs, her blood, and the split's count (Live.SPLIT, `split`). */
-  finish: () => ({ open: finishable(), locked: $('pad-finish').classList.contains('is-locked'), ariaDisabled: $('pad-finish').getAttribute('aria-disabled'), running: !!kill, t: kill?.t ?? null, dead: !!man?.dead, jo: man?.state ?? null, kicking: man?.kicking ?? 0, blood: live?.blood ?? 0, hunch: live?.hunch ?? 0, kneel: live?.kneel ?? 0, grounded: live?.grounded ?? null, legs: man?.dead && man.state === 'down' ? man.legLow().map((l) => ({ calf: l.calf, heel: l.heel, calfAt: l.calfAt, heelAt: l.heelAt })) : null, pool: poolNow(), meter: (() => { const r = meter.read(); const el = document.getElementById('jo-meter'); return { word: r.word, mood: r.mood, level: r.level, activity: r.activity, shown: el?.querySelector('.mood')?.textContent ?? null, data: el?.dataset.mood ?? null, bpm: $('bpm').textContent, label: el?.getAttribute('aria-label') ?? null }; })(), her: live ? { x: live.at.x, z: live.at.z, yaw: live.at.yaw } : null, split: live?.split ?? null, level: S.fearHold ?? (man?.ready && !man.gone ? meter.distress : 0), KILL }),
+  finish: () => ({ open: finishable(), locked: $('pad-finish').classList.contains('is-locked'), ariaDisabled: $('pad-finish').getAttribute('aria-disabled'), running: !!kill, t: kill?.t ?? null, dead: !!man?.dead, jo: man?.state ?? null, kicking: man?.kicking ?? 0, blood: live?.blood ?? 0, hunch: live?.hunch ?? 0, kneel: live?.kneel ?? 0, grounded: live?.grounded ?? null, legs: man?.dead && man.state === 'down' ? man.legLow().map((l) => ({ calf: l.calf, heel: l.heel, calfAt: l.calfAt, heelAt: l.heelAt })) : null, pool: poolNow(), meter: (() => { const r = meter.read(); const el = document.getElementById('jo-meter'); return { word: r.word, mood: r.mood, level: r.level, activity: r.activity, shown: el?.querySelector('.mood')?.textContent ?? null, data: el?.dataset.mood ?? null, bpm: rateLabel.textContent, label: el?.getAttribute('aria-label') ?? null }; })(), her: live ? { x: live.at.x, z: live.at.z, yaw: live.at.yaw } : null, split: live?.split ?? null, level: S.fearHold ?? (man?.ready && !man.gone ? meter.distress : 0), KILL }),
   /** For the check: Jo drawn flat above and below his knee, and counted (live.js Live.SPLIT); 0 to stop. */
   split: (v) => {
     Live.SPLIT = v;

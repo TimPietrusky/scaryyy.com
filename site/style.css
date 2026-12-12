@@ -918,7 +918,7 @@ body {
 @media (max-height: 520px) and (orientation: landscape) {
   :root {
     --edge: 10px;
-    --col: 174px;
+    --col: 214px;
     --col-gap: 16px;
     --bezel-w: 8px;
     --room-w: min(calc(100vw - var(--col) - var(--col-gap) - 2 * var(--edge) - 2 * var(--bezel-w)), calc((100vh - 2 * var(--edge) - 2 * var(--bezel-w)) * 16 / 9));
@@ -1511,12 +1511,12 @@ body {
 .monitor {
   grid-column: 1 / -1;
   display: grid;
-  grid-template: auto minmax(0, 1fr) / auto minmax(0, 1fr) auto;
+  grid-template: minmax(0,1fr) / auto 86px minmax(0,1fr) auto;
   align-items: center;
   position: relative;
-  height: 110px;
-  padding: 11px 13px 8px;
-  gap: 5px 10px;
+  min-height: 0;
+  padding: 9px 13px;
+  column-gap: 9px;
   overflow: hidden;
   color: #ffc461;
   font: bold 15px var(--font);
@@ -1556,8 +1556,8 @@ body {
   background: repeating-linear-gradient(transparent 0 2px,#0002 2px 3px),linear-gradient(165deg,#fff1,transparent 32%,#fff1 33%,transparent 34%);
 }
 .trace {
-  grid-column: 1 / -1;
-  grid-row: 2;
+  min-width: 0;
+  max-height: 48px;
   height: 100%;
   overflow: hidden;
   background: linear-gradient(#ffc16220 1px,transparent 1px) center / 100% 10px,
@@ -1566,7 +1566,7 @@ body {
 }
 .trace svg {
   display: block;
-  width: 133.333%;
+  width: 150%;
   height: 100%;
   fill: none;
   stroke: currentColor;
@@ -1575,7 +1575,8 @@ body {
   filter: drop-shadow(0 0 2px #ff9800b3);
   animation: pulse-scroll 1s linear infinite;
 }
-@keyframes pulse-scroll { to { transform: translateX(-25%); } }
+.trace path { vector-effect: non-scaling-stroke; }
+@keyframes pulse-scroll { to { transform: translateX(-33.333333%); } }
 .monitor[data-signal='alarm'] { color: #ff8863; }
 .monitor[data-signal='lost'] .trace svg { display: none; }
 .monitor[data-signal='lost'] .trace { background: linear-gradient(currentColor,currentColor) center / 100% 1px no-repeat; }
@@ -1587,8 +1588,11 @@ body {
   text-align: center;
 }
 .rate strong { display: block; font-size: 24px; letter-spacing: -0.06em; }
-/* The old receiver. Both panels share the same brushed aluminium casting. */
-#stage, #deck {
+/* Shared brushed aluminium, independent mounting plates. */
+#stage, .plate {
+  border: 0 solid transparent;
+  border-image: url('ui/plate.svg') 128 / calc(32 * var(--u));
+  border-radius: 6px;
   background:
     linear-gradient(106deg,#fff4, transparent 18%, #392e2017 47%, #fff3 66%, #110b0433 104%),
     repeating-linear-gradient(#291b100a 0 1px,#fff1 1px 2px,transparent 2px 4px),
@@ -1702,7 +1706,7 @@ body {
   }
   #deck .pad { width: 100%; height: var(--pad); }
   #deck .pad-name, #deck #pad-finish .pad-name { font-size: 12px; }
-  .monitor { height: max(120px,calc(var(--cabinet) - 492px)); }
+
 }
 @media (orientation: landscape) and (min-height: 521px) and (max-width: 1100px) {
   :root { --k: 0.8; }
@@ -1738,7 +1742,7 @@ body {
   #ready { min-width: 98px; height: 42px; }
   #app[data-phase='run'] #activity { grid-column: 2; height: 42px; padding-inline: 8px; max-width: 39vw; text-align:center; }
   #deck { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; padding: 13px 13px 17px; }
-  .monitor { height: 110px; }
+
   .rate strong { font-size:20px; }
   #deck .pad { width: 100%; height: var(--kh); gap: 3px; }
   #deck .pad-name, #deck #pad-finish .pad-name { font-size:11px; }
@@ -1824,11 +1828,35 @@ body {
 }
 /* Three room keys set the height. The paired controls share that same
    space in two equal rows, with identical key widths across the deck. */
-#deck { grid-template-rows: auto 1fr 1fr; }
-.bank.room { grid-column: 1; grid-row: 2 / span 2; grid-template-columns: minmax(0,1fr); gap: inherit; }
-.bank.ghost { grid-row: 2; }
-.bank.scare { grid-row: 3; }
-#deck .bank:not(.room) .pad { height: auto; align-self: stretch; gap: 7px; }
+#deck {
+  display: flex;
+  flex-direction: column;
+  height: calc(var(--cabinet) - 146px);
+  gap: 14px;
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+#residents {
+  display: grid;
+  grid-auto-rows: 64px;
+  padding: 13px 15px 15px;
+  gap: 8px;
+}
+#keys {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  padding: 14px 14px 18px;
+  grid-template: repeat(2,minmax(0,1fr)) / repeat(3,minmax(0,1fr));
+  gap: var(--spacing);
+}
+.bank.room { grid-column: 1; grid-row: 1 / span 2; grid-template: repeat(3,minmax(0,1fr)) / minmax(0,1fr); }
+.bank.ghost { grid-row: 1; }
+.bank.scare { grid-row: 2; }
+#deck .bank .pad { height: auto; min-height: 0; align-self: stretch; }
+#deck .bank:not(.room) .pad { gap: 7px; }
 @media (min-height: 670px) {
   #deck .bank:not(.room) .pad-glyph svg { width: 31px; height: 31px; }
 }
@@ -1844,7 +1872,7 @@ body {
 }
 @media (orientation: portrait) and (max-height: 669px) {
   #app { --pb: calc(2 * var(--pad) + 230px); }
-  .monitor { height: 48px; }
+
   #stage { width: calc(100vw - 24px); }
   #transport { --key-size: 36px; }
 }
@@ -1856,7 +1884,7 @@ body {
 }
 
 @media (max-height: 669px) and (orientation: portrait), (max-height: 520px) and (orientation: landscape) {
-  .monitor { height: 42px; grid-template: 1fr / auto auto minmax(0,1fr) auto; gap: 5px; padding: 4px 6px; }
+  .monitor { grid-template-columns: auto 58px minmax(0,1fr) auto; gap: 5px; padding: 4px 6px; }
   .monitor .portrait { width: 25px; height: 25px; }
   .monitor .trace { grid-column: 3; grid-row: 1; }
   .monitor .who b { font-size: 12px; }
@@ -1876,17 +1904,37 @@ body {
 @media (orientation: portrait) and (max-height: 669px) {
   #app { --pb: 335px; }
   #stage { bottom: 230px; }
-  #deck { gap: 7px; padding: 10px 12px 14px; }
+  #deck { height: 210px; }
   #deck .pad { height: 42px; gap: 1px; }
   #deck #pad-finish { gap: 1px; }
 }
 
 
-/* A locked press lights a two-line legend in the key itself. */
+@media (orientation: portrait) and (min-height:670px) {
+  #deck { height: calc(var(--bank) - max(12px,env(safe-area-inset-bottom)) - 10px); gap: 10px; }
+  #residents { grid-auto-rows: 56px; padding: 11px 13px 13px; }
+  .monitor { grid-template-columns: auto 77px minmax(0,1fr) auto; padding: 7px 10px; gap: 7px; }
+  .monitor .portrait { width: 36px; height: 36px; }
+  .monitor .mood { font-size: 11px; }
+  .rate { min-width: 36px; }
+}
+@media (orientation: landscape) and (max-height:520px) {
+  #deck { height: clamp(199px,calc(var(--room-h) - 90px),305px); }
+  #stage { gap: 7px; }
+  .trace path { stroke-width: 1.4; }
+  #transport #ready { letter-spacing: .04em; }
+}
+@media (orientation: portrait) and (max-height:669px), (orientation: landscape) and (max-height:520px) {
+  #deck { gap: 8px; }
+  #residents { grid-auto-rows: 38px; padding: 8px 10px 10px; }
+  #keys { padding: 9px 11px 13px; }
+  #deck .bank .pad { gap: 1px; }
+}
+/* A locked press uses the same glass without changing the row height. */
 #fear-hint:not([hidden]) {
+  position: absolute;
+  inset: 0;
   display: grid;
-  grid-column: 1 / -1;
-  grid-row: 2;
   place-content: center;
   gap: 3px;
   font: 700 13px/1.15 var(--font);
@@ -1894,10 +1942,9 @@ body {
 }
 #fear-hint strong { color: #ff9766; text-transform: uppercase; letter-spacing: .04em; }
 #fear-hint small { color: var(--amber); text-transform: lowercase; }
-.monitor:has(#fear-hint:not([hidden])) .trace { visibility: hidden; }
-@media (orientation: portrait) and (max-height: 669px), (orientation: landscape) and (max-height: 520px) {
-  .monitor:has(#fear-hint:not([hidden])) > :not(#fear-hint) { visibility: hidden; }
-  #fear-hint:not([hidden]) { position: absolute; inset: 0; grid-area: auto; font-size: 10px; }
+.monitor:has(#fear-hint:not([hidden])) > :not(#fear-hint) { visibility: hidden; }
+@media (orientation: portrait) and (max-height:669px), (orientation: landscape) and (max-height:520px) {
+  #fear-hint:not([hidden]) { font-size: 10px; }
 }
 #finish-hint {
   position: absolute;
@@ -2010,5 +2057,5 @@ body {
   #label b { font-size: clamp(9px,calc(var(--bez-y) * .68),16px); }
   #stage { top: max(5px,min(var(--bez-y),calc(50vh - 154px))); gap: 8px; padding: 10px 10px 12px; }
   #steps { font-size: 10px; height: 34px; }
-  .monitor { height: clamp(43px,calc(var(--room-h) - 309px),114px); }
+
 }
