@@ -46,7 +46,7 @@ export class Radio {
       this.on = true;
       this.pad.classList.add('is-on');
       this.pad.setAttribute('aria-pressed', 'true');
-      this.stopAudio = tune(this.sound.ctx, this.sound.master);
+      this.stopAudio = tune(this.sound.ctx, this.sound.master, this.sound.foley);
       this.caption('The old radio tunes itself. Three short notes, three long, three short.');
     }
     this.sound.play('click', { pan: 0.4, gain: 0.35 });
@@ -67,13 +67,15 @@ export class Radio {
 
 // A shortwave receiver hunting for a signal. Only this bus is stopped by
 // the switch. Audio stays behind the game's master mute, including in tests.
-function tune(ctx, master) {
+function tune(ctx, master, foley) {
   if (!ctx || !master) return null;
   const now = ctx.currentTime;
   const bus = ctx.createGain();
   const pan = ctx.createStereoPanner?.();
   if (pan) pan.pan.value = 0.4;
-  (pan ? bus.connect(pan) : bus).connect(master);
+  const output = pan ? bus.connect(pan) : bus;
+  output.connect(master);
+  if (foley) output.connect(foley.send);
   bus.gain.setValueAtTime(0, now);
   bus.gain.linearRampToValueAtTime(1, now + 0.09);
   const buffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.7), ctx.sampleRate);

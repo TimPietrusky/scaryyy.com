@@ -521,9 +521,6 @@ body {
   box-shadow: inset 0 0 0 2.5px #dedad3, inset 0 0 0 3.5px #b4b0bb;
   cursor: not-allowed;
 }
-#pad-finish.is-locked:active {
-  transform: none;
-}
 #pad-finish.is-on {
   background-color: #f2c3b8;
   background-blend-mode: multiply;
@@ -1498,13 +1495,22 @@ body {
   background-clip: padding-box;
   box-shadow: 0 2px 2px #000b, 0 6px 12px #0005;
 }
-#ready {
+#transport #ready {
   border-radius: 5px;
-  background: linear-gradient(#ffd68a,#f3a337 20%,#ffb447 75%,#ec9228 90%,#96551a 92%);
+  background:
+    url('ui/key-wear.svg') -180px -349px,
+    linear-gradient(114deg,#fff3 1%,transparent 23% 82%,#7d310214),
+    radial-gradient(ellipse at 50% 62%,#ffe19166,transparent 71%),
+    linear-gradient(#ffe69e,#f3a337 20%,#ffb447 75%,#ec9228 88%,#bb701b 91%,#844614 96%);
   text-shadow: 0 1px #fff4;
-  box-shadow: inset 0 1px 1px #fff9,inset 0 0 0 3px #ffe4a532, 0 0 0 3px #090a09, 0 3px 1px 1px #000,0 0 16px #f099273b;
+  box-shadow: inset 0 1px 1px #fff9,inset 0 0 0 3px #ffe4a532,inset 1px 0 2px #fff3b694,
+    0 0 0 3px #090a09, 0 3px 1px 1px #000,0 0 14px 2px #ff920845;
 }
-#ready:active { transform: translateY(2px); }
+#transport #ready:active {
+  transform: translateY(2px);
+  box-shadow: inset 0 2px 6px #732e0666, 0 0 0 3px #090a09;
+  transition-duration: 40ms;
+}
 
 /* Recessed amber monitor, also visible with sound muted. */
 #deck {
@@ -1552,14 +1558,22 @@ body {
 .monitor[data-mood='scared'] .mood { color: #ff916a; }
 .monitor[data-signal='lost'] .portrait { opacity: .48; }
 .monitor[data-signal='lost'] .portrait img { filter: grayscale(1) brightness(.65); }
-.monitor::after {
+/* All three displays sit behind the same curved, smoked cover. Keep
+   reflections static so the only moving layer on the meter is the ECG. */
+#steps, #activity { position: relative; }
+#steps::after, #activity::after, .monitor::after {
   content: '';
   position: absolute;
-  inset: 3px;
+  inset: 2px;
   pointer-events: none;
-  border-radius: 4px;
-  background: repeating-linear-gradient(transparent 0 2px,#0002 2px 3px),linear-gradient(165deg,#fff1,transparent 32%,#fff1 33%,transparent 34%);
+  border-radius: inherit;
+  background:
+    radial-gradient(ellipse 75% 15% at 38% 0%, #fff4d82b, transparent 90%),
+    linear-gradient(154deg,#fcf8de05 13%,#fff8cd10 25%,#fff8ce06 25.4% 28%,transparent 28.5% 76%,#fff8cd06 76.4%,transparent 86%),
+    repeating-linear-gradient(transparent 0 2px,#00000017 2px 3px);
+  box-shadow: inset 0 1px #fff3da26, inset 0 -1px #ffe3b220, inset 1px 3px 4px #0006;
 }
+.monitor[data-mood='dead'] .mood { display: none; }
 .trace {
   min-width: 0;
   max-height: 48px;
@@ -1567,7 +1581,7 @@ body {
   overflow: hidden;
   background: linear-gradient(#ffc16220 1px,transparent 1px) center / 100% 10px,
     linear-gradient(90deg,#ffc16220 1px,transparent 1px) center / 10px 100%;
-  mask-image: linear-gradient(90deg,transparent,#000 10%,#000 92%,transparent);
+  mask-image: linear-gradient(90deg,transparent,#0008 10%,#000c 42%,#000 80% 93%,transparent);
 }
 .trace svg {
   display: block;
@@ -1577,7 +1591,7 @@ body {
   stroke: currentColor;
   stroke-width: 2.1;
   stroke-linejoin: round;
-  filter: drop-shadow(0 0 2px #ff9800b3);
+  filter: drop-shadow(0 0 2px currentColor);
   animation: pulse-scroll 1s linear infinite;
 }
 .trace path { vector-effect: non-scaling-stroke; }
@@ -1599,29 +1613,60 @@ body {
   border-image: url('ui/plate.svg') 128 / calc(32 * var(--u));
   border-radius: 6px;
   background:
-    linear-gradient(106deg,#fff4, transparent 18%, #392e2017 47%, #fff3 66%, #110b0433 104%),
-    repeating-linear-gradient(#291b100a 0 1px,#fff1 1px 2px,transparent 2px 4px),
+    url('ui/patina.svg') 0 var(--tooling-y, 0px),
+    linear-gradient(106deg,#fff5,transparent 18%,#392e2017 47%,#fff3 66%,#110b0433 104%),
+    repeating-linear-gradient(#291b100b 0 1px,#fff1 1px 2px,transparent 2px 4px),
     linear-gradient(#c2b9a5dd,#938a77df), url('ui/rack.webp');
   box-shadow: 0 0 0 2px #090a08, inset 0 2px 1px #f6f1dd, inset 0 -3px 1px #544f43,0 6px 8px #0009;
 }
+#residents { --tooling-y: -48px; }
+#keys { --tooling-y: -92px; }
 #deck .monitor {
   border-radius: 8px;
   box-shadow: inset 0 3px 8px 2px #000, 0 0 0 2px #181613,0 1px 0 3px #f6edda70;
+}
+/* The moulded skirt and cast shadow shorten by exactly the travel of
+   the switch. Illuminated keys latch just above the physical stop. */
+@property --travel {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
 }
 #deck .pad {
   --cap: #e2d7bc;
   --skirt: #84785e;
   --face: #322c23;
-  --depth: 4px;
+  --stroke: 4px;
+  --travel: 0px;
+  --depth: calc(var(--stroke) - var(--travel));
+  --spill: transparent;
+  transform: translateY(var(--travel));
   color: var(--face);
   border: 1px solid #0b0b09;
   border-radius: 4px;
   background:
+    url('ui/key-wear.svg') var(--wear, 0 0),
     url('ui/key.svg') center / 100% 100% no-repeat,
     linear-gradient(115deg,#ffffed11,transparent 42%,#1308050d),var(--cap);
-  box-shadow: inset 0 1px 1px #fffc,inset 0 -1px 0 #0004, inset 1px 0 1px #fff3, 0 var(--depth) var(--skirt),0 var(--depth) 0 1px #060603,0 5px 3px 1px #0009;
+  background-blend-mode: normal;
+  box-shadow:
+    inset 0 1px 1px #fffc, inset 0 -1px 0 #0004, inset 1px 0 1px #fff3,
+    inset -1px -1px 3px #24140038,
+    0 var(--depth) var(--skirt), 0 var(--depth) 0 1px #060603,
+    0 calc(var(--depth) + 1px) var(--depth) 1px #000b,
+    0 0 12px 1px var(--spill);
   text-shadow: 0 1px #ffffff5e;
 }
+#deck .bank:not(.room) .pad { --stroke: 5px; }
+#pad-tv { --wear: -180px 0px; }
+#pad-radio { --wear: -360px 0px; }
+#pad-ghost { --wear: 0px -166px; }
+#pad-voice { --wear: -180px -166px; }
+#pad-scare { --wear: -360px -166px; }
+#pad-finish { --wear: 0px -340px; }
+#deck .pad-glyph svg { filter: drop-shadow(0 1px 0 #ffffff60); }
+#deck .ghost .pad-glyph svg, #pad-scare .pad-glyph svg,
+#pad-finish.is-locked .pad-glyph svg { filter: drop-shadow(0 1px 0 #0f0903b8); }
 #deck .pad-name { color: inherit; letter-spacing: .055em; font-family: 'Helvetica Neue', Arial, sans-serif; font-weight: 800; }
 #deck .ghost .pad { --cap: #45433d; --face: #f4edda; --skirt: #1c1a16; text-shadow: 0 1px #000b; }
 #deck #pad-scare { --cap: #b8381f; --skirt: #641808; --face: #fff3db; text-shadow: 0 1px #350b05; }
@@ -1647,27 +1692,37 @@ body {
   right: 7px;
   width: 5px;
   height: 5px;
-  background: radial-gradient(circle at 33% 24%,#998b7a,#422919 42%,#130e0a 75%);
-  box-shadow: 0 0 0 1px #0e0b07,0 1px 0 1px #fff5;
+  background: radial-gradient(circle at 32% 24%,#ffeecc 4%,#75452c 18%,#271509 56%,#673a21);
+  box-shadow: 0 0 0 1px #0e0b07,0 -1px 1px 1px #2417029c,0 1px 0 1.5px #fff8;
 }
 #deck .pad.is-on::after, #deck .pad.targeted::after, #deck #pad-finish:not(.is-locked)::after {
-  background: #fff0b0;
-  box-shadow: 0 0 1px 1px #8f4309,0 0 5px 2px #ffae21,0 0 12px 3px #ff7b00bb;
+  background: radial-gradient(circle at 40% 36%,#fff 13%,#fff6af 42%,#ffa11d 82%);
+  box-shadow: 0 0 0 1px #a95b15,0 1px 0 1.5px #ffefbca6,0 0 5px 2px #ffae21,0 0 14px 4px #ff8300b8;
 }
-#deck .pad.is-on, #deck .pad.targeted { filter: brightness(1.13); }
+#deck .pad.is-on, #deck .pad.targeted { filter: brightness(1.08); }
+#deck .pad.is-on:where(:not(#pad-finish)) {
+  --travel: calc(var(--stroke) - 2px);
+  --spill: #ff9a2838;
+}
 #deck #pad-finish:not(.is-locked) {
-  background: linear-gradient(#ffc690,#ff793e 10%,#ff5b29 87%,#fa4916);
-  box-shadow: inset 0 1px 3px #fff7da,0 3px #85240c,0 0 10px 2px #ff581e;
+  --cap: #ff6933;
+  --spill: #ff581ecc;
+  background: url('ui/key-wear.svg') var(--wear),url('ui/key.svg') center / 100% 100% no-repeat,
+    radial-gradient(ellipse,#ff9650, var(--cap) 58%,#f94813);
+  background-blend-mode: normal;
 }
 @media (hover: hover) {
   #deck .pad:where(:not(#pad-finish)):hover { filter: brightness(1.13); }
 }
-#deck .pad:not(.is-locked):active, #deck .pad.is-on:not(#pad-finish) {
-  transform: translateY(3px);
-  --depth: 1px;
+#deck .pad:not(.is-locked):not(.is-broken):active {
+  --travel: calc(var(--stroke) - 1px);
+  transition-duration: 40ms;
 }
-#deck .pad.is-hit { animation: key-travel 0.17s ease-out; }
-@keyframes key-travel { 35% { transform: translateY(3px); } }
+@media (prefers-reduced-motion: no-preference) {
+  #deck .pad { transition: --travel 115ms cubic-bezier(.15,.88,.25,1); }
+  #deck .pad.is-hit:not(.is-broken) { animation: key-travel .17s ease-out; }
+}
+@keyframes key-travel { 28%, 42% { --travel: calc(var(--stroke) - 1px); } }
 
 /* The hidden position is one mark, close to the floor. */
 #spot i {
@@ -1719,7 +1774,7 @@ body {
 @media (orientation: portrait), (max-height: 520px) {
   .vents, #deck .pad::after { display:none; }
   #label b { font-size: 17px; }
-  #deck .pad { --depth: 2px; }
+  #deck .pad, #deck .bank:not(.room) .pad { --stroke: 3px; }
   #app[data-phase='run'] #activity { height: 31px; font-size: 11px; }
 }
 @media (orientation: portrait) {
@@ -1803,19 +1858,24 @@ body {
   color: #e4e1d6;
   border: 1px solid #131616;
   border-radius: 5px;
-  background: linear-gradient(#626968, #424a49 14%, #343b3c 75%, #3c4444 87%, #1c2021 92%);
-  box-shadow: inset 0 1px 1px #fff5, inset 0 0 0 2px #ffffff07, 0 0 0 2px #090a09, 0 3px 1px #000;
+  background: url('ui/key-wear.svg') var(--wear, -253px -416px),
+    linear-gradient(108deg,#f9fbed0d,transparent 50%,#1013182e),
+    linear-gradient(#717875, #424a49 14%, #343b3c 75%, #3c4444 87%, #1c2021 92%);
+  background-blend-mode: normal;
+  box-shadow: inset 0 1px 1px #fff7, inset 0 0 0 2px #ffffff0c, inset 1px -2px 2px #0005, 0 0 0 2px #090a09, 0 3px 1px #000;
 }
+#pad-hud { --wear: -180px -416px; }
+#pad-sound { --wear: -313px -416px; }
 #transport .pad::after, #transport .pad-name { display: none; }
-#transport .pad-glyph svg { width: 19px; height: 19px; }
+#transport .pad-glyph svg { width: 19px; height: 19px; filter: drop-shadow(0 1px #0009); }
 #app[data-hud='off'] #spot { opacity: 0; }
 #transport #pad-hud[aria-pressed='false'] circle { display: none; }
 #transport .pad[aria-pressed='false'] {
   color: #b6b9b4;
-  background: linear-gradient(#202426,#303535);
+  background: url('ui/key-wear.svg') var(--wear),linear-gradient(#202426,#303535);
   box-shadow: inset 0 2px 3px #000a, 0 0 0 2px #080a0b, 0 3px #fff2;
 }
-#transport .pad:active { transform: translateY(2px); }
+#transport .pad:active { transform: translateY(2px); transition-duration: 40ms; }
 @media (hover:hover) {
   #transport button:hover { filter: brightness(1.12); }
 }
@@ -1969,7 +2029,7 @@ body {
 #deck #pad-finish.is-locked.explain .pad-name { visibility: hidden; }
 #deck #pad-finish.is-locked.explain #finish-hint { display: grid; }
 #deck #pad-finish.is-locked.explain::after { background: #ffb13f; box-shadow: 0 0 6px #fe9200; }
-#deck #pad-finish.is-locked:active { transform: translateY(2px); --depth: 1px; }
+#deck #pad-finish.is-locked:active { --travel: 1px; }
 @media (max-height: 669px), (max-width: 360px) {
   #finish-hint { font-size: 8px; line-height: 1.08; inset: 5px 0 0; letter-spacing: 0; }
 }

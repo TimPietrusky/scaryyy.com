@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="313" height="173" viewBox="0 0 313 173">
+  <!-- One tile of broken tooling marks. Offset for each piece of hardware. -->
+  <defs>
+    <path id="brush" d="M4 5h32m13 0h19m126 2h53M21 13h7m107 1h104M70 18h36m4 0h14M156 23h40m68-1h43M11 31h58m15 2h20m10 1h34m78-4h52M64 40h29m84 1h68M8 45h18m5 0h14m205 2h39M132 50h10m3 0h68M53 54h52m56 2h12M16 62h23m63-1h61m18 4h53m7 0h9M57 71h24m7 1h18m136-2h49M31 77h63m58-2h31m12 0h28M83 82h32m62 1h45m6 0h11M21 90h30m41 2h45m126-3h27M167 98h32m4 0h41M45 105h45m12 1h16m7-3h49M22 112h73m110-3h35m4 0h18M96 119h29m5 0h11m30-4h19m98 3h16M8 127h25m33-3h10m6 0h54m12 1h67M66 135h26m28 0h58m44-3h41m4 0h9M20 142h43m175 1h57M85 148h35m37-1h48m11 1h8M32 154h64m94 2h33m36-3h27M78 163h29m32-2h72m20 1h28M23 168h41m14 1h6m29-2h35m119 2h36"/>
+    <path id="wear" d="M9 10l17 3m-7 0 4 1M63 40l4-1M78 82l15-14m-7 9 2-2M32 126l6 1M139 8l24-4M154 9l8-2M174 50q6-10 14-13M187 40l1-1M201 100l-3 9m2-2-1 4M111 153q14 1 36-4M246 49l16 4m-6-3 3 1M233 134l9 1m-6 1 3 .3M304 78l-8 9M288 159l7-1"/>
+  </defs>
+  <g fill="none" stroke-width=".58" stroke-linecap="round">
+    <use href="#brush" stroke="#291305" opacity=".095"/>
+    <use href="#brush" y=".65" stroke="#fffbea" opacity=".11"/>
+    <use href="#wear" stroke="#100908" opacity=".19"/>
+    <use href="#wear" y=".62" stroke="#fffbe7" opacity=".24"/>
+  </g>
+</svg>

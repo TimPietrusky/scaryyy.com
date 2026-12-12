@@ -19,9 +19,24 @@
       <stop offset=".97" stop-color="#150a02" stop-opacity=".14"/>
       <stop offset="1" stop-color="#100802" stop-opacity=".4"/>
     </linearGradient>
+    <!-- A shallow dish with a polished patch where the thumb rests. -->
+    <radialGradient id="dish" cx=".49" cy=".45" r=".56">
+      <stop stop-color="#211204" stop-opacity=".07"/>
+      <stop offset=".74" stop-color="#322007" stop-opacity=".025"/>
+      <stop offset=".91" stop-color="#fff5df" stop-opacity=".075"/>
+      <stop offset="1" stop-color="#fff5df" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="polish" cy=".3">
+      <stop stop-color="#fffbe4" stop-opacity=".085"/>
+      <stop offset="1" stop-color="#fffbe4" stop-opacity="0"/>
+    </radialGradient>
   </defs>
+  <rect x="3" y="3" width="90" height="85" rx="5" opacity=".5" fill="url(#dish)"/>
+  <ellipse cx="46" cy="45" rx="36" ry="28" transform="rotate(-24 46 45)" opacity=".5" fill="url(#polish)"/>
   <rect width="96" height="96" rx="5" fill="url(#lip)"/>
   <rect width="96" height="96" rx="5" fill="url(#side)"/>
-  <path d="M3 83V7Q3 3 8 3H87" stroke="#fff" stroke-opacity=".27" stroke-width=".8" fill="none"/>
+  <path d="M3 83V7Q3 3 8 3H87" stroke="#fff" stroke-opacity=".38" stroke-width=".8" fill="none"/>
+  <path d="M5 77V10Q5 5 10 5H84" stroke="#27170b" stroke-opacity=".13" stroke-width=".6" fill="none"/>
+  <path d="M6 80V10Q6 6 10 6H84" stroke="#fff" stroke-opacity=".10" stroke-width=".5" fill="none"/>
   <path d="M4 86Q5 88 10 88H87Q92 88 92 83V6" stroke="#2e1a09" stroke-opacity=".17" stroke-width=".95" fill="none"/>
 </svg>

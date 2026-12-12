@@ -112,6 +112,16 @@ const HASTE = [0.82, 0.82, 0.98, 1.2];
 /** The cut at which he has had enough. */
 const ENOUGH = 3;
 
+// Name, seconds moving and seconds settling back into the programme.
+const FIDGETS = [
+  ['shift', 3.2, 1.8], ['scratch', 2.45, 3.1], ['lean', 3.1, 2.1],
+  ['doze', 3.05, 2.4], ['stretch', 2.7, 3.8],
+];
+// Occasional shifts of focus across the TV, as offsets from the centre
+// of the physical screen and seconds spent there.
+const FOCUS = [[.08,.12,2.4], [.47,.08,1.3], [-.36,-.09,2.1],
+  [.25,.14,3.8], [-.25,.04,1.8], [.02,-.13,3.1]];
+
 export class Man {
   /**
    * `live`: the page's live figure (her), which draws him and knows the room. `hooks`: what he can do to the page
@@ -294,7 +304,11 @@ export class Man {
     this.heardVoice = [];
     this.voice?.stop?.(); // (a scream does not go on over a start over)
     this.voice = null;
-    this.breath = 0;
+    this.elapsed = 0;
+    this.respiration = { phase:0, stress:0 };
+    this.memory = {};
+    this.idle = { action:null, age:0, next:2.6, index:0, check:null, side:-1,
+      focus:0, watching:0 };
     this.sounded = {};
     for (const leg of this.legs) Object.assign(leg, { lock: null, w: 0, step: null, down: true, pivot: null });
     this.look.to = null;
@@ -356,6 +370,7 @@ export class Man {
     const start = this.capturePose();
     this.releaseArm = null;
     this.thrown = thrown;
+    this.idle.action = null;
     this.voice?.stop?.();
     this.voice = null;
     Object.assign(this, { walk: null, next: null, turn: null, alarm: null, jolt: null, fright: null, reach: 0, reachTo: null, dead: true, kicking: 0, kickT: 0 });
@@ -549,7 +564,7 @@ export class Man {
       return;
     }
     this.t += dt;
-    this.breath += dt;
+    this.elapsed += dt;
     const say = (name, gain = 0.5, delay = 0) => this.hooks.sound?.(name, gain, delay);
     const once = (key, fn) => {
       if (!this.sounded[key]) {
@@ -563,11 +578,20 @@ export class Man {
       this.sight = (this.sight ?? 0) + dt;
       if (this.sight > 0.35) this.startle(world.her);
     } else this.sight = 0;
+    // At the door look back at the last place he actually saw her. A
+    // hidden move or one behind his back cannot update that position.
+    if (run && this.fright && world.her?.shown && this.sees(world.her.x, world.her.z)) {
+      const last = this.memory.sight ?? this.remember('sight', [world.her.x,1.45,world.her.z]);
+      last.at[0] = world.her.x;
+      last.at[2] = world.her.z;
+      last.time = this.elapsed;
+    }
     // ---- the lamp
     const lampOn = !!world.lampOn;
     if (!world.radio) this.radioHeard = false;
     if (run && !this.fright && !this.broken && lampOn !== this.lampWas) {
       if (!lampOn) {
+        this.remember('lamp', this.live.meta.lamp.at);
         this.anger++;
         this.wait = WAIT[Math.min(this.anger, WAIT.length - 1)];
         this.noticed = 0;
@@ -593,18 +617,27 @@ export class Man {
         } else if (run && world.radio && !this.radioHeard && !this.fright) {
           this.radioHeard = true;
           this.hooks.heardRadio?.();
-          this.hooks.caption?.('Jo turns towards the radio.');
-          this.alarm = { at: DIAL, way: 'radio', i: 0, t: 0, beats: [{ to: DIAL, for: 1.15, over: 1.8, body: 0.5 }] };
+          const radio = this.remember('radio', DIAL);
+          // A familiar fault earns a quicker response. Eventually he lets
+          // the set play out, unless he heard someone by it recently.
+          const voice = this.memory.voice;
+          const nearby = voice && this.elapsed - voice.time < 20 && len(sub(voice.at, DIAL)) < 1;
+          const ignore = radio.repeats >= 2 && !nearby;
+          this.hooks.caption?.(ignore ? 'Jo eyes the radio but stays put.' : 'Jo turns towards the radio.');
+          this.alarm = { at: DIAL, way: ignore ? 'stare' : 'radio', i: 0, t: 0,
+            beats: [{ to: DIAL, for: nearby ? 1.65 : radio.repeats ? .68 : 1.15, over: 1.8, body: ignore ? .19 : .5 }] };
           this.go('heard', 0.22);
-          say('hm', 0.42, 0.2);
+          say(radio.repeats ? 'sigh' : 'hm', ignore ? .27 : .42, .2);
         }
         break;
       }
       case 'wonder': {
         // Seated: his head goes to the lamp (then back to the screen, then to the lamp again), and he waits.
         const first = this.anger <= 1;
-        const glance = first && this.t > 1.5 && this.t < 2.3;
-        this.look.to = glance ? null : lookLamp;
+        const voice = this.memory.voice;
+        const wary = voice && this.elapsed - voice.time < 15;
+        const glance = (first || wary) && this.t > this.wait * .375 && this.t < this.wait * .575;
+        this.look.to = glance ? (wary ? voice.at : null) : lookLamp;
         this.look.much = 1;
         this.look.over = 1.9;
         this.look.body = 0.34;
@@ -719,7 +752,7 @@ export class Man {
         const glance = smooth(t, 1.72, 2.12) * (1 - smooth(t, 2.92, 3.32));
         this.reachTo = [d.ax - 0.09 - 0.085 * effort, 1.03 - 0.085 * effort, z + 0.12];
         this.reach = smooth(t, 0, 0.46) * (1 - 0.78 * glance) * (1 - smooth(t, 4.2, 4.65));
-        this.look.to = glance > 0.35 ? this.fright.at : this.reachTo;
+        this.look.to = glance > 0.35 ? (this.memory.sight?.at ?? this.fright.at) : this.reachTo;
         this.look.much = 1;
         this.look.body = 0.45;
         for (const at of [0.68, 1.38]) if (t >= at) once('pull' + at, () => {
@@ -893,6 +926,7 @@ export class Man {
         break;
     }
     if (this.gone) return;
+    this.life(dt);
     this.pose(dt);
   }
 
@@ -905,6 +939,7 @@ export class Man {
       this.rebase(hips[0], hips[2], this.root.yaw);
     }
     this.fright = { at: [her.x, 1.45, her.z] };
+    this.remember('sight', this.fright.at);
     this.reach = 0;
     // (pulled back into the couch at a scream already: his start goes on from there)
     const shrunk = this.state === 'heard' && this.alarm?.way === 'shrink' ? this.clipT : 0;
@@ -958,9 +993,11 @@ export class Man {
       this.heardAt = typeof performance !== 'undefined' ? performance.now() : 0;
     }
     // (the jolt: how hard, and which shoulder comes up first)
-    this.jolt = { t: 0, size: soft ? rnd(0.3, 0.5) : rnd(0.75, 1.25), side: Math.random() < 0.5 ? -1 : 1, shudder: rnd(30, 44) };
+    const familiar = this.remember(soft ? 'tv' : 'scream', at).repeats;
+    const surprise = 1 / (1 + familiar * (soft ? .5 : .16));
+    this.jolt = { t: 0, size: surprise * (soft ? rnd(0.3, 0.5) : rnd(0.75, 1.25)), side: Math.random() < 0.5 ? -1 : 1, shudder: rnd(30, 44) };
     this.hooks.flinch?.();
-    this.voice = this.hooks.sound?.('gasp', soft ? rnd(0.14, 0.24) : rnd(0.36, 0.56), rnd(0.02, 0.09));
+    this.voice = this.hooks.sound?.('gasp', surprise * (soft ? rnd(0.14, 0.24) : rnd(0.36, 0.56)), rnd(0.02, 0.09));
     const seatedNow = this.state === 'sit' || this.state === 'wonder' || this.state === 'heard';
     let way = 'listen';
     if (this.state === 'kick') {
@@ -978,6 +1015,7 @@ export class Man {
     // what he looks at, and how long: first the sound, then about the room (the screen: a short stare)
     if (way === 'stand') A.beats = [{ to: at, for: rnd(0.45, 0.9), over: 1.8, body: 0.5 }];
     else A.beats = this.lookRound(at, soft ? rnd(0.5, 0.9) : way === 'listen' ? rnd(1.0, 1.7) : rnd(1.3, 2.4));
+    if (soft && familiar) A.beats = [{to: at, for: .62, over: 1, body:.15}];
     this.reach = 0;
     if (seatedNow) {
       const clip = this.state === 'heard' ? this.clipT : 0;
@@ -1025,6 +1063,8 @@ export class Man {
     const n = (this.voiceStep = (this.voiceStep ?? 0) + 1);
     const rnd = (a, b) => a + Math.random() * (b - a);
     const at = [from.x, from.y ?? 1.4, from.z];
+    const prior = this.memory.voice;
+    const voice = this.remember('voice', at);
     const distress = this.hooks.distress?.() ?? 0;
     const seatedNow = this.state === 'sit' || this.state === 'wonder' || this.state === 'heard';
     const note = { n, at: Math.round(now), state: this.state, way: null, line: null, bolt: false, distress: Math.round(distress * 1000) / 1000 };
@@ -1048,6 +1088,11 @@ export class Man {
     const A = this.alarm;
     if (way === 'stand') A.beats = [{ to: at, for: rnd(0.45, 0.9), over: 1.8, body: 0.5 }];
     else A.beats = this.lookRound(at, n === 1 ? rnd(1.3, 2.4) : n === 2 ? rnd(1.4, 2.2) : rnd(2, 3));
+    // Two whispers in different places: check the old source, then
+    // confirm the new one. Repeated whispers keep his eyes on one spot.
+    if (prior && !voice.repeats && this.elapsed - prior.time < 24) {
+      A.beats.splice(1, 2, {to:prior.at,for:.74,over:1.35,body:.38}, {to:at,for:.88,over:1.4,body:.45});
+    } else if (voice.repeats) A.beats[0].for += .42;
     // (the first: his head goes to it, hardly his body; from the second his body comes round too)
     if (n === 1) for (const b of A.beats) b.body = Math.min(b.body, 0.15);
     this.reach = 0;
@@ -1596,10 +1641,11 @@ export class Man {
     } else if (this.state === 'down') this.lying(dt);
     else {
       this.looking(dt);
+      this.breathing();
+      if (this.idle.action) this.fidget();
       this.jolting(dt);
       this.reaching(dt);
       this.feet(dt, T.down);
-      this.breathing();
     }
 
     // to the picture
@@ -1911,7 +1957,7 @@ export class Man {
       const footRot = [...this.wr[leg.foot]];
       const isDown = down[i];
       // a step sound when a foot comes down on its way somewhere
-      if (isDown && !leg.down && dt > 0 && !seated && (this.state === 'walk' || this.state === 'turn')) this.hooks.sound?.(`step_${'abc'[Math.floor(Math.random() * 3)]}`, 0.16 + 0.07 * Math.min(3, this.anger) + (this.walk?.haste ? 0.08 : 0));
+      if (isDown && !leg.down && dt > 0 && !seated && (this.state === 'walk' || this.state === 'turn')) this.hooks.sound?.(`step_${'abc'[Math.floor(Math.random() * 3)]}`, 0.16 + 0.07 * Math.min(3, this.anger) + (this.walk?.haste ? 0.08 : 0), 0, fk);
       const landing = !leg.down && isDown;
       leg.down = isDown;
       if (isDown) {
@@ -1965,7 +2011,7 @@ export class Man {
         if (st.t >= 1) {
           leg.lock = [fk[0], planted, fk[2]];
           leg.step = null;
-          if (dt > 0 && !seated) this.hooks.sound?.(`step_${'abc'[Math.floor(Math.random() * 3)]}`, 0.14);
+          if (dt > 0 && !seated) this.hooks.sound?.(`step_${'abc'[Math.floor(Math.random() * 3)]}`, 0.14, 0, fk);
         }
       }
       if (!leg.lock || leg.w <= 0.001) continue;
@@ -1992,14 +2038,171 @@ export class Man {
       this.turnAt(leg.foot, qmul(footRot, [-now[0], -now[1], -now[2], now[3]]));
     }
   }
-  /** He breathes: a little, in his chest, always; harder when he is angry. */
+  // Bounded by source, with one location per sound. The count survives
+  // for the run, but familiarity wears off or breaks when a source moves.
+  remember(kind, at) {
+    const old = this.memory[kind];
+    const same = old && this.elapsed - old.time < 35 && len(sub(old.at, at)) < .72;
+    const note = { at:[...at], time:this.elapsed, count:(old?.count ?? 0)+1,
+      repeats:same ? Math.min(4, old.repeats + 1) : 0 };
+    this.memory[kind] = note;
+    if (kind !== 'sight') this.idle.check = note;
+    return note;
+  }
+
+  // Separate time from pose sampling. Drawing a held frame cannot start a
+  // gesture, change a memory or advance the breath heard in the room.
+  life(dt) {
+    if (dt <= 0) return;
+    const r = this.respiration;
+    const pressure = this.fright ? 1 : Math.max(this.state === 'fume' ? .74 : 0,
+      this.alarm ? .24 : 0, clamp(this.hooks.distress?.() ?? 0, 0, 1));
+    r.stress += (pressure-r.stress)*(1-Math.exp(-dt/(pressure > r.stress ? .48 : 3.8)));
+    const bpm = 14 + 23*r.stress + 1.1*Math.sin(this.elapsed*.43);
+    r.phase = (r.phase + dt*bpm*Math.PI/30) % (Math.PI*2);
+
+    const a = this.idle;
+    if (this.state !== 'sit' || (a.action && a.release > 0)) {
+      // Bring the hand back down progressively on an interruption.
+      if (a.action) {
+        a.release = (a.release ?? 0) + dt;
+        if (a.release >= .58) a.action = null;
+      }
+      a.next = a.check ? 1.4 : 3.2;
+      return;
+    }
+    // Let his head follow his eyes. The gaze controller eases him into
+    // each new direction. A remembered sound takes priority below.
+    const tv = this.live.meta.tv?.at;
+    if (tv && this.t > .85) {
+      if (a.watching <= 0) {
+        const [x,y,seconds] = FOCUS[a.focus++ % FOCUS.length];
+        a.screen = [tv[0]+x,tv[1]+y,tv[2]];
+        a.watching = seconds;
+      }
+      a.watching -= dt;
+      this.look.to = a.screen;
+      this.look.much = .68;
+      this.look.body = .17;
+    }
+    if (!a.action) {
+      a.next -= dt;
+      if (a.next > 0) return;
+      if (a.check && this.elapsed-a.check.time < 20) {
+        a.action = 'check';
+        a.target = a.check.at;
+        a.duration = 1.8 + .6*r.stress;
+        a.next = 2.8;
+      } else {
+        const n = a.index++;
+        const cycle = Math.floor(n/FIDGETS.length);
+        // Change order and handedness without consuming gameplay randomness.
+        [a.action,a.duration,a.next] = FIDGETS[(n+cycle*2)%FIDGETS.length];
+        a.side = ((n+cycle)%2) ? -1 : 1;
+        if (r.stress > .28 && (a.action==='doze' || a.action==='stretch')) a.action='lean';
+      }
+      a.check = null;
+      a.release = 0;
+      a.age = 0;
+    }
+    a.age += dt;
+    if (a.age >= a.duration) a.action = null;
+    if (a.action === 'check') {
+      this.look.to = a.target;
+      this.look.much = (.5 + .35*r.stress) * smooth(a.age,0,.42) * (1-smooth(a.age,a.duration-.7,a.duration));
+      this.look.body = .34;
+    }
+  }
+
+  // A small rise of the shoulders reads from behind even when he is sitting.
+  // Drive it and the chest from the same breath, before hand constraints.
   breathing() {
     const B = this.B;
-    if (B.spine_03 === undefined || this.state === 'sit' || this.state === 'wonder' || this.state === 'heard') return;
-    const hard = this.state === 'fume' ? 1 : 0.25 + 0.2 * Math.min(3, this.anger);
-    const a = Math.sin(this.breath * (this.state === 'fume' ? 7.5 : 3.1)) * 0.012 * hard;
+    if (B.spine_03 === undefined) return;
+    const {phase,stress} = this.respiration;
+    const inhale = .5-.5*Math.cos(phase+.25*(1-Math.cos(phase)));
+    const lift = (.065+.11*stress)*inhale;
     const side = qrot(this.wr[B.spine_03], this.sideAxis ?? (this.sideAxis = this.axisOf(B.spine_03, [1, 0, 0])));
-    this.turnAt(B.spine_03, qaxis(unit(side), a));
+    this.turnAt(B.spine_03, qaxis(unit(side), -.18*lift));
+    for (const s of ['l','r']) {
+      const shoulder = B['clavicle_'+s];
+      if (shoulder === undefined) continue;
+      const out = sub(this.wp[B['upperarm_'+s]], this.wp[shoulder]);
+      this.turnAt(shoulder, qaxis(unit(cross(out,[0,1,0])),lift));
+    }
+  }
+
+  // Seated accents on top of the original motion capture. His hips and
+  // feet stay planted. Look targets remain the gaze controller's job.
+  fidget() {
+    const {age:t, duration, action, side, release} = this.idle;
+    const B = this.B;
+    const fade = 1-smooth(release,0,.58);
+    const w = fade*smooth(t,0,.82)*(1-smooth(t,duration-.86,duration));
+    const forward = [Math.sin(this.seat.yaw),0,Math.cos(this.seat.yaw)];
+    const across = [forward[2],0,-forward[0]];
+    let lean = 0, roll = 0, nod = 0, tilt = 0;
+    switch (action) {
+      case 'shift':
+        roll = side*.16*w;
+        lean = .085*w;
+        tilt = -.14*w*side;
+        break;
+      case 'lean':
+        lean = .26*w;
+        nod = -.18*w;
+        break;
+      case 'doze': {
+        const droop = smooth(t,0,2.1)*(1-smooth(t,2.12,2.52));
+        nod = fade*(.41*droop-.07*smooth(t,2.32,2.55)*(1-smooth(t,2.56,3)));
+        tilt = -.17*side*fade*droop;
+        lean = .09*fade*droop;
+        break;
+      }
+      case 'stretch':
+        lean = -.085*w;
+        tilt = .25*w*side;
+        nod = -.18*w;
+        break;
+      case 'scratch':
+        lean = .16*w;
+        tilt = -.2*side*w;
+        nod = .08*w;
+        break;
+      case 'check': lean = .11*w; break;
+    }
+    if (B.spine_01 !== undefined) this.turnAt(B.spine_01,qmul(qaxis(across,lean),qaxis(forward,roll)));
+    this.turnAt(B.neck_01 ?? B.head,qmul(qaxis(across,nod),qaxis(forward,tilt)));
+    if (action === 'scratch') this.scratch(side,w, t);
+  }
+
+  // The wrist arcs around the shoulder on its way from lap to nape.
+  // The outside elbow pole keeps the forearm clear of the face.
+  scratch(side, w, t) {
+    if (w < .0001) return;
+    const s = side < 0 ? 'l' : 'r';
+    const B = this.B, wp = this.wp;
+    const up = B['upperarm_'+s], low = B['lowerarm_'+s], hand = B['hand_'+s];
+    const root = wp[up], neck = wp[B.neck_01 ?? B.head];
+    const wrist = add(neck,[side*.23,.094+.014*Math.sin(t*16),.026]);
+    const pole = add(root,[side*.42,-.19,-.13]);
+    const {mid,end} = twoBone(root,wrist,pole,len(sub(wp[low],root)),len(sub(wp[hand],wp[low])));
+    // Interpolate rotations to a solved pose. Solving each intermediate
+    // wrist position would pass close to the elbow's singularity.
+    const ease = q => qmix([0,0,0,1],q,w);
+    const undo = q => [-q[0],-q[1],-q[2],q[3]];
+    const upper = ease(between(sub(wp[low],root),sub(mid,root)));
+    // Swing around the ribs before reaching inward.
+    const arc = qyaw(-side * .82 * Math.sin(w*Math.PI));
+    const lower = qmul(arc,ease(between(sub(wp[hand],wp[low]),sub(end,mid))));
+    const knuckle = B['middle_01_'+s];
+    if (knuckle !== undefined) {
+      const toward = sub(add(neck,[side*.084,.05,.029]),end);
+      const palm = qmul(arc,ease(between(sub(wp[knuckle],wp[hand]),toward)));
+      this.turnAt(hand,qmul(undo(lower),palm));
+    }
+    this.turnAt(low,qmul(undo(upper),lower));
+    this.turnAt(up,upper);
   }
 
   // ---------------------------------------------------------------- for the page

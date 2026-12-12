@@ -83,7 +83,6 @@ const DOING = {
   leave: 'Heading for the door',
   door: 'Trying the stuck door handle',
   out: 'Outside, not looking back',
-  dead: 'Not moving',
 };
 /** The words under a resident who has gone (src/ui/hud.ts, the `.gone` line and the card's aria-label). */
 const GONE_LINE = 'left the house';
@@ -94,6 +93,15 @@ export function addMonitor(id, name, portrait) {
   row.setAttribute('aria-label', name);
   row.querySelector('.portrait img').src = portrait;
   row.querySelector('.who b').textContent = name;
+  // The trace moves to the left. Faint copies behind the beam stay on
+  // the same SVG clock when the pulse speeds up or slows down.
+  const beam = row.querySelector('.trace path');
+  for (const offset of [2.4, 1.2]) {
+    const trail = beam.cloneNode(false);
+    trail.setAttribute('transform', `translate(${offset} 0)`);
+    trail.setAttribute('opacity', offset > 2 ? '.12' : '.25');
+    beam.before(trail);
+  }
   document.getElementById('residents').append(row);
   return row;
 }
@@ -247,7 +255,7 @@ export class JoMeter {
     // (her voice, heard: jo.js counts the ones he took, as it does the screams)
     const voiced = !!man && (man.voiceN ?? 0) !== this.voiceWas && this.voiceWas !== null;
     if (man) this.voiceWas = man.voiceN ?? 0;
-    // (dead, Finish it: nothing lands on him and nothing wears off; the card says so until Start over)
+    // Keep his final state until Start over. Only the flat trace remains.
     if (man?.killed) {
       this.activity = 'dead';
       this.render();
@@ -331,10 +339,11 @@ export class JoMeter {
       write(value);
     };
     put('mood', `${m.mood}|${m.word}`, () => {
-      this.moodLabel.textContent = m.word;
+      this.moodLabel.textContent = m.mood === 'dead' ? '' : m.word;
       this.el.dataset.mood = m.mood;
     });
-    put('about', `${m.word}|${this.activity}`, () => this.el.setAttribute('aria-label', `Jo: ${m.mood === 'gone' ? GONE_LINE : m.word}. ${DOING[this.activity] ?? DOING.routine}.`));
+    put('about', `${m.word}|${this.activity}`, () => this.el.setAttribute('aria-label',
+      m.mood === 'dead' ? 'Jo' : `Jo: ${m.mood === 'gone' ? GONE_LINE : m.word}. ${DOING[this.activity] ?? DOING.routine}.`));
   }
 
   /** Everything, as numbers: for the check. */

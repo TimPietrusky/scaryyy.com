@@ -1033,6 +1033,7 @@ export class Scare3D {
      * The windup runs on the same clock as the scream. A second tap strikes at once.
      * `?windup=0`: none (the hit at the tap, as it was).
      */
+    this.direction = mode || this.calm ? 'watch' : h.direct?.(this.mode) ?? 'watch';
     this.lead = this.windup();
     this.hunt = this.mode === 'lens' ? this.huntFor(this.lead) : null;
     // A departure is only played at the glass, and never in reduced motion.
@@ -1055,8 +1056,8 @@ export class Scare3D {
     // (in the room too, its own kind of clip: `atRoom`)
     this.clip = this.hunt || this.mode === 'room' ? Scare3D.clipPlan(typeof Scare3D.FIX_SEED === 'number' ? Scare3D.FIX_SEED : (performance.now() * 1000) | 0, this.calm, takes, this.hunt ? 'lens' : 'room') : null;
     if (h.sound) h.sound.clipNext = this.clip;
-    // (at the glass, each hit of this page load a step closer: `Scare3D.ZOOM_STEPS`; `?zoom=` holds one for tests)
-    this.zoom = this.hunt ? Scare3D.ZOOM ?? Scare3D.ZOOM_STEPS[Math.min(Scare3D.lensHits, Scare3D.ZOOM_STEPS.length - 1)] : 1;
+    // Vary the composition without accumulating magnification across scares.
+    this.zoom = this.hunt ? Scare3D.ZOOM ?? Scare3D.ZOOM_STEPS[Scare3D.lensHits % Scare3D.ZOOM_STEPS.length] : 1;
     if (this.hunt) Scare3D.lensHits++;
     this.hitSeen = false;
     this.phase = null;
@@ -1124,6 +1125,15 @@ export class Scare3D {
   windup() {
     if (typeof Scare3D.FIX_WIND === 'number') return Scare3D.FIX_WIND;
     if (Scare3D.NO_WINDUP) return 0;
+    // Compression when Jo is watching, a longer silence after rapid hits.
+    // These are still the same interruptible intervals as a normal press.
+    if (this.direction && this.direction !== 'watch') {
+      const room = this.mode === 'room';
+      const [a,b] = room ? SCARE_CLIP.room.windup : Scare3D.WINDUP;
+      const t = this.direction==='linger' ? .82+.18*Math.random() :
+        this.direction==='pounce' ? .22*Math.random() : .28+.3*Math.random();
+      return a+(b-a)*t;
+    }
     if (this.mode === 'room') return SCARE_CLIP.room.windup[0] + Math.random() * (SCARE_CLIP.room.windup[1] - SCARE_CLIP.room.windup[0]);
     const [least, most, skew, apart] = Scare3D.WINDUP;
     const was = Scare3D.lastWind;
@@ -1704,7 +1714,7 @@ export class Scare3D {
       if (shown && !this.poseName) {
         const pose = this.ceiling
           ? Scare3D.draw('ceiling', ['snap', 'arch', 'stutter', 'hang'], this.lastCeilingPose)
-          : Scare3D.poseFor(live.constructor.SCARE_POSES);
+          : Scare3D.poseFor(live.constructor.SCARE_POSES, this.direction);
         if (this.ceiling) this.lastCeilingPose = pose;
         this.poseName = live.scareHit(len, Scare3D.FIX_POSE ?? pose);
       }
@@ -1794,27 +1804,16 @@ export class Scare3D {
     h.push?.(1 + (C.push - 1) * pin * (1 - pout));
   }
 
-  /**
-   * At the glass, the zoom of this one (`this.zoom`, from `Scare3D.ZOOM_STEPS`) and where her mouth is put for it
-   * (shares of the page), for a page `W` x `H`, her face's fill at 1x `base`, her mouth's place at 1x `ax`, `ay`.
-   * Her face is grown about its middle (brow to chin) as it is at 1x, then her screaming mouth's box
-   * (`Scare3D.MOUTH_BOX`) is pulled inside the page; and the zoom is no more than lets that box fit.
-   */
+  // Keep the tilted face including both eyes and the open jaw in the shot.
+  // Reserve space for the impact overshoot even on a narrow phone. Entry
+  // and exit can still cross the screen edge, only the landing is bounded.
   zoomAt(W, H, base, ax, ay) {
     const S = Math.min(W, H);
-    const f1 = S * base;
-    const [bw, bh, m, dx, dy] = Scare3D.MOUTH_BOX;
-    const mg = m * S;
-    const most = Math.min((W - 2 * mg) / (bw * f1), (H - 2 * mg) / (bh * f1));
-    const zoom = Math.max(1, Math.min(this.zoom ?? 1, most));
-    const f = f1 * zoom;
-    const hw = 0.5 * bw * f + mg;
-    const hh = 0.5 * bh * f + mg;
-    // (the box's middle is off her mouth's: lower, her jaw open, and toward the way her head is rolled)
-    const ox = ((this.pose?.roll ?? 0) < 0 ? -1 : 1) * dx * f;
-    const oy = dy * f;
-    const x = (2 * hw <= W ? clamp(ax * W + ox, hw, W - hw) : W / 2) - ox;
-    const y = (2 * hh <= H ? clamp(ay * H + 0.33 * (f - f1) + oy, hh, H - hh) : H / 2) - oy;
+    const zoom = Math.min(this.zoom ?? 1, .86 / base);
+    const f = S * base * zoom;
+    const inset = .033 * S;
+    const x = clamp(ax * W, .53*f + inset, W - .53*f - inset);
+    const y = clamp(ay * H, .74*f + inset, H - .32*f - inset);
     this.zoomUsed = zoom;
     return { zoom, at: [x / W, y / H] };
   }
@@ -2063,11 +2062,14 @@ export class Scare3D {
    * Her whole-body pose for the next hit in the room (the slot `live.scarePose`, { name, t 0..1 }, played above): picked
    * here from the names live.js offers, never the one before (`Scare3D.FIX_POSE` holds one). None offered: nothing.
    */
-  static poseFor(names) {
+  static poseFor(names, direction) {
     const all = Array.isArray(names) ? names.filter((n) => typeof n === 'string') : [];
     if (!all.length) return undefined;
     if (typeof Scare3D.FIX_POSE === 'string' && all.includes(Scare3D.FIX_POSE)) return (Scare3D.lastPose = Scare3D.FIX_POSE);
     const from = all.length > 1 ? all.filter((n) => n !== Scare3D.lastPose) : all;
+    const prefer = direction==='linger' ? ['hang','arch'] : direction==='pounce' ? ['snap','spider'] : [];
+    const choices = from.filter(name=>prefer.includes(name));
+    if(choices.length) return (Scare3D.lastPose=choices[Math.floor(Math.random()*choices.length)]);
     return (Scare3D.lastPose = from[Math.floor(Math.random() * from.length)]);
   }
 
@@ -2255,10 +2257,10 @@ Scare3D.ZOOM = (() => {          // ?zoom=<factor>, for tests only: every hit at
   const z = typeof location !== 'undefined' ? Number(new URLSearchParams(location.search).get('zoom')) : NaN;
   return Number.isFinite(z) && z > 0 ? z : null;
 })();
-Scare3D.ZOOM_STEPS = [1, 2, 2.5, 3];   // the hits at the glass of one page load, in turn: her face at the peak this many times as large; then the last, on
-Scare3D.lensHits = 0;            // hits at the glass so far in this page load (Start over keeps it; a reload starts it over)
+Scare3D.ZOOM_STEPS = [.84, .95, .78, .9];
+Scare3D.lensHits = 0;
 Scare3D.MOUTH_BOX = [0.34, 0.32, 0.045, 0.08, 0.05];   // her screaming mouth at the peak, lips and all: a box (her face's widths across, down) kept inside the page, this far in (of its shorter side), its middle this far toward the way her head rolls and down from her mouth's point (measured: docs/proof/scare-zoom); her face no larger than lets it fit
-Scare3D.CLOSE = 1.05;            // too close: her face this much larger than a full face at the glass was
+Scare3D.CLOSE = 1.05;
 Scare3D.STEPS = [[0, -6], [0.3, -18], [0.6, -40]];   // the beds step down as she is gone: seconds after the tap, dB
 Scare3D.FLINCH = [0.03, 2 / 60, 0.04];   // the camera flinches back after the jolt: by this much, in this long, this long after the hit
 Scare3D.HELD_FPS = 12;           // held, what she does steps at this many a second

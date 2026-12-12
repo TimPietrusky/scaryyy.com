@@ -5,6 +5,8 @@
 //
 // No build step, no libraries, nothing fetched but files beside the page: pictures as <img>, her numbers as a
 // module, sound by fetch.
+import { ROOM_VERT, WALL, galleryMesh, drawGallery } from './gallery.js';
+import { RoomEffects, PROPS } from './room-effects.js';
 import manifest from './assets/manifest.js';
 import room2 from './assets/room2.js';
 import { Live, ROOM_SHADOWS } from './live.js';
@@ -130,14 +132,6 @@ function depthAt(u, v) {
 }
 
 // ------------------------------------------------------------------ shaders
-const VERT = `#version 300 es
-in vec2 aPos;
-out vec2 vUv;
-void main() {
-  vUv = vec2(aPos.x * 0.5 + 0.5, 0.5 - aPos.y * 0.5);
-  gl_Position = vec4(aPos, 0.0, 1.0);
-}`;
-
 // (The same, for a pass that reads a render target: those are stored bottom row first.)
 const VERT_TARGET = `#version 300 es
 in vec2 aPos;
@@ -150,6 +144,7 @@ void main() {
 // The room: the light passes added up, each with its own strength, then the people's shadows laid over.
 // (Stored as the square root of linear light; \`hi\` is what was brighter than the first picture could hold.)
 const ROOM_FRAG = `#version 300 es
+precision highp int;
 precision highp float;
 in vec2 vUv;
 out vec4 o;
@@ -180,6 +175,8 @@ uniform mat4 uJoLampVP, uJoTvVP;
 uniform vec4 uJoL, uJoT, uJoFoot0, uJoFoot1, uJoUnder;
 // Finish it: his blood on the floor (S.pool). Where it comes from (x, z), how far it has run (m), how much shows
 // (0: none); the way it runs (x, z) and how much longer it is that way than across.
+${PROPS}
+${WALL}
 uniform vec4 uPool;
 uniform vec3 uPoolTo;
 vec3 pool(vec3 c, vec3 at) {
@@ -216,6 +213,7 @@ void main() {
   vec2 uv = base + uShear * (d - uPivot);
   d = texture(uDepth, uv).r;
   uv = base + uShear * (d - uPivot);
+  uv = uPrint==0 ? disturbed(uv) : vUv;
   // The television's picture can slip (a vertical roll): only inside its screen.
   vec2 tuv = uv;
   vec2 in01 = (uv - uTvRect.xy) / uTvRect.zw;
@@ -230,6 +228,8 @@ void main() {
   // The baked emitter is white. When a foreground object blocks the
   // programme, also exclude the emitter bleeding from adjacent texels.
   if (screenBounds > onScreen) tvPass = min(tvPass, vec3(.035));
+  vec3 rest = light(uRestLo, uRestHi, uv) * uRestW;
+  if(uPrint==0 && uv.y<.36 && uv.x>.26 && uv.x<.54) wall(uv,lamp,tvPass,rest);
   vec3 tv = tvPass * uTvLight;
   // (Eyes that have opened up for a dark room still see the picture on the screen, not a white rectangle.)
   vec2 soft = smoothstep(vec2(0.0), vec2(0.03), in01) * smoothstep(vec2(0.0), vec2(0.03), 1.0 - in01);
@@ -242,7 +242,6 @@ void main() {
   vec2 tvEdge = min(in01, 1.0-in01) * uTvRect.zw * uD16.zw;
   float rim = min(tvEdge.x, tvEdge.y);
   tv *= 1.0 - smoothstep(-4.0, -1.0, rim) * (1.0 - smoothstep(0.65, 2.0, rim));
-  vec3 rest = light(uRestLo, uRestHi, uv) * uRestW;
   // She is live, and in the room: where her shadow falls the lamp's light is taken away (the lamp's alone), the
   // television's too, more softly, and the floor is dark where her feet are.
   vec3 at = worldAt(uv);
@@ -283,12 +282,17 @@ void main() {
   float cold = (1.0 - smoothstep(0.0, 2.7, dot(rel,rel))) * uPresence.z * (1.0 - onScreen);
   c = mix(c, dot(c, vec3(0.21, 0.72, 0.07)) * vec3(0.39, 0.74, 1.0), cold * 0.85);
   c = radioLight(at, c);
+  c = glassAndWood(c,uv,in01,onScreen,at);
   c = pool(c, at);
   // The cut through the building is outside, under the night: it is not what the eye opens up for when the lamp
   // goes, and it is held at the exposure it had.
   c *= mix(1.0, uCutHold, texture(uDepth, uv).g);
   float jo = mix(shade(uJoShadow, uJoAt0, uJoRect0, uv), shade(uJoShadow, uJoAt1, uJoRect1, uv), uShadow.y);
   c *= mix(1.0, jo, uShadow.x) * mix(1.0, shade(uGhostShadow, uGhostAt, uGhostRect, uv), uShadow.z);
+  if(uPrint!=0) {
+    o = vec4(uEnc > 0.5 ? sqrt(min(c / 8.0, 1.0)) : c, frameCoverage());
+    return;
+  }
   // (A patch is laid over the room with a soft edge.)
   vec2 pin = uv * uSub.zw + uSub.xy;
   vec2 pe = smoothstep(vec2(0.0), uPatch.xy, pin) * smoothstep(vec2(0.0), uPatch.xy, 1.0 - pin);
@@ -424,6 +428,7 @@ out vec4 o;
 uniform sampler2D uScene, uSoft, uBloom;
 uniform float uExposure, uEnc, uTime, uFade, uCool, uAspect;
 uniform vec2 uFocus, uGrain;
+uniform float uStress;
 uniform vec4 uFin;       // the finish (scripts/proof/finish.py): mid power, toe from, toe to, corners (< 0: as before)
 uniform vec4 uFin2;      // the darks' cool pull with the lamp on, out; how much of their own hue they keep, on, out
 uniform vec2 uFin3;      // grain, how far out the lamp is
@@ -472,6 +477,13 @@ void main() {
   // When she is in the room, its light goes a little cold.
   float grey = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = mix(c, mix(vec3(grey), c, 0.9) * vec3(0.93, 0.99, 1.09), uCool);
+  // The periphery loses warmth gradually as Jo panics. Preserve exposure,
+  // lamp highlights, skin and the legibility of the near-black furniture.
+  float peripheral = smoothstep(.1,.82,length(away));
+  vec3 tone = c / (1. + c);
+  float low = 1. - smoothstep(.025,.35,grey);
+  c += tone * (vec3(-.06,.035,.092)*low + vec3(.04,.003,-.035)*(1.-low));
+  c = mix(c, mix(vec3(grey),c,.76)*vec3(.75,.955,1.14),uStress*peripheral*.68);
   c = filmic(c);
   if (uFin.w < 0.0) {
     c *= 1.0 - 0.2 * smoothstep(0.6, 1.25, length((at - 0.5) * vec2(uAspect, 1.0)));
@@ -522,7 +534,7 @@ function program(vs, fs) {
 }
 
 let P = null;
-let quad = null;
+let gallery, quad = null;
 let dustBuf = null;
 let floatTargets = false;
 const targets = {};
@@ -544,13 +556,14 @@ function setup() {
   floatTargets = !!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float');
   if (params.get('float') === '0') floatTargets = false;
   P = {
-    room: program(VERT, ROOM_FRAG),
+    room: program(ROOM_VERT, ROOM_FRAG),
     person: program(PERSON_VERT, PERSON_FRAG),
     dust: program(DUST_VERT, DUST_FRAG),
     blur: program(VERT_TARGET, BLUR_FRAG),
     post: program(VERT_TARGET, POST_FRAG),
     mix: program(VERT_TARGET, MIX_FRAG),
   };
+  gallery = galleryMesh(gl);
   quad = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, quad);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -723,6 +736,8 @@ const sound = new Sound(manifest.audio);
 // The television's programme (tv.js): its picture, its light on the room, its sound. It runs on its own clock.
 const telly = new Television();
 // The house gets worse as a run goes on (house.js): the set's static, the lamp's brownout, a channel change.
+const effects = new RoomEffects();
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const house = new House(sound, telly);
 const radio = new Radio($('pad-radio'), sound, caption);
 sound.television = telly;
@@ -750,8 +765,8 @@ function cutLamp(cut, by) {
   S.lampAt = S.time;
   $('pad-lamp').classList.toggle('is-on', cut);
   $('pad-lamp').setAttribute('aria-pressed', String(cut));
-  sound.play('click', { gain: 0.5 });
-  if (cut) sound.play('tick', { gain: 0.4, delay: 0.5 });
+  sound.play('click', { gain: 0.5, pan:-.68, reflect:true });
+  if (cut) sound.play('tick', { gain: 0.4, delay: 0.5, pan:-.68, reflect:true });
   sound.lamp(!cut);
   caption(cut ? 'The lamp is cut. Only the television lights the room.' : by === 'jo' ? 'Jo switches the lamp back on.' : 'The lamp is back.');
 }
@@ -888,6 +903,8 @@ function reset(to = 'prepare') {
   // (his blood on the floor goes with him: he is back; hers stays on her)
   S.pool = null;
   house.reset();
+  effects.reset();
+  if (scare.three) scare.three.constructor.lensHits = 0;
   radio.reset();
   S.lampOn = true;
   S.lampLevel = 1;
@@ -971,7 +988,7 @@ function toggleJo(to = !joWanted) {
 }
 // The Scare pad: her face at the glass, screaming (scare.js). It is for whoever is watching: nobody in the room
 // reacts to it, and nothing in the room changes.
-const scare = new JumpScare({ base: 'assets/scare/', muted: () => sound.muted, play: (hit) => sound.scare(undefined, hit), still: () => matchMedia('(prefers-reduced-motion: reduce)').matches && !params.has('motion'), her: () => ({ live: FILM_GHOST ? null : live, front, sound, set: SET, jo: man?.ready ? man : null, shown: S.ghost, again: S.again >= 0, lamp: scareLamp, tv: tvHiccup, boxes, defocus: (px) => (S.defocus = px), tear: (v) => (S.tear = v), hide: () => showGhost(false), push: scarePush }) });
+const scare = new JumpScare({ base: 'assets/scare/', muted: () => sound.muted, play: (hit) => sound.scare(undefined, hit), still: () => matchMedia('(prefers-reduced-motion: reduce)').matches && !params.has('motion'), her: () => ({ direct: mode => effects.direct(mode,man,live,meter.distress), live: FILM_GHOST ? null : live, front, sound, set: SET, jo: man?.ready ? man : null, shown: S.ghost, again: S.again >= 0, lamp: scareLamp, tv: tvHiccup, boxes, defocus: (px) => (S.defocus = px), tear: (v) => (S.tear = v), hide: () => showGhost(false), push: scarePush }) });
 let scareLit = false;
 let scareHeld = false;
 /**
@@ -1145,7 +1162,7 @@ function jumpScare() {
 }
 /** She, out before the room: once a frame, after the room is drawn. */
 function drawFront() {
-  if (front && live) front.frame(live, { view: view(), show: FILM_GHOST || scare.hiding ? 0 : Math.max(S.ghostOpacity, scare.shows), exposure: EXPOSURE * S.exposure, cool: S.cool * 0.5 * (1 - S.lampLevel), fade: S.fade, time: S.time, fin: FINISH.vig < 0 ? null : FINISH, lampOut: Math.min(1, Math.max(0, 1 - S.lampLevel)) });
+  if (front && live) front.frame(live, { crossing: !scare.showing && !kill && S.ghost && S.again < 0 && !S.held, view: view(), show: FILM_GHOST || scare.hiding ? 0 : Math.max(S.ghostOpacity, scare.shows), exposure: EXPOSURE * S.exposure, cool: S.cool * 0.5 * (1 - S.lampLevel), fade: S.fade, time: S.time, fin: FINISH.vig < 0 ? null : FINISH, lampOut: Math.min(1, Math.max(0, 1 - S.lampLevel)) });
 }
 /**
  * A click or a tap: on the floor, she goes there. Below where the floor ends, she comes out toward the camera, all
@@ -1271,7 +1288,7 @@ function finishPad() {
   }
   const hint = !open && S.time < explainUntil ? finishHint() : null;
   const goal = ready ? 'Finish It is ready.' : hint ? hint.message :
-    man?.gone ? 'Jo is outside.' : man?.dead ? 'Jo is down.' : man?.fright ? 'Jo is trying to flee.' : '';
+    man?.gone ? 'Jo is outside.' : man?.dead ? '' : man?.fright ? 'Jo is trying to flee.' : '';
   if ($('goal-status').textContent !== goal) $('goal-status').textContent = goal;
   const el = $('pad-finish');
   if (!!hint !== el.classList.contains('explain')) el.classList.toggle('explain', !!hint);
@@ -1605,7 +1622,11 @@ function press(id, byKey) {
     pad.classList.add('is-hit');
   }
   // (no pad's click in a scare: Scare itself never clicks, and nothing does while one runs)
-  if ((id !== 'pad-sound' || sound.muted) && id !== 'pad-scare' && id !== 'pad-hud' && !scare.showing) sound.play('press', { gain: 0.3 });
+  if ((id !== 'pad-sound' || sound.muted) && id !== 'pad-scare' && id !== 'pad-hud' && !scare.showing) {
+    const ivory = id === 'pad-lamp' || id === 'pad-tv' || id === 'pad-radio';
+    const rate = ivory ? 1.14 : id === 'pad-finish' ? .74 : id === 'pad-voice' || id === 'pad-ghost' ? .91 : 1;
+    sound.play('press', { gain:.3, rate, hz:ivory ? 7900 : 4300 });
+  }
   ACTIONS[id]();
 }
 const padByKey = new Map();
@@ -1864,7 +1885,7 @@ let panelAt = -1;
 const activities = {
   routine: 'Watching TV', notice: 'Listening', radio: 'Checking the radio',
   investigate: 'Going to the lamp', inspect: 'Checking the lamp',
-  startled: 'Startled', leave: 'Running for the door', door: 'Door stuck', out: 'Outside', dead: 'No pulse',
+  startled: 'Startled', leave: 'Running for the door', door: 'Door stuck', out: 'Outside', dead: '',
 };
 function readPanel(dt) {
   const absent = man?.gone || man?.killed;
@@ -1968,6 +1989,8 @@ function step(dt) {
     if (S.sight > 0.35 && S.phase === 'run') joSees();
   }
   if (lamp) lamp.step(dt);
+  sound.foley?.step(man, S.phase==='run' && man?.ready && !man.gone && !man.dead && !kill && !sound.muted);
+  effects.step(dt, man, live, scare, radio, meter.distress, reduced.matches && !params.has('motion'));
   readPanel(dt);
   // Jo.
   if (S.jo === 'turning' && t - S.joAt > 0.3) {
@@ -2168,6 +2191,7 @@ function draw() {
   let pr = P.room;
   gl.useProgram(pr.p);
   bind(pr, 'uDepth', 0, tex.depth);
+  bind(pr, 'uWallpaper', 6, tex.wall);
   bind(pr, 'uLampLo', 1, tex.room_lamp_lo);
   bind(pr, 'uLampHi', 2, tex.room_lamp_hi);
   bind(pr, 'uTv0Lo', 3, tex.room_tv_lo);
@@ -2198,6 +2222,7 @@ function draw() {
   gl.uniform1f(pr.u.uRestW, kRoom('room_rest'));
   gl.uniform4fv(pr.u.uCut, CUT.k);
   radio.bind(gl, pr.u);
+  effects.bind(gl,pr.u);
   gl.uniform3f(pr.u.uPresence, live.renderAt.x, live.renderAt.z, showHer);
   gl.uniform4fv(pr.u.uCutD, CUT.d);
   gl.uniform1f(pr.u.uDoorOpen, man?.doorOpen ?? 0);
@@ -2221,6 +2246,7 @@ function draw() {
   gl.uniform4f(pr.u.uPool, pl.x, pl.z, pl.r, pl.on);
   gl.uniform3f(pr.u.uPoolTo, 1, 0, KILL.pool[2] / KILL.pool[3]);
   drawQuad();
+  drawGallery(gl,pr.u,gallery);
   // 1b. the lamp kicked over: that part of the room again, from the pictures of it with the lamp gone and with the
   // lamp lying where it fell (the same light, the same shadows; a soft edge)
   if (lamp?.ready) {
@@ -2368,6 +2394,7 @@ function draw() {
   gl.uniform1f(pr.u.uCool, S.cool * 0.5 * (1 - S.lampLevel));
   gl.uniform1f(pr.u.uAspect, canvas.width / canvas.height);
   // (Focus is on the couch and the set: the middle of the room, a little left.)
+  gl.uniform1f(pr.u.uStress, effects.stress);
   gl.uniform2f(pr.u.uFocus, 0.44, 0.52);
   gl.uniform2f(pr.u.uGrain, Math.floor(S.time * 24) * 17.0, Math.floor(S.time * 24) * 29.0);
   gl.uniform4f(pr.u.uFin, FINISH.mid, FINISH.toe[0], FINISH.toe[1], FINISH.vig);
@@ -2435,7 +2462,7 @@ async function main() {
   resize();
   tex.none = texture(null);
   // (The room as it was rendered again: scripts/proof/16-room-pack.mjs.)
-  const jobs = [loadTexture('depth', 'now_room_depth.webp', 'rgb')];
+  const jobs = [loadTexture('depth', 'now_room_depth.webp', 'rgb'),loadTexture('wall','gallery_wall.webp','rgb')];
   for (const [name, info] of Object.entries(room2.room)) {
     jobs.push(loadTexture(`${name}_lo`, `now_${name}_lo.webp`, 'rgb'));
     if (info.hi) jobs.push(loadTexture(`${name}_hi`, `now_${name}_hi.webp`, 'rgb'));
@@ -2444,7 +2471,7 @@ async function main() {
   jobs.push(loaded);
   // Jo, live, and the lamp he can kick over.
   man = new Man(gl, live, {
-    sound: (name, gain, delay = 0) => sound.play(name, { gain, delay }),
+    sound: (name, gain, delay = 0, foot) => sound.foley?.resident(sound, man, name, gain, delay, foot),
     caption,
     // (her voice: he mutes the television, and how frightened he is, as the meter has it)
     tv: (on) => sound.hushTv(on),
@@ -2534,6 +2561,7 @@ async function main() {
 
 // For the capture and the checks (scripts/proof/06-capture.mjs): the same page, driven.
 window.__proof = {
+  effects: () => ({...effects}),
   ready: false,
   set: SET,
   loads,
@@ -2628,7 +2656,7 @@ window.__proof = {
   /** The room out of focus, as the scare at the glass asks for it (CSS pixels of blur; drawn in the last pass): with a value, set. */
   defocus: (px) => (px === undefined ? S.defocus ?? 0 : (S.defocus = px)),
   /** She, out before the room: whether the second canvas has her, how far out she is, what the near lens is. */
-  front: () => (front ? { ready: front.ready, on: front.on, size: [front.el.width, front.el.height], out: live.out, outside: live.outside, most: front.told?.most, far: front.told?.far, f: front.told?.f } : null),
+  front: () => (front ? { lead: front.lead?.weight ?? 0, ready: front.ready, on: front.on, size: [front.el.width, front.el.height], out: live.out, outside: live.outside, most: front.told?.most, far: front.told?.far, f: front.told?.f } : null),
   /** The scare's two controls (docs/proof/scare3d/CONTROLS.md): her stare and her lunge, 0..1 each. */
   stare: (v) => (v === undefined ? live.stare ?? 0 : (live.stare = v)),
   lunge: (v) => (v === undefined ? front?.lunge ?? 0 : front && (front.lunge = v)),

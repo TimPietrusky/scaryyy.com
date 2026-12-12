@@ -352,6 +352,55 @@ vec3 everywhere(int i, float t, vec3 n) {
   return sum / max(all, 1e-5);
 }`;
 
+// Offsets are measured in metres. Use the bind pose for the roots and groups:
+// lowering her head during a lunge must never move the hairline off her face.
+// The same field moves the shell, fine ribbons and both shadow maps.
+const DRAPE = `
+uniform vec3 uLagHair;
+uniform vec3 uLagGown;  // hem spring in xz, motion strength in y (0 for Jo)
+uniform vec4 uLoose;    // head spring in xz, twist in radians, time in seconds
+uniform float uCrown;
+vec3 lockFall(vec3 rest, float swing, float strip, float freedom) {
+  float lengthK = 1.0 - smoothstep(uCrown - 0.60, uCrown - 0.12, rest.y);
+  vec3 d = uLagHair * swing;
+  if (uLagGown.y == 0.0 || lengthK <= 0.0) return d;
+  // Neighbouring strands move in locks, with more freedom at the ends of
+  // loose ribbons. The phase travels down a lock after the scalp moves.
+  float group = dot(rest.xz, vec2(47.0, 29.0));
+  float wave = sin(group + 1.8 * uLoose.w - 3.3 * lengthK + strip);
+  float fine = sin(2.6 * group - 3.1 * uLoose.w + 4.0 * lengthK + strip);
+  float tip = lengthK * (0.85 + 0.15 * wave) * freedom;
+  d.xz += uLoose.xy * tip;
+  vec3 local = vec3(rest.z, 0.0, -rest.x) * (uLoose.z * tip);
+  local.xz += vec2(wave, fine * 0.66) * (0.0035 + strip * 0.001) * tip * uLagGown.y;
+  // The ceiling transform reverses local up. Draw the ends away from her
+  // neck and down in world space, keeping the parting clear of the eyes.
+  float fall = max(-uPlace[1].y, 0.0) * lengthK * lengthK * freedom;
+  local.xz += rest.xz * (0.32 * fall);
+  d.y -= fall * (0.118 + 0.015 * wave);
+  return d + mat3(uPlace) * local;
+}
+vec3 drape(vec3 rest, vec3 world, float kind) {
+  if (kind > 0.5 && kind < 1.5) {
+    float swing = 1.0 - smoothstep(uCrown - 0.60, uCrown - 0.12, rest.y);
+    // At the shoulders the shell shares triangles with the dress. Keep
+    // these anchored and let the separate ribbons fall past them.
+    world += lockFall(rest, swing, 0.0, smoothstep(1.13, 1.34, rest.y));
+  } else if (kind > 1.5 && kind < 2.5 && uLagGown.y > 0.0 && rest.y < 0.78) {
+    // Fine folds over the eight chains already in contact with her legs.
+    // Restrict the extra motion to the bottom, away from her knees.
+    float hem = 1.0 - smoothstep(0.09, 0.66, rest.y);
+    float wave = sin(dot(rest.xz, vec2(35.0, -27.0)) + 6.0 * hem - uLoose.w * 2.4);
+    float gather = max(-uPlace[1].y, 0.0) * hem;
+    vec3 fold = vec3(rest.z, 0.0, -rest.x) * (0.54 * uLoose.z);
+    fold.xz += rest.xz * (0.024 * uLagGown.y * wave + 0.17 * gather);
+    world.xz += uLagGown.xz * hem;
+    world += mat3(uPlace) * fold * hem;
+    world.y -= gather * (0.060 + 0.015 * wave);
+  }
+  return world;
+}`;
+
 const BODY_VERT = `#version 300 es
 precision highp float;
 layout(location = 0) in vec3 aPos;
@@ -365,8 +414,7 @@ uniform mat4 uVP;
 uniform vec4 uDepthOf;     // the view's forward (xyz) and the camera's own place along it
 uniform vec2 uD16;         // the exact depth's near and far
 uniform vec3 uSH[70];      // the light from everywhere: five heights, fourteen sides
-uniform vec3 uLagHair, uLagGown;
-uniform float uCrown;
+${DRAPE}
 out vec3 vWorld, vNormal, vAmbient, vParts, vRest, vPartCut;
 out vec2 vUv;
 out float vShade, vKind, vDepth;
@@ -387,7 +435,7 @@ void main() {
   float kind = aShade.y * 255.0;
   float hair = step(0.5, kind) * step(kind, 1.5);
   float cloth = step(1.5, kind) * step(kind, 2.5);
-  pw.xyz += uLagHair * hair * smoothstep(uCrown - 0.12, uCrown - 0.6, pm.y) + uLagGown * cloth * smoothstep(0.8, 0.12, pm.y);
+  pw.xyz = drape(vRest, pw.xyz, kind);
   // Keep the hem on her side of the surface, even upside down on the ceiling.
   float up = sign(uPlace[1].y);
   pw.y += up * cloth * max(0.0, 0.006 - up * (pw.y - uPlace[3].y));
@@ -726,7 +774,8 @@ void main() {
   float wrap = mix(0.16, 0.36, skin) * (1.0 - hair);
   vec3 direct = lamp * max(0.0, (nl + wrap) / (1.0 + wrap));
   direct += lamp * skin * uSkinGlow * smoothstep(-0.4, 0.0, nl) * smoothstep(0.5, 0.0, nl);
-  direct += tvLight(vWorld, Nb, wrap * 0.6);
+  vec3 fromTV = tvLight(vWorld, Nb, wrap * 0.6);
+  direct += fromTV;
   // (out before the room, a little cold light from this side: or she is one black shape there and nothing of her reads)
   vec3 nearTo = normalize(uToEye + vec3(0.0, 0.3, 0.0));
   float bare = skin * (1.0 - hair) * uHer;
@@ -740,6 +789,15 @@ void main() {
   // The light from everywhere, less what her own body shades of it; the folds turn it a little too.
   vec3 around = vAmbient * mix(0.35, 1.0, vShade) * (0.82 + 0.18 * dot(Nb, N) + 0.25 * (dot(Nb, vec3(0.0, 1.0, 0.0)) - N.y));
   vec3 c = base / 3.14159265 * (around + direct);
+  // Grazing light picks out loose fibres and the warmer, translucent edge
+  // of ears and hands. Modulate by the real sources so the silhouette still
+  // goes dark with the room. Keep the separately keyed lens portrait intact.
+  float grazing = 1. - clamp(dot(Nb,uToEye),0.,1.);
+  float fibre = grazing*grazing*grazing;
+  vec3 edgeLight = min(vec3(.74),lamp*.34 + fromTV + .15*vAmbient);
+  float porous = clamp(1.-hair-skin,0.,1.);
+  c += fibre * edgeLight * (.033*porous + .023*hair + skin*vec3(.067,.029,.018)) * (1.-.86*bare);
+  c *= .82+.18*smoothstep(.00,.095,vWorld.y);
   // Hair: a dark thing with a sheen along it, where a strand lies square between the light and the eye.
   vec3 down = normalize(vec3(0.0, -1.0, 0.0) - N * dot(vec3(0.0, -1.0, 0.0), N) + N * 0.001);
   vec3 H = normalize(l + uToEye);
@@ -787,7 +845,8 @@ uniform mat4 uVP;
 uniform vec4 uDepthOf;
 uniform vec2 uD16;
 uniform vec3 uSH[70];
-uniform vec3 uLagHair, uToEye;
+uniform vec3 uToEye;
+${DRAPE}
 out vec3 vWorld, vNormal, vTangent, vAmbient;
 out vec2 vUv;
 out float vDepth, vFly;
@@ -836,7 +895,7 @@ void main() {
   t = dot(t, t) > 1e-8 ? normalize(t) : vec3(0.0, -1.0, 0.0);
   vec3 n = mat3(uPlace) * (mat3(sk) * partTurn(aNor, turn));
   n = dot(n, n) > 1e-8 ? normalize(n) : vec3(0.0, 1.0, 0.0);
-  pw.xyz += uLagHair * aSwing * 1.25;
+  pw.xyz += lockFall(p0, aSwing * 1.25, aPar.z, 1.0);
   vec3 side = cross(t, uToEye);
   side = side / max(length(side), 1e-4);
   // (A ribbon is turned to face the eye, so at her outline half its width stands out past her head: seen through the
@@ -903,15 +962,14 @@ layout(location = 4) in vec4 aWeights;
 layout(location = 5) in vec2 aShade;
 ${SKIN}
 uniform mat4 uVP;
-uniform vec3 uLagHair, uLagGown;
-uniform float uCrown;
+${DRAPE}
 out vec3 vAt;
 void main() {
   vec3 p = mix(uBoxLo, uBoxHi, aPos);
   vec3 pm = (skinOf(aJoints, aWeights) * vec4(p, 1.0)).xyz;
   vec4 pw = uPlace * vec4(pm, 1.0);
   float kind = aShade.y * 255.0;
-  pw.xyz += uLagHair * step(0.5, kind) * step(kind, 1.5) * smoothstep(uCrown - 0.12, uCrown - 0.6, pm.y) + uLagGown * step(1.5, kind) * step(kind, 2.5) * smoothstep(0.8, 0.12, pm.y);
+  pw.xyz = drape(p, pw.xyz, kind);
   vAt = pw.xyz;
   gl_Position = uVP * vec4(pw.xyz, 1.0);
 }`;
@@ -1412,6 +1470,9 @@ export class Live {
     this.hairPart = 0;
     this.parting = { p: [0, 0, 0], v: [0, 0, 0], was: 0, t: 0 };
     this.lagGown = { p: [0, 0, 0], v: [0, 0, 0] };
+    this.locks = { p: new Float32Array(4), v: new Float32Array(3), x: 0, z: 0 };
+    this.quietFabric = new URLSearchParams(globalThis.location?.search).has('motion')
+      ? null : globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
     this.vel = [0, 0];
     this.feet = [[s.x, 0, s.z], [s.x, 0, s.z]];
     this.nBody = LIVE.body;
@@ -1851,6 +1912,8 @@ export class Live {
       l.p = [0, 0, 0];
       l.v = [0, 0, 0];
     }
+    this.locks.p.fill(0);
+    this.locks.v.fill(0);
     this.vel = [Math.sin(this.at.yaw) * this.at.speed, Math.cos(this.at.yaw) * this.at.speed];
     this.skirt.set = false;
     this.faceTo = null;
@@ -1894,7 +1957,7 @@ export class Live {
     const go = this.go;
     // Where she is going, and how fast: this is not what is seen. It is where she "is", moving quickly and
     // smoothly; what is seen catches up with it in bursts (below).
-    let want = 0;
+    let want = 0, limit = Infinity;
     let heading = this.faceTo ?? go.yaw;
     if (this.faceTo !== null && Math.abs(angleTo(a.yaw, this.faceTo)) < 0.05) this.faceTo = null;
     if (this.keys.x || this.keys.z) {
@@ -1903,12 +1966,15 @@ export class Live {
     } else if (this.path.length) {
       let [tx, tz] = this.path[0];
       let left = Math.hypot(tx - go.x, tz - go.z);
-      while (this.path.length > 1 && left < 0.15) {
+      // Do not round a tight corner into a blocked cell beside the plant.
+      while (this.path.length > 1 && left < .15 &&
+          (left < .001 || this.floor.clear(go.x, go.z, ...this.path[1]))) {
         this.path.shift();
         [tx, tz] = this.path[0];
         left = Math.hypot(tx - go.x, tz - go.z);
       }
-      if (left < 0.04) {
+      limit = left;
+      if (this.path.length === 1 && left < .04) {
         this.path.shift();
       } else {
         heading = Math.atan2(tx - go.x, tz - go.z);
@@ -1920,8 +1986,9 @@ export class Live {
     go.yaw = heading;
     go.speed += clamp(want - go.speed, -14 * dt, 9 * dt);
     if (go.speed < 0.01 && want === 0) go.speed = 0;
-    const dx = Math.sin(go.yaw) * go.speed * dt;
-    const dz = Math.cos(go.yaw) * go.speed * dt;
+    const travel = Math.min(go.speed*dt, limit);
+    const dx = Math.sin(go.yaw) * travel;
+    const dz = Math.cos(go.yaw) * travel;
     // (Should she ever be somewhere she cannot stand, she may go out of it.)
     if (!this.floor.shut(go.x + dx, go.z + dz) || this.floor.shut(go.x, go.z)) {
       go.x += dx;
@@ -2703,6 +2770,7 @@ export class Live {
       const mz = a.z - this.was.z;
       const far = Math.hypot(mx, mz);
       const turn = angleTo(this.was.yaw, a.yaw);
+      this.fabricStep(dt, mx, mz, turn, cy, sy);
       if (S.set && dt > 0 && (far > 0.03 || Math.abs(turn) > 0.12)) {
         const keep = far > 0.03 ? 1 - 0.03 / far : 0;
         const ang = Math.abs(turn) > 0.12 ? turn * (1 - 0.12 / Math.abs(turn)) : 0;
@@ -2797,7 +2865,9 @@ export class Live {
             S.was[at + e] = p[e];
             p[e] += v + (hangs[c][j][e] - p[e]) * pull;
           }
-          p[1] -= 3.0 * h * h;
+          // The simulation stays in floor coordinates when the figure is
+          // hung from the ceiling. Reverse the pull, keeping the leg constraints.
+          p[1] += (this.ceiling ? 3.0 : -3.0) * h * h;
           S.p[at] = p[0];
           S.p[at + 1] = p[1];
           S.p[at + 2] = p[2];
@@ -2866,6 +2936,55 @@ export class Live {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, nb, gl.RGBA, gl.FLOAT, this.boneData);
   }
 
+  // Follow a point on the moving hairline. This catches a sudden tilt or
+  // twist even when the feet never move. Lag from a change of position is
+  // already carried by lagHair, so this spring only takes head motion.
+  fabricStep(dt, mx, mz, turn, cy, sy) {
+    const L = this.locks, G = this.lagGown;
+    const b = this.bone.head * 16;
+    const m = this.boneData;
+    const x = m[b + 4] * 1.48 + m[b + 8] * .10 + m[b + 12];
+    const z = m[b + 6] * 1.48 + m[b + 10] * .10 + m[b + 14];
+    const dx = x - L.x, dz = z - L.z;
+    L.x = x;
+    L.z = z;
+    if (this.quietFabric?.matches) {
+      L.p.fill(0);
+      L.v.fill(0);
+      G.p.fill(0);
+      G.v.fill(0);
+      return;
+    }
+    // At the glass a millimetre can occupy several pixels.
+    const near = clamp(this.out / 2.2, 0, 1);
+    G.p[1] = 1 - 0.52 * near;
+    L.p[3] = this.time;
+    if (!this.skirt.set || dt <= 0) return;
+    L.p[0] = clamp(L.p[0] - (dx * cy + dz * sy) * .28, -.034, .034);
+    L.p[1] = clamp(L.p[1] - (dz * cy - dx * sy) * .28, -.034, .034);
+    L.p[2] = clamp(L.p[2] - turn * .21, -.16, .16);
+    G.p[0] = clamp(G.p[0] - mx * .09, -.013, .013);
+    G.p[2] = clamp(G.p[2] - mz * .09, -.013, .013);
+    // The hem is heavier. Both springs coast after a stop. A small fixed
+    // upper bound on the integration step keeps dropped frames stable.
+    const steps = Math.ceil(dt / .008), h = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      for (let e = 0; e < 3; e++) {
+        L.v[e] -= (114 * L.p[e] + 9 * L.v[e]) * h;
+        L.p[e] += L.v[e] * h;
+        if (e === 1) continue;
+        G.v[e] -= (55 * G.p[e] + 6.5 * G.v[e]) * h;
+        G.p[e] += G.v[e] * h;
+      }
+    }
+  }
+
+  fabricUniforms(pr) {
+    this.gl.uniform3fv(pr.u.uLagGown, this.lagGown.p);
+    this.gl.uniform4fv(pr.u.uLoose, this.locks.p);
+    this.gl.uniform1f(pr.u.uCrown, LIVE.height);
+  }
+
   /**
    * Her hair's parting on its way to `hairPart`: each of three springs chases it (her quick locks, the middling, the
    * slow), goes past it and settles; it falls shut without going past. By the time it is given, never by the clock.
@@ -2909,8 +3028,44 @@ export class Live {
     this.lagHair.v[0] -= Math.sin(this.at.yaw) * k;
     this.lagHair.v[2] -= Math.cos(this.at.yaw) * k;
   }
+  // Fit one arm on the front copy only, after copying from the untouched
+  // rig. Each delta rotates about its joint. Carry the elbow and wrist on
+  // their parent's turn so even a partial reach keeps both bone lengths.
+  leadArm(from, {side, amount, angle}) {
+    const upper = this.bone['upperarm_' + side];
+    const lower = this.bone['lowerarm_' + side];
+    const hand = this.bone['hand_' + side];
+    const shoulder = from.world[upper].t;
+    const elbow = from.world[lower].t;
+    const wrist = from.world[hand].t;
+    const u = sub(elbow, shoulder), f = sub(wrist, elbow);
+    const sign = side === 'l' ? 1 : -1;
+    const to = [shoulder[0] + .11 * sign, shoulder[1] - .266 * Math.cos(angle), shoulder[2] + .266 * Math.sin(angle)];
+    const pole = [shoulder[0] + .18 * sign, shoulder[1] - .19, shoulder[2] - .09];
+    const {mid, end} = twoBone(shoulder, to, pole, Math.hypot(...u), Math.hypot(...f));
+    const armTurn = turnBetween(norm(u), norm(sub(mid, shoulder)));
+    const carry = (parent, old, target) => qmul(turnBetween(norm(qrot(parent, old)), norm(target)), parent);
+    const elbowTurn = carry(armTurn, f, sub(end, mid));
+    const m = this.boneData, b = 16 * hand;
+    const handTurn = carry(elbowTurn, [-m[b+4], -m[b+5], -m[b+6]], [0, -Math.cos(angle - .46), Math.sin(angle - .46)]);
+    const apply = (bone, delta, pivot, at, next) => {
+      const t = delta[3] < 0 ? -amount : amount;
+      const q = [delta[0]*t, delta[1]*t, delta[2]*t, 1 - amount + delta[3]*t];
+      const len = Math.hypot(...q);
+      for (let i = 0; i < 4; i++) q[i] /= len;
+      const offset = sub(at, qrot(q, pivot));
+      for (let j = 16 * bone; j < 16 * (bone+1); j += 4) {
+        const col = qrot(q, [m[j], m[j+1], m[j+2]]);
+        for (let i = 0; i < 3; i++) m[j+i] = col[i] + offset[i] * m[j+3];
+      }
+      if (next) return qrot(q, sub(next, pivot)).map((v, i) => at[i] + v);
+    };
+    const movedElbow = apply(upper, armTurn, shoulder, shoulder, elbow);
+    const movedWrist = apply(lower, elbowTurn, elbow, movedElbow, wrist);
+    apply(hand, handTurn, wrist, movedWrist);
+  }
   /** As another of her is at this moment (front.js draws her a second time, on its own canvas): where, and how she is posed. */
-  mirror(from) {
+  mirror(from, lead = null) {
     this.hairPart = from.hairPart;
     this.parting.p = [...from.parting.p];
     this.parting.t = from.parting.t;
@@ -2918,7 +3073,10 @@ export class Live {
     this.stare = from.stare;
     this.lunge = from.lunge;
     this.boneData.set(from.boneData);
+    if (lead) this.leadArm(from, lead);
     this.lagHair.p = [...from.lagHair.p];
+    this.locks.p.set(from.locks.p);
+    for (let i = 0; i < 3; i++) this.lagGown.p[i] = from.lagGown.p[i];
     this.feet = from.feet.map((f) => [...f]);
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.bones);
@@ -3424,8 +3582,7 @@ export class Live {
       gl.uniform3fv(pr.u.uBoxLo, box.lo);
       gl.uniform3fv(pr.u.uBoxHi, box.hi);
       gl.uniform3fv(pr.u.uLagHair, this.lagHair.p);
-      gl.uniform3f(pr.u.uLagGown, 0, 0, 0);
-      gl.uniform1f(pr.u.uCrown, LIVE.height);
+      this.fabricUniforms(pr);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.bones);
       gl.uniform1i(pr.u.uBones, 0);
@@ -3560,8 +3717,7 @@ export class Live {
     gl.uniform3fv(pr.u.uBoxLo, LIVE.box.lo);
     gl.uniform3fv(pr.u.uBoxHi, LIVE.box.hi);
     gl.uniform3fv(pr.u.uLagHair, this.lagHair.p);
-    gl.uniform3f(pr.u.uLagGown, 0, 0, 0);
-    gl.uniform1f(pr.u.uCrown, LIVE.height);
+    this.fabricUniforms(pr);
     gl.uniform1i(pr.u.uBones, 0);
     if (pr.u.uDQ) gl.uniform1f(pr.u.uDQ, 0);
     gl.activeTexture(gl.TEXTURE0);
@@ -4005,8 +4161,7 @@ export class Live {
       gl.uniform4fv(pr.u.uChest, Live.PART_CHEST);
       gl.uniform3fv(pr.u.uSkin, Live.SKIN);
       gl.uniform3fv(pr.u.uSkinGlow, look.SKIN_GLOW);
-      gl.uniform3f(pr.u.uLagGown, 0, 0, 0);
-      gl.uniform1f(pr.u.uCrown, LIVE.height);
+      this.fabricUniforms(pr);
       gl.uniform3fv(pr.u.uHand, look.HAND);
       gl.uniform1f(pr.u.uBump, Live.BUMP);
       gl.uniform1f(pr.u.uHairDark, Live.HAIR_DARK);
@@ -4040,6 +4195,7 @@ export class Live {
       if (!Live.RIBBONS) gl.colorMask(false, false, false, false);
       bind = common(pr, her);
       bind('uStrands', this.strands);
+      this.fabricUniforms(pr);
       gl.uniform3fv(pr.u.uHairColour, look.HAIR);
       gl.uniform3fv(pr.u.uSheen, look.SHEEN);
       gl.enable(gl.BLEND);

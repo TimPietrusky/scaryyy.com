@@ -108,6 +108,8 @@ uniform sampler2D uLayer;
 ${FRACTURE}
 uniform vec2 uPx, uGrain;
 uniform float uExposure, uEnc, uFade, uCool;
+uniform vec4 uCabinet;
+uniform float uCast;
 // (the scare's one-frame tear, as the room's last pass has it (main.js TEAR): kind 1 a scanline offset, 2 the
 // colours split, 3 a pop of light; how much; its seed)
 uniform vec4 uTear;
@@ -157,8 +159,18 @@ void main() {
     c = vec4(r.r, c.g, b.b, max(c.a, max(r.a, b.a)));
   }
   if (uBreak.w > .5) c *= 1. - smoothstep(-.032, .022, ageAt(uv));
+  // The cutout below her belongs to the game. Beyond the glass the light
+  // hits the hardware, leaving a soft, offset shadow of her actual pose.
+  float shadeAlpha=0.;
+  vec2 panel=abs(vec2(uv.x,1.-uv.y)-uCabinet.zw-uCabinet.xy*.5)-uCabinet.xy*.5;
+  if(uCast>.001 && c.a<.998 && max(panel.x,panel.y)>0.){
+    vec2 d=vec2(.004,.006)/uScale;
+    vec2 q=uv-vec2(.013,-.012)/uScale;
+    shadeAlpha=.25*uCast*(texture(uLayer,q+d).a+texture(uLayer,q-d).a+
+      texture(uLayer,q+vec2(-d.x,d.y)).a+texture(uLayer,q+vec2(d.x,-d.y)).a);
+  }
   if (c.a < 0.003) {
-    o = vec4(0.0);
+    o = vec4(0.,0.,0.,shadeAlpha);
     return;
   }
   vec3 l = c.rgb / c.a * uExposure;
@@ -179,7 +191,7 @@ void main() {
   if (uTear.x > 2.5) l = min(l * (1.0 + 0.9 * uTear.y) + 0.08 * uTear.y, vec3(1.0));
   float n = (hash(floor(gl_FragCoord.xy / 1.6) + uGrain) + hash(gl_FragCoord.xy + uGrain.yx) - 1.0) * 0.5;
   l += n * (0.05 * (1.0 - 0.6 * dot(l, vec3(0.333))) + 1.0 / 255.0);
-  o = vec4(max(l, vec3(0.0)) * uFade * c.a, c.a);
+  o = vec4(max(l, vec3(0.0)) * uFade * c.a, c.a+shadeAlpha*(1.-c.a));
 }`;
 
 function compile(gl, vs, fs) {
@@ -429,6 +441,52 @@ export class Front {
     return [(x * 0.5 + 0.5) * L.page[0], (0.5 - y * 0.5) * L.page[1]];
   }
 
+  // She leads the crossing with one hand. Her feet travel in jumps, so
+  // time the lift and release by the uninterrupted walk, but fit the palm
+  // to the lower lip of the picture using the pose actually on screen.
+  crossingHand(live, p, L) {
+    if (!p.crossing || !live.shown || live.quietFabric?.matches || this.away || this.lunge) {
+      this.lead = null;
+      return null;
+    }
+    const distance = live.go.z - live.floor.end;
+    const portrait = L.page[1] > L.page[0];
+    const release = portrait ? 2.09 : 2.36;
+    const forward = live.go.speed > .04 && Math.cos(live.go.yaw) > .25;
+    const strength = forward ? smooth(distance, .28, 1.12) * smooth(distance, release + .51, release) : 0;
+    if (!this.lead) {
+      if (!strength) return null;
+      this.lead = { side: live.at.x > 2.5 ? 'r' : 'l', last: live.time, weight: 0 };
+    }
+    const lead = this.lead;
+    const dt = clamp(live.time - lead.last, 0, .08);
+    lead.last = live.time;
+    lead.weight += clamp(strength - lead.weight, -dt * 6, dt * 5);
+    if (!strength && lead.weight < .001) {
+      this.lead = null;
+      return null;
+    }
+    const a = live.at, c = Math.cos(a.yaw), s = Math.sin(a.yaw);
+    const amount = lead.weight * smooth(c, .25, .75);
+    if (amount < .001) return null;
+    const shoulder = live.world[live.bone['upperarm_' + lead.side]].t;
+    const m = this.twin.camera(this.view(p.view, L));
+    const lip = 1 - 2 * (L.room[3] + L.room[1] + Math.min(.018 * L.room[1], 6 / L.page[1]));
+    const x = shoulder[0] + (lead.side === 'l' ? .11 : -.11);
+    // Pivot through a natural arc until the base of her fingers meets
+    // the rim. Before it comes within reach she simply leads with her arm.
+    let low = portrait ? .52 : .75, high = 1.53;
+    for (let i = 0; i < 6; i++) {
+      const angle = (low + high) * .5;
+      const y = shoulder[1] - .266 * Math.cos(angle) - .095 * Math.cos(angle - .46);
+      const z = shoulder[2] + .266 * Math.sin(angle) + .095 * Math.sin(angle - .46);
+      const q = this.bend([a.x + c*x + s*z, a.y + y, a.z + c*z - s*x], L.lens);
+      if (m[1]*q[0] + m[5]*q[1] + m[9]*q[2] + m[13] < lip) low = angle;
+      else high = angle;
+    }
+    return { side: lead.side, amount, angle: (low + high) * .5 };
+  }
+
   /**
    * Once a frame, after the room is drawn. `p`: view (the room's), show (how much of her is to be seen),
    * exposure, cool, fade, time (as the room's last pass has them).
@@ -437,6 +495,7 @@ export class Front {
     const el = this.el;
     const on = this.ready && live.ready && live.fronted && p.show > 0.003 && !!live.lit;
     if (!on) {
+      this.lead = null;
       if (this.on) {
         this.on = false;
         el.hidden = true;
@@ -474,7 +533,7 @@ export class Front {
     // Her light out here: the room's straight lights reach her as far as they reach (the lamp's and the
     // television's, on her back); the light from everywhere stays in the room.
     this.dim = 1 - (1 - Front.DARK) * smooth(L.out, 0, Front.DARK_BY);
-    twin.mirror(live);
+    twin.mirror(live, this.crossingHand(live, p, L));
     if (was) [live.at.x, live.at.y, live.at.z] = was;
     twin.maps(true, false);
     const enc = this.float ? 0 : 1;
@@ -499,6 +558,8 @@ export class Front {
       gl.uniform1f(pr.u.uEnc, enc);
       gl.uniform1f(pr.u.uFade, p.fade);
       gl.uniform1f(pr.u.uCool, p.cool);
+      gl.uniform4fv(pr.u.uCabinet,L.room);
+      gl.uniform1f(pr.u.uCast, .34*smooth(L.out,0,.62)*p.fade*(fx?0:1));
       const fin = p.fin;
       gl.uniform4f(pr.u.uFin, fin ? fin.mid : 0, fin ? fin.toe[0] : 0, fin ? fin.toe[1] : 0, 0);
       gl.uniform4f(pr.u.uFin2, fin ? fin.cool[0] : 0, fin ? fin.cool[1] : 0, fin ? fin.keep[0] : 0, fin ? fin.keep[1] : 0);

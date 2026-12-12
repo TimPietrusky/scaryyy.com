@@ -1,3 +1,4 @@
+import { Foley } from './foley.js';
 import { mixClip } from './clip-mix.js';
 /** True under automation (navigator.webdriver): the page plays nothing through the speakers. `?audible=1` overrides. */
 export const SILENT = typeof navigator !== 'undefined' && !!navigator.webdriver && !/[?&]audible=1\b/.test(typeof location !== 'undefined' ? location.search : '');
@@ -208,6 +209,7 @@ export class Sound {
     this.speaker.gain.value = !given && SILENT ? 0 : 1;
     this.speaker.connect(ctx.destination);
     this.master.connect(this.speaker);
+    this.foley = new Foley(ctx, this.master);
     // The beds and the television's sound go through one more gain of their own: the scare's drop-out (`drop`)
     // and the ambient pre-tells' dips (`duck`) take them down, and nothing else (Jo's voice, the one-shots).
     this.amb = ctx.createGain();
@@ -305,13 +307,13 @@ export class Sound {
    * sounding then, over `over` seconds. A cue (CUES) plays its parts. Gives back what can let it go again:
    * fade(seconds) (he is out of the door: his voice goes with him) and stop(); or null if there is no sound.
    */
-  play(name, { gain = 0.5, delay = 0, over = 0.06, pan = 0, into = null, quietLog = false } = {}) {
+  play(name, { gain = 0.5, delay = 0, over = 0.06, pan = 0, into = null, quietLog = false, rate = 1, hz = 0, reflect = false } = {}) {
     const ctx = this.ctx;
     if (!ctx) return null;
     // (a tab that was put away can come back with its sound held: any sound asked for lets it go on)
     if (!this.rendering && ctx.state !== 'running') ctx.resume?.().catch(() => undefined);
     if (CUES[name]) {
-      const parts = CUES[name](this).map(([part, g, after, o]) => this.play(part, { gain: g * gain, delay: delay + after, over: o }));
+      const parts = CUES[name](this).map(([part, g, after, o]) => this.play(part, { gain: g * gain, delay: delay + after, over: o, pan }));
       return { fade: (seconds, when) => parts.forEach((p) => p?.fade(seconds, when)), stop: (when) => parts.forEach((p) => p?.stop(when)) };
     }
     const take = this.aired(name);
@@ -319,7 +321,7 @@ export class Sound {
     if (!buf) {
       // (The first press is also what lets sound start, so it comes before the one-shots are decoded: it sounds as
       // soon as they are, a few frames late, rather than not at all.)
-      if (this.oneShots && !this.shotsIn && !this.rendering) this.oneShots.then(() => this.play(name, { gain, delay, over, pan, into, quietLog }));
+      if (this.oneShots && !this.shotsIn && !this.rendering) this.oneShots.then(() => this.play(name, { gain, delay, over, pan, into, quietLog, rate, hz, reflect }));
       return null;
     }
     const at = ctx.currentTime + delay;
@@ -332,11 +334,18 @@ export class Sound {
     // (`pan`: -1 hard left to 1 hard right, where the browser can: the scare's one sound in its wait)
     const panner = pan && ctx.createStereoPanner ? ctx.createStereoPanner() : null;
     if (panner) panner.pan.value = Math.max(-1, Math.min(1, pan));
-    src.connect(g);
-    (panner ? g.connect(panner) : g).connect(into ?? (voiced ? (take !== name && !take.endsWith('_dry') ? this.voiceDry : this.voice) : this.master));
+    src.playbackRate.value = rate;
+    if (hz) {
+      const lp = ctx.createBiquadFilter();
+      lp.frequency.value = hz;
+      src.connect(lp).connect(g);
+    } else src.connect(g);
+    const out = panner ? g.connect(panner) : g;
+    out.connect(into ?? (voiced ? (take !== name && !take.endsWith('_dry') ? this.voiceDry : this.voice) : this.master));
+    if (reflect && this.foley) out.connect(this.foley.send);
     src.start(at);
     const n = this.log.length;
-    const one = { g, src, gain, end: at + buf.duration };
+    const one = { g, src, gain, end: at + buf.duration / rate };
     if (voiced) {
       let took = false;
       for (const was of this.mouth) {
@@ -355,7 +364,7 @@ export class Sound {
       this.mouth.push(one);
     }
     // (the clock's ticks are not logged one by one: `clock` says when it stops and starts)
-    if (!quietLog) this.log.push({ call: 'play', name, take, gain, t: at, over, seconds: buf.duration, ...(pan ? { pan } : {}) });
+    if (!quietLog) this.log.push({ call: 'play', name, take, gain, t: at, over, seconds: buf.duration / rate, rate, hz, ...(pan ? { pan } : {}) });
     if (this.log.length > 4000) this.log.splice(0, 1000);
     const letGo = (seconds, when) => {
       const t = Math.max(when ?? ctx.currentTime, at);
@@ -693,7 +702,7 @@ export class Sound {
     src.playbackRate.value = 0.97 + Math.random() * 0.06;
     const g = ctx.createGain();
     g.gain.value = gain;
-    src.connect(g).connect(this.master);
+    this.foley.output(src.connect(g), -.68);
     const t = Math.max(at ?? ctx.currentTime, ctx.currentTime);
     src.start(t);
     this.log.push({ call: 'buzz', t, gain });
@@ -749,7 +758,9 @@ export class Sound {
     while (this.herSemis !== undefined && Math.abs(semis - this.herSemis) < 0.5);
     this.herSemis = semis;
     const rate = Math.pow(2, semis / 12);
-    const pan = Math.max(-1, Math.min(1, (at.pan ?? 0) * (at.glass ? 0.3 : 0.8) + (Math.random() * 2 - 1) * 0.15));
+    const ear = Math.sign(at.pan || 0) || ((this.ear ?? 1) * -1);
+    if (at.glass) this.ear = ear;
+    const pan = at.glass ? ear * .65 : Math.max(-.86, Math.min(.86, (at.pan ?? 0) * .86));
     const m = at.metres ?? 3;
     const near = at.glass ? 'ear' : m < Sound.NEAR[0] ? 'near' : m < Sound.NEAR[1] ? 'mid' : 'far';
     let take = `${name}_${near === 'far' ? 'far' : 'room'}`;
@@ -792,6 +803,7 @@ export class Sound {
       node = node.connect(p);
     }
     node.connect(this.master);
+    if (!at.glass) node.connect(this.foley.send);
     src.start(t);
     const seconds = buf.duration / rate;
     this.herMouth = [{ g, src, end: t + seconds }];
