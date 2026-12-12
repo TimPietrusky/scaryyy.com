@@ -5,17 +5,27 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#05070c" />
     <title>scaryyy</title>
-    <link rel="icon" href="ui/paper.png" />
+    <link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48" />
+    <link rel="icon" href="icons/favicon-16.png" type="image/png" sizes="16x16" />
+    <link rel="icon" href="icons/favicon-32.png" type="image/png" sizes="32x32" />
+    <link rel="icon" href="icons/favicon-48.png" type="image/png" sizes="48x48" />
+    <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192" />
+    <link rel="icon" href="icons/icon-512.png" type="image/png" sizes="512x512" />
+    <link rel="icon" href="icons/favicon.svg" type="image/svg+xml" sizes="any" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" sizes="180x180" />
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
     <div id="app" data-loading="true">
-      <canvas id="view" aria-label="The living room at night"></canvas>
-
+      <!-- front.js inserts the ghost immediately after the room, above the cabinet and below the controls. -->
+      <div class="vents upper" aria-hidden="true"></div>
+      <div class="vents lower" aria-hidden="true"></div>
       <p id="label">
         <b>scaryyy</b>
         <span id="built">loading</span>
       </p>
+
+      <canvas id="view" aria-label="The living room at night"></canvas>
 
       <!-- Where she stands while she is hidden: a ring on the floor, so that she can be put somewhere unseen. -->
       <div id="spot" aria-hidden="true">
@@ -24,7 +34,7 @@
       </div>
 
       <!-- The count before a run: one big number over the room. -->
-      <div id="countdown" role="timer" aria-live="assertive" hidden><b></b><span>Esc or Cancel calls it off</span></div>
+      <div id="countdown" role="timer" aria-live="assertive" hidden><b></b></div>
 
       <!-- What just happened, for a screen reader only: visually hidden (style.css). -->
       <p id="caption" aria-live="polite"></p>
@@ -32,76 +42,107 @@
       <!-- Where the page is: Prepare (try everything, nobody reacts), the count, the run. -->
       <!-- The goal card: what to do, where the page is (Prepare, the count, the run), and Begin. While it loads,
            how far, in its place. -->
-      <div id="stage" role="group" aria-label="The goal, and Begin">
-        <p id="goal">Scare Jo off his couch.</p>
+      <div id="stage" role="group" aria-label="Game controls">
+        <p id="goal-status" aria-live="polite"></p>
+        <div id="steps" data-complete="false" role="group" aria-label="Goal">
+          <span id="goal">Jo has left the house</span>
+        </div>
         <p id="phase"><b id="phase-name">Prepare</b><span id="phase-line">Try every pad and put her where you want her. Nobody reacts yet.</span></p>
         <span class="begin-bar"><i id="bar"></i></span>
         <span class="begin-go" id="begin-go">Loading the room</span>
-        <button id="ready" type="button" disabled><span id="ready-name">Begin</span><kbd id="ready-key">Enter</kbd></button>
+        <div id="transport">
+          <p id="activity"></p>
+          <button id="ready" type="button" disabled><span id="ready-name">Begin</span></button>
+          <button class="pad" id="pad-hud" aria-label="Ghost position marker" aria-controls="spot" type="button" aria-pressed="true" data-key="h">
+            <span class="pad-glyph">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M1.8 12S5.6 5.2 12 5.2 22.2 12 22.2 12 18.4 18.8 12 18.8 1.8 12 1.8 12Z"/>
+                <circle class="f" cx="12" cy="12" r="2.7"/>
+                <path class="strike" d="M3.3 3.3l17.4 17.4"/>
+              </svg>
+            </span>
+          </button>
+          <button class="pad" id="pad-again" aria-label="Restart" type="button" data-key="r">
+            <span class="pad-glyph">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.4 12a7.6 7.6 0 1 0 2.5-5.6" /><path d="M4.2 3.8V9h5.2" /></svg>
+            </span>
+            <span class="pad-name">Restart</span>
+          </button>
+          <button class="pad" id="pad-sound" aria-label="Sound" type="button" aria-pressed="true" data-key="m">
+            <span class="pad-glyph">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M3.6 9.4v5.2h3.2l5.4 4.2V5.2L6.8 9.4z" /><path class="waves" d="M15.8 9a4.2 4.2 0 0 1 0 6M18.4 6.2a8.2 8.2 0 0 1 0 11.6" /><path class="strike" d="M4.2 4.2l15.6 15.6" /></svg>
+            </span>
+            <span class="pad-name">Sound</span>
+          </button>
+        </div>
       </div>
 
       <div id="deck" role="group" aria-label="Disturbances">
-        <!-- Jo's meter, as in the whole game (meter.js fills it): over the pads. -->
-        <div id="jo-meter"></div>
-        <button class="pad" id="pad-lamp" type="button" aria-pressed="false" data-key="1">
-          <span class="pad-key">1</span>
-          <span class="pad-glyph">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M8.2 3.4h7.6l3 8.4H5.2z" /><path d="M12 11.8v7M8 20.4h8" /><path class="strike" d="M4.2 4.2l15.6 15.6" /></svg>
-          </span>
-          <span class="pad-name">Lamp</span>
-        </button>
-        <button class="pad" id="pad-ghost" type="button" aria-pressed="false" data-key="2">
-          <span class="pad-key">2</span>
-          <span class="pad-glyph">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c-3.5 0-6 2.7-6 6.4v10.8l2.2-1.8 1.9 1.8 1.9-1.8 1.9 1.8 1.9-1.8 2.2 1.8V9.4C18 5.7 15.5 3 12 3z" /><circle class="f" cx="9.7" cy="10" r="1.2" /><circle class="f" cx="14.3" cy="10" r="1.2" /></svg>
-          </span>
-          <span class="pad-name">Ghost</span>
-        </button>
-        <button class="pad" id="pad-scare" type="button" data-key="3">
-          <span class="pad-key">3</span>
-          <span class="pad-glyph">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.9c-4.1 0-6.9 2.9-6.9 6.9 0 2.2.5 3.7 1 5.6.6 2.6 2.3 5.7 5.9 5.7s5.3-3.1 5.9-5.7c.5-1.9 1-3.4 1-5.6 0-4-2.8-6.9-6.9-6.9z" /><path class="f" d="M7.7 8.5l3 1.3c-.2 1.1-.9 1.7-1.8 1.7-1 0-1.6-.8-1.6-1.8 0-.4.1-.8.4-1.2zM16.3 8.5l-3 1.3c.2 1.1.9 1.7 1.8 1.7 1 0 1.6-.8 1.6-1.8 0-.4-.1-.8-.4-1.2z" /><ellipse class="f" cx="12" cy="16.3" rx="2.1" ry="3" /></svg>
-          </span>
-          <span class="pad-name">Scare</span>
-        </button>
-        <button class="pad" id="pad-voice" type="button" data-key="4">
-          <span class="pad-key">4</span>
-          <span class="pad-glyph">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 12c2.1-2.6 4.4-3.6 6.6-3.6 1.2 0 1.8.6 2.4.6M3.4 12c2.1 2.4 4.4 3.4 6.6 3.4 1.2 0 1.8-.5 2.4-.5" /><path class="f" d="M5.6 12c1.4-.9 2.9-1.3 4.4-1.3s2.2.5 2.4.5c-.2 0-.9.6-2.4.6S7 11.6 5.6 12z" /><path d="M15 9.2c1.6.6 1.6 2 3 2.4M15.4 13.4c1.8.4 2.2 1.8 4.4 1.6" /></svg>
-          </span>
-          <span class="pad-name">Voice</span>
-        </button>
-        <!-- Finish it (main.js finishIt): locked (greyed, a lock) until Jo is terrified and still in the room. -->
-        <button class="pad is-locked" id="pad-finish" type="button" data-key="5" aria-disabled="true" aria-label="Finish it: locked until Jo is terrified">
-          <span class="pad-key">5</span>
-          <span class="pad-glyph">
-            <svg class="open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.6 12.4h5.2l1.9-4.6 3.2 9.6 2.1-5h6.4" /></svg>
-            <svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><rect class="f" x="5.4" y="10.6" width="13.2" height="9.6" rx="2" /><path d="M8.4 10.6V8a3.6 3.6 0 0 1 7.2 0v2.6" /></svg>
-          </span>
-          <span class="pad-name">Finish it</span>
-        </button>
-        <!-- TV (tvflash.js): her, for one frame, on Jo's television. One frame each press; presses queue. -->
-        <button class="pad" id="pad-tv" type="button" data-key="6" aria-label="TV: his picture breaks up and her face cuts in">
-          <span class="pad-key">6</span>
-          <span class="pad-glyph">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.6" width="18" height="12.4" rx="1.8" /><path d="M9 21h6M12 18v3" /><path class="f" d="M12 7.9c-1.7 0-2.8 1.3-2.8 3v4.6h5.6v-4.6c0-1.7-1.1-3-2.8-3z" /></svg>
-          </span>
-          <span class="pad-name">TV</span>
-        </button>
-        <button class="pad" id="pad-again" type="button" data-key="r">
-          <span class="pad-key">R</span>
-          <span class="pad-glyph">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.4 12a7.6 7.6 0 1 0 2.5-5.6" /><path d="M4.2 3.8V9h5.2" /></svg>
-          </span>
-          <span class="pad-name">Start over</span>
-        </button>
-        <button class="pad" id="pad-sound" type="button" aria-pressed="true" data-key="m">
-          <span class="pad-key">M</span>
-          <span class="pad-glyph">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M3.6 9.4v5.2h3.2l5.4 4.2V5.2L6.8 9.4z" /><path class="waves" d="M15.8 9a4.2 4.2 0 0 1 0 6M18.4 6.2a8.2 8.2 0 0 1 0 11.6" /><path class="strike" d="M4.2 4.2l15.6 15.6" /></svg>
-          </span>
-          <span class="pad-name">Sound</span>
-        </button>
+        <div id="jo-meter" class="monitor" role="group">
+          <span class="portrait"><img alt="" decoding="async" draggable="false" src="ui/jo.png" /></span>
+          <span class="who"><b>Jo</b><span class="mood"></span></span>
+          <div class="trace" aria-hidden="true">
+            <svg viewBox="0 0 360 52" preserveAspectRatio="none">
+              <defs><path id="beat" d="M0 29H10Q12 29 14 26T18 26T22 29H27L30 33L34 4L38 44L42 26L45 29H51Q55 29 58 24T65 24T72 29H90" /></defs>
+              <use href="#beat"/><use href="#beat" x="90"/><use href="#beat" x="180"/><use href="#beat" x="270"/>
+            </svg>
+          </div>
+          <div class="rate"><strong id="bpm">68</strong> BPM</div>
+          <div id="fear-hint" aria-hidden="true" hidden>
+            Jo’s fear level must be
+            <strong>Scared <small>or</small> Terrified</strong>
+          </div>
+        </div>
+        <div class="bank room" role="group" aria-label="Room">
+          <button class="pad" id="pad-lamp" type="button" aria-pressed="false" data-key="1">
+            <span class="pad-glyph">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M8.2 3.4h7.6l3 8.4H5.2z" /><path d="M12 11.8v7M8 20.4h8" /><path class="strike" d="M4.2 4.2l15.6 15.6" /></svg>
+            </span>
+            <span class="pad-name">Lamp</span>
+          </button>
+          <button class="pad" id="pad-tv" type="button" data-key="2" aria-label="TV: his picture breaks up and her face cuts in">
+            <span class="pad-glyph">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.6" width="18" height="12.4" rx="1.8" /><path d="M9 21h6M12 18v3" /><path class="f" d="M12 7.9c-1.7 0-2.8 1.3-2.8 3v4.6h5.6v-4.6c0-1.7-1.1-3-2.8-3z" /></svg>
+            </span>
+            <span class="pad-name">TV</span>
+          </button>
+          <button class="pad" id="pad-radio" type="button" aria-pressed="false" data-key="3" aria-label="Radio on the bookshelf">
+            <span class="pad-glyph">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8l14-5M4 8h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"/><circle cx="15.7" cy="14" r="2.7"/><path d="M6.5 12h3M6.5 16h3"/></svg>
+            </span>
+            <span class="pad-name">Radio</span>
+          </button>
+        </div>
+        <div class="bank ghost" role="group" aria-label="Ghost">
+          <button class="pad" id="pad-ghost" type="button" aria-pressed="false" data-key="4">
+            <span class="pad-glyph">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c-3.5 0-6 2.7-6 6.4v10.8l2.2-1.8 1.9 1.8 1.9-1.8 1.9 1.8 1.9-1.8 2.2 1.8V9.4C18 5.7 15.5 3 12 3z" /><circle class="f" cx="9.7" cy="10" r="1.2" /><circle class="f" cx="14.3" cy="10" r="1.2" /></svg>
+            </span>
+            <span class="pad-name">Ghost</span>
+          </button>
+          <button class="pad" id="pad-voice" type="button" data-key="5">
+            <span class="pad-glyph">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 12c2.1-2.6 4.4-3.6 6.6-3.6 1.2 0 1.8.6 2.4.6M3.4 12c2.1 2.4 4.4 3.4 6.6 3.4 1.2 0 1.8-.5 2.4-.5" /><path class="f" d="M5.6 12c1.4-.9 2.9-1.3 4.4-1.3s2.2.5 2.4.5c-.2 0-.9.6-2.4.6S7 11.6 5.6 12z" /><path d="M15 9.2c1.6.6 1.6 2 3 2.4M15.4 13.4c1.8.4 2.2 1.8 4.4 1.6" /></svg>
+            </span>
+            <span class="pad-name">Voice</span>
+          </button>
+        </div>
+        <div class="bank scare" role="group" aria-label="Scare">
+          <button class="pad" id="pad-scare" type="button" data-key="6">
+            <span class="pad-glyph">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.9c-4.1 0-6.9 2.9-6.9 6.9 0 2.2.5 3.7 1 5.6.6 2.6 2.3 5.7 5.9 5.7s5.3-3.1 5.9-5.7c.5-1.9 1-3.4 1-5.6 0-4-2.8-6.9-6.9-6.9z" /><path class="f" d="M7.7 8.5l3 1.3c-.2 1.1-.9 1.7-1.8 1.7-1 0-1.6-.8-1.6-1.8 0-.4.1-.8.4-1.2zM16.3 8.5l-3 1.3c.2 1.1.9 1.7 1.8 1.7 1 0 1.6-.8 1.6-1.8 0-.4-.1-.8-.4-1.2z" /><ellipse class="f" cx="12" cy="16.3" rx="2.1" ry="3" /></svg>
+            </span>
+            <span class="pad-name">Scare</span>
+          </button>
+          <button class="pad is-locked" id="pad-finish" type="button" data-key="7" aria-disabled="true" aria-label="Finish It">
+            <span class="pad-glyph">
+              <svg class="open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.6 12.4h5.2l1.9-4.6 3.2 9.6 2.1-5h6.4" /></svg>
+              <svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><rect class="f" x="5.4" y="10.6" width="13.2" height="9.6" rx="2" /><path d="M8.4 10.6V8a3.6 3.6 0 0 1 7.2 0v2.6" /></svg>
+            </span>
+            <span class="pad-name">Finish it</span>
+            <span id="finish-hint" aria-hidden="true"></span>
+          </button>
+        </div>
       </div>
 
       <p id="failed" hidden></p>

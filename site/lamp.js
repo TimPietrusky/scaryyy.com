@@ -131,35 +131,38 @@ export class Lamp {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       return { t, img };
     };
-    const [goneTv, goneRest, fallenTv, fallenRest, whole, goneD, fallenD] = await Promise.all([
+    const [goneTv, goneRest, fallenTv, fallenRest, goneD, fallenD] = await Promise.all([
       picture('patch_gone_tv.webp'),
       picture('patch_gone_rest.webp'),
       picture('patch_fallen_tv.webp'),
       picture('patch_fallen_rest.webp'),
-      this.loadImage('now_room_depth16.webp'),
       this.loadImage('patch_gone_depth16.webp'),
       this.loadImage('patch_fallen_depth16.webp'),
     ]);
     this.tex = { gone: { tv: goneTv.t, rest: goneRest.t }, fallen: { tv: fallenTv.t, rest: fallenRest.t } };
-    // The room's exact depth with the lamp gone, and with it lying: the room's own, with the patch's laid in.
-    const depth = (patch) => {
-      if (!whole || !patch) return null;
-      const t = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB8, gl.RGB, gl.UNSIGNED_BYTE, whole);
-      const x = Math.round(info.rect[0] * whole.naturalWidth);
-      const y = Math.round(info.rect[1] * whole.naturalHeight);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGB, gl.UNSIGNED_BYTE, patch);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      return t;
-    };
-    this.depth = { stands: this.live.pictures.depth16, gone: depth(goneD), fallen: depth(fallenD) };
+    // Keep one full depth map. Save only the rectangle covered by the lamp, then swap that
+    // rectangle on the GPU at takeoff, landing and reset. No pixel readback or full-size copies.
+    if (goneD && fallenD) {
+      const [w, h] = this.live.depthSize;
+      const x = Math.round(info.rect[0] * w), y = Math.round(info.rect[1] * h);
+      const width = goneD.naturalWidth, height = goneD.naturalHeight;
+      const read = gl.createFramebuffer();
+      const whole = this.live.pictures.depth16;
+      const framebuffer = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+      gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, whole, 0);
+      const stands = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, stands);
+      gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGB8, x, y, width, height, 0);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer);
+      const patch = (image) => {
+        const t = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB8, gl.RGB, gl.UNSIGNED_BYTE, image);
+        return t;
+      };
+      this.depth = { read, whole, x, y, width, height, stands, gone: patch(goneD), fallen: patch(fallenD) };
+    }
 
     // The lamp itself: its points as it stands (the room's axes), a normal and a colour each.
     const s = atob(info.mesh);
@@ -234,6 +237,19 @@ export class Lamp {
     this.ready = true;
   }
 
+  patchDepth(state) {
+    const gl = this.gl, d = this.depth;
+    if (!d) return;
+    const framebuffer = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, d.read);
+    gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, d[state], 0);
+    gl.bindTexture(gl.TEXTURE_2D, d.whole);
+    gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, d.x, d.y, 0, 0, d.width, d.height);
+    // The room samples a second texture with depth and lighting packed together.
+    this.live.depthPatch = d;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer);
+  }
+
   get flying() {
     return this.ready && this.state === 'flying';
   }
@@ -242,13 +258,14 @@ export class Lamp {
     if (!this.ready || this.state !== 'stands') return;
     this.state = 'flying';
     this.t = 0;
-    this.live.pictures.depth16 = this.depth.gone ?? this.depth.stands;
+    this.patchDepth('gone');
   }
   reset() {
     if (!this.ready) return;
+    if (this.state !== 'stands') this.patchDepth('stands');
     this.state = 'stands';
+    this.landed = false;
     this.t = 0;
-    this.live.pictures.depth16 = this.depth.stands;
     this.floor(false);
   }
   /** For a still: the lamp as it is some way into going over, or lying (`t` seconds after the kick). */
@@ -269,7 +286,7 @@ export class Lamp {
     if (this.state === 'flying' && this.t >= Lamp.DOWN + Lamp.REST + Lamp.FADE) {
       this.state = 'fallen';
       this.landed = false;
-      this.live.pictures.depth16 = this.depth.fallen ?? this.depth.stands;
+      this.patchDepth('fallen');
       this.floor(true);
     }
   }

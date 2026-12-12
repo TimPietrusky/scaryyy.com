@@ -388,8 +388,9 @@ void main() {
   float hair = step(0.5, kind) * step(kind, 1.5);
   float cloth = step(1.5, kind) * step(kind, 2.5);
   pw.xyz += uLagHair * hair * smoothstep(uCrown - 0.12, uCrown - 0.6, pm.y) + uLagGown * cloth * smoothstep(0.8, 0.12, pm.y);
-  // (No point of her gown goes under the floor: a hem that swings low lies on the boards.)
-  pw.y = mix(pw.y, max(pw.y, uPlace[3].y + 0.006), cloth);
+  // Keep the hem on her side of the surface, even upside down on the ceiling.
+  float up = sign(uPlace[1].y);
+  pw.y += up * cloth * max(0.0, 0.006 - up * (pw.y - uPlace[3].y));
   vec3 n = normalize(mat3(uPlace) * nm);
   vWorld = pw.xyz;
   vNormal = n;
@@ -515,7 +516,7 @@ uniform sampler2D uHairMap;  // Jo: where his hair is, a picture laid out as his
 uniform float uHairMapOn;
 uniform float uCold, uBump, uHairDark, uDebug, uClothFloor;
 uniform float uBlood;      // Finish it (main.js): how much of Jo's blood is on her, 0..1 (it stays for the session)
-uniform vec4 uBloodRef;    // and its red, the same everywhere (Live.bloodRef): the colour (linear, as lit), how much it is held to it
+
 uniform float uSplit;      // for a check only (Live.SPLIT): Jo flat red above this height of his (his knee), green below; she flat blue
 uniform vec3 uClothTint;
 // Her face's own light in the scare (scare3d.js uGlass, uKey, uKeyDir, uBounce, uWide, uNearOn), on her skin as on her face:
@@ -658,9 +659,6 @@ void main() {
   // (Her gown's picture has its folds' shade painted into it, and specks darker than any fold: the light does
   // the folds here, and the cloth is not let darker than a shaded fold of white cotton is.)
   base = mix(base, max(base, vec3(uClothFloor)), (1.0 - skin) * (1.0 - hair));
-  // (Finish it: where Jo's blood is on her, and its own colour, for holding it to the room's red below)
-  float bloodK = 0.0;
-  float bloodF = 1.0;
   if (uHer > 0.5) {
     base = mix(base, deadSkin(seenAs, hand), skin * (1.0 - hair));
     // (Under her hair her picture paints her gown brown with her hair's shade, and her hair parted bares it: there her
@@ -684,18 +682,24 @@ void main() {
       float front = smoothstep(-0.03, 0.05, vRest.z);
       float n = fbm3(vRest * vec3(16.0, 7.0, 16.0) + 2.0);
       float cloth = (1.0 - skin) * (1.0 - hair);
-      float soak = front * smoothstep(0.55, 0.85, vRest.y + 0.3 * n) * smoothstep(1.3, 1.16, vRest.y - 0.08 * n) * smoothstep(0.17, 0.07, abs(vRest.x) - 0.08 * n);
-      float runs = front * smoothstep(0.6, 0.72, noise3(vec3(vRest.x * 70.0, vRest.y * 1.5, vRest.z * 70.0))) * smoothstep(0.25, 0.7, vRest.y) * smoothstep(1.05, 0.8, vRest.y) * smoothstep(0.14, 0.06, abs(vRest.x));
+      // Dye travels down the weave. Keep the edges in the rest pose so they
+      // flex with the cloth, even between the room and close cameras.
+      float grain = noise3(vRest * vec3(115.0, 62.0, 90.0));
+      float warp = vRest.x + 0.035 * (n - 0.5) + 0.023 * (vRest.y - 1.05);
+      float y = vRest.y + 0.16 * (n - 0.5) + 0.026 * (grain - 0.5);
+      float spread = length(vec2(warp / 0.129, (y - 1.073) / 0.235));
+      float soak = 1.0 - smoothstep(0.61, 1.04, spread + 0.60*(0.5-n) + 0.2*(0.5-grain));
+      float threads = noise3(vec3(warp * 101.0, vRest.y * 2.8, vRest.z * 13.0));
+      float runs = smoothstep(0.5, 0.76, threads) * (1.0-smoothstep(0.065,0.12,abs(warp)))
+                 * smoothstep(0.48,0.96,y + 0.3*(threads-0.5)) * (1.0-smoothstep(0.95,1.08,y));
       float mouth = smoothstep(0.03, 0.065, vRest.z) * smoothstep(1.27, 1.31, vRest.y) * smoothstep(1.42, 1.38, vRest.y) * smoothstep(0.05, 0.025, abs(vRest.x + 0.01 * sin(vRest.y * 90.0)));
       float throat = smoothstep(0.0, 0.04, vRest.z) * smoothstep(1.16, 1.2, vRest.y) * smoothstep(1.36, 1.3, vRest.y) * smoothstep(0.022, 0.008, abs(vRest.x - 0.006 + 0.012 * n));
       float wetHair = hair * smoothstep(0.05, 0.1, vRest.z) * smoothstep(1.2, 1.28, vRest.y) * smoothstep(1.42, 1.36, vRest.y) * smoothstep(0.08, 0.03, abs(vRest.x));
-      float b = clamp(max(max(soak, runs * 0.9) * cloth, max(max(mouth, throat) * (1.0 - hair), wetHair * 0.7)), 0.0, 1.0) * uBlood;
-      // (fresh: a deep red where it is thick, darker and browner at the edge of the soak, where it has gone into the cloth)
-      vec3 blood = mix(vec3(0.06, 0.002, 0.0016), vec3(0.16, 0.004, 0.003), smoothstep(0.3, 0.9, b) * (0.7 + 0.3 * n));
-      // (soaked through: where it is at all it is nearly the whole colour of the cloth there)
-      base = mix(base, blood, min(1.0, b * 1.5) * 0.98);
-      bloodK = min(1.0, b * 1.5) * 0.98;
-      bloodF = blood.r / 0.16;
+      float b = clamp(max(max(soak, runs) * front * cloth, max(max(mouth, throat) * (1.0 - hair), wetHair * 0.7)), 0.0, 1.0) * uBlood;
+      // Absorb light in the existing fabric and skin before shading. Thin
+      // edges go rusty, leaving the folds, seams and contact shadows intact.
+      vec3 pigment = mix(vec3(0.46,0.077,0.041),vec3(0.19,0.012,0.009),smoothstep(0.24,0.90,b));
+      base *= mix(vec3(1.0), pigment * (0.72 + 0.47*n + 0.17*grain), 1.0-pow(1.0-b,2.4));
     }
   }
   // (Between two points of her that face opposite ways the normal passes through nothing: such a point is given
@@ -754,9 +758,6 @@ void main() {
   // The one cold thing in the house: lit by the room like everything in it, then drawn a very little toward grey-blue.
   float grey = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = mix(c, grey * vec3(0.86, 0.98, 1.2), uCold);
-  // Jo's blood is the same red on every copy of her and wherever she stands (Tim: the room's red is the right one):
-  // held to the room's red (uBloodRef, by how much of the lamp is on), the light on it only turning its form a little.
-  if (bloodK > 0.0) c = mix(c, uBloodRef.rgb * bloodF * (0.8 + 0.35 * max(0.0, dot(N, uToEye))), bloodK * uBloodRef.w);
   if (any(isnan(c)) || any(isinf(c))) c = base / 3.14159265 * vAmbient;
   if (uPartShow > 0.5 && !gl_FrontFacing && vParts.g > 0.5) c = vec3(0.3, 0.27, 0.25);
   // (for measuring her skin against her face's, scare3d.js: 9 her skin's own colour and nothing else of her, no light;
@@ -1367,15 +1368,6 @@ export class Live {
    * the room, her face in the scare: scare3d.js), for the whole session. */
   get blood() {
     return Live.BLOOD;
-  }
-  /**
-   * Jo's blood's red, as every copy of her draws it (her body here and in front.js's twin, her face in the scare:
-   * scare3d.js): Live.BLOOD_REF by how far the lamp is on (Live.LAMP_LEVEL, main.js), and how much it is held to
-   * that (Live.BLOOD_HOLD). With the lamp out it goes as dark as the room.
-   */
-  static bloodRef(level = Live.LAMP_LEVEL) {
-    const k = Live.BLOOD_DARK + (1 - Live.BLOOD_DARK) * Math.min(1, Math.max(0, level));
-    return [Live.BLOOD_REF[0] * k, Live.BLOOD_REF[1] * k, Live.BLOOD_REF[2] * k, Live.BLOOD_HOLD];
   }
   set blood(v) {
     Live.BLOOD = v;
@@ -2102,7 +2094,7 @@ export class Live {
       G.twitch = -1;
       G.hold = Math.max(G.hold, 0.1);
     }
-    a.y = this.floor.height(a.x, a.z);
+    a.y = this.floor.height(a.x, a.z) + (this.jumpHeight ?? 0);
     // Her hair's own weight: thrown back by a jump (in `pose`), and let hang again here.
     const n = Math.max(1, Math.ceil(dt / 0.008));
     const h = dt / n;
@@ -3301,16 +3293,25 @@ export class Live {
     return out;
   }
 
+  // A ceiling scare has a temporary world transform. Movement, navigation,
+  // the saved floor position and the walking rig continue in floor space.
+  get renderAt() { return this.ceiling ?? this.at; }
+
   placeMatrix() {
-    const a = this.at;
+    const a = this.renderAt;
     const c = Math.cos(a.yaw);
     const s = Math.sin(a.yaw);
+    if (this.ceiling) {
+      // Rz(roll) Ry(yaw), a proper rotation shared by skin, hair, face and shadow passes.
+      const r = Math.cos(a.roll), t = Math.sin(a.roll);
+      return new Float32Array([r*c, t*c, -s, 0, -t, r, 0, 0, r*s, t*s, c, 0, a.x, a.y, a.z, 1]);
+    }
     return new Float32Array([c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, a.x, a.y, a.z, 1]);
   }
 
   // ---------------------------------------------------------------- her light
   /** The light from everywhere where she stands: the measured grid read at her place, each group by its weight now. */
-  ambient(weights, x = this.at.x, z = this.at.z, into = this.sh) {
+  ambient(weights, x = this.renderAt.x, z = this.renderAt.z, into = this.sh) {
     const xs = PROBES.xs;
     const zs = PROBES.zs;
     const nx = xs.length;
@@ -3345,7 +3346,7 @@ export class Live {
   }
 
   /** How much of the television's straight light the furniture leaves, at five heights, at a place. */
-  tvSeen(x = this.at.x, z = this.at.z, into = new Float32Array(5)) {
+  tvSeen(x = this.renderAt.x, z = this.renderAt.z, into = new Float32Array(5)) {
     const xs = PROBES.xs;
     const zs = PROBES.zs;
     const nx = xs.length;
@@ -3364,7 +3365,7 @@ export class Live {
   }
 
   /** A light's view of her: a frustum from the light, about her. */
-  frameFrom(at, far, centre = [this.at.x, this.at.y + 0.78, this.at.z]) {
+  frameFrom(at, far, centre = [this.renderAt.x, this.renderAt.y + (this.ceiling ? -.78 : .78), this.renderAt.z]) {
     const dist = Math.hypot(centre[0] - at[0], centre[1] - at[1], centre[2] - at[2]);
     const R = 1.02;
     const fov = dist > R * 1.02 ? 2 * Math.asin(R / dist) : 2.9;
@@ -3496,13 +3497,17 @@ export class Live {
   /** Her outline from the lamp and from the television, for her shadow on the room (the end of `maps`). */
   castMaps(herShown, time) {
     const gl = this.gl;
-    const a = this.at;
+    const a = this.renderAt;
     // Where her shadow is thrown from. She travels in jumps; a shadow that jumped with her switched a part of
     // the room dark and light again several times a second. It follows her instead: most of the way in a
     // tenth of a second (by the page's own time; put somewhere, or shown, it is there at once).
     const c = this.cast ?? (this.cast = { x: a.x, z: a.z, t: null, shown: false, off: 0 });
     const dt = c.t === null || time === undefined ? 0 : time - c.t;
     c.t = time ?? null;
+    if (c.inverted !== !!this.ceiling) {
+      c.inverted = !!this.ceiling;
+      c.shown = false;
+    }
     if (!herShown || !c.shown || !(dt > 0 && dt < 0.2) || !(Live.CAST_EASE > 0)) {
       c.x = a.x;
       c.z = a.z;
@@ -3525,7 +3530,8 @@ export class Live {
     for (let i = 0; i < 8; i++) {
       const x = c.x + Live.CAST_REACH * Math.cos((i * Math.PI) / 4);
       const z = c.z + Live.CAST_REACH * Math.sin((i * Math.PI) / 4);
-      pts.push([x, a.y - 0.02, z], [x, a.y + LIVE.height + 0.1, z]);
+      const up = this.ceiling ? -1 : 1;
+      pts.push([x, a.y - up * .02, z], [x, a.y + up * (LIVE.height + .1), z]);
     }
     const L = LIVE.lamp.at;
     const T = LIVE.tv.at;
@@ -3582,19 +3588,21 @@ export class Live {
   seenOf(depth) {
     if (!depth || !this.depthSize) return null;
     const made = this.seen ?? (this.seen = new Map());
-    if (made.has(depth)) return made.get(depth);
+    const patch = this.depthPatch;
+    this.depthPatch = null;
+    if (made.has(depth) && !patch) return made.get(depth);
     let out = null;
     try {
       // (What can be seen from the lights is found once, with the first depth: the others differ from it only
       // where the lamp stood and where it lies, and the lamp is out by then.)
-      out = this.seenMake(depth, made.size === 0);
+      out = this.seenMake(depth, made.size === 0, made.get(depth), patch);
     } catch (e) {
       console.warn('The figures lay no shadows on the room:', e);
     }
     made.set(depth, out);
     return out;
   }
-  seenMake(depth, first) {
+  seenMake(depth, first, existing, patch) {
     const gl = this.gl;
     const [w, h] = this.depthSize;
     const c = LIVE.camera;
@@ -3612,7 +3620,12 @@ export class Live {
       return { t, f };
     };
     const K = this.seenKit ?? (this.seenKit = { map: this.shadowTarget(), vis: target(gl.NEAREST), bounce: this.bouncePicture() });
-    const out = target(gl.NEAREST);
+    // Refresh only the changed area of the existing texture after a kick or a reset.
+    const out = existing ? { t:existing, f:gl.createFramebuffer() } : target(gl.NEAREST);
+    if (existing) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, out.f);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, existing, 0);
+    }
     const common = (pr) => {
       gl.useProgram(pr.p);
       gl.activeTexture(gl.TEXTURE0);
@@ -3713,7 +3726,12 @@ export class Live {
     gl.uniform4f(pr.u.uGrid, PROBES.xs[0], PROBES.zs[0], 1 / (PROBES.xs[1] - PROBES.xs[0]), 1 / (PROBES.zs[1] - PROBES.zs[0]));
     gl.uniform4f(pr.u.uGridN, PROBES.xs.length, PROBES.zs.length, K.bounce.w, K.bounce.h);
     gl.uniform1f(pr.u.uTvK, (PROBES.tv.brightness[1] * PROBES.tv.area) / 6);
+    if (existing && patch) {
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(patch.x, patch.y, patch.width, patch.height);
+    }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (existing && patch) gl.disable(gl.SCISSOR_TEST);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.deleteFramebuffer(out.f);
@@ -3802,10 +3820,10 @@ export class Live {
     const thrown = seen ? here * (1 - Live.CAST_DIP * smooth(this.cast.off, 0.04, 0.5)) * (this.cast.up ?? 1) : 0;
     gl.uniform4f(pr.u.uHerL, this.castL.mid, this.castL.span, this.castL.perSlope, Live.LAMP_TAKES * thrown);
     gl.uniform4f(pr.u.uHerT, this.castT.mid, this.castT.span, this.castT.perSlope, Live.TV_TAKES * thrown);
-    const foot = (f) => clamp(1 - (f[1] - this.at.y - 0.075) / 0.07, 0, 1) * Live.FOOT_DARK * here;
+    const foot = (f) => this.ceiling ? 0 : clamp(1 - (f[1] - this.at.y - 0.075) / 0.07, 0, 1) * Live.FOOT_DARK * here;
     gl.uniform4f(pr.u.uFoot0, this.feet[0][0], this.feet[0][1], this.feet[0][2] + 0.04, foot(this.feet[0]));
     gl.uniform4f(pr.u.uFoot1, this.feet[1][0], this.feet[1][1], this.feet[1][2] + 0.04, foot(this.feet[1]));
-    gl.uniform4f(pr.u.uUnder, this.at.x, 0, this.at.z, Live.UNDER_DARK * here);
+    gl.uniform4f(pr.u.uUnder, this.at.x, 0, this.at.z, this.ceiling ? 0 : Live.UNDER_DARK * here);
   }
 
   /** Her layer's buffers: several samples a point (a rendered edge is a soft one), as wide as the picture is drawn. */
@@ -3987,7 +4005,7 @@ export class Live {
       gl.uniform1f(pr.u.uHairDark, Live.HAIR_DARK);
       gl.uniform1f(pr.u.uDebug, Live.DEBUG);
       gl.uniform1f(pr.u.uBlood, Live.LOOK ? Live.BLOOD : 0);
-      gl.uniform4fv(pr.u.uBloodRef, Live.bloodRef());
+
       gl.uniform1f(pr.u.uSplit, Live.SPLIT);
       gl.uniform3fv(pr.u.uClothTint, Live.CLOTH);
       gl.uniform4f(pr.u.uHairFlat, look.HAIR[0], look.HAIR[1], look.HAIR[2], Live.LOOK ? 1 : 0);
@@ -4118,10 +4136,6 @@ export class Live {
 }
 // What was set by eye against the film's own pictures of her (docs/proof/round5).
 // Her look: a dead woman (the face of the jump scare, assets/scare). Set by eye in the page's own captures (docs/proof/her-look).
-Live.BLOOD_REF = [0.1, 0.0038, 0.0034];   // her blood's red as lit, held to on every copy of her (linear; set against the room's own, Tim 2026-12-10)
-Live.BLOOD_HOLD = 0.85;               // how much it is held to that (the rest: the light where she is)
-Live.BLOOD_DARK = 0.2;                // what is left of it with the lamp out
-Live.LAMP_LEVEL = 1;                  // how far the lamp is on, 0..1 (main.js sets it each frame)
 Live.BLOOD = 0;                       // Jo's blood on her, 0..1 (Finish it: main.js sets it as `live.blood`)
 Live.LOOK = 1;                        // (0: as she was, a living woman in a clean gown; for a capture of before and after)
 Live.HAND = [0.7, 0.72, 0.71];        // her hands, before their dirt: as white as her feet

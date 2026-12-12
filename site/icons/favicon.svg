@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="2048" viewBox="0 0 1 1">
+  <defs>
+    <linearGradient id="gold" x1="0.4320934577" y1="-0.0530544055" x2="0.5679065423" y2="1.0530544055" color-interpolation="sRGB">
+      <stop offset="24%" stop-color="#fffce9"/>
+      <stop offset="50%" stop-color="#bdb59e"/>
+      <stop offset="55%" stop-color="#fdf5db"/>
+      <stop offset="96%" stop-color="#ada48e"/>
+    </linearGradient>
+  </defs>
+  <rect width="1" height="1" fill="url(#gold)"/>
+</svg>

@@ -1,9 +1,5 @@
-// Jo's meter: the whole game's resident card (his portrait, "Jo · calm", the mood bar), in this room.
-//
-// It is the card the whole game keeps on screen for each resident (src/ui/hud.ts: the `.person` buttons made in
-// the constructor, filled by `refresh()` from `moodOf()`; its look is `.person`, `.portrait`, `.who`, `.mood`,
-// `.mood-bar`, `.gone` in src/ui/style.css). This page cannot import from src/, so the rules are copied here,
-// each with where it came from.
+// Resident monitor. The simulation keeps a continuous fear level for camera and sound.
+// The player sees Jo’s mood as a word beside his pulse.
 //
 // It reads Jo. It does not steer him: nothing here writes to jo.js, the lamp or the page's state. What it reads:
 // `man.state`, `man.walk.then`, `man.next.state`, `man.fright`, `man.broken`, `man.gone`, `man.sees(x, z)`,
@@ -63,6 +59,8 @@ const IMPACT = {
   // (between the two: a real fright, but no face)
   heard: { d: 0.22, s: 0.4, c: 0.25 },
   // (between a glimpse and a scream he did not see: a voice in his room; he wants to know where it came from)
+  latch: { d: 0.16, s: 0, c: 0 },
+  radio: { d: 0.04, s: 0.24, c: 0.6 },
   voice: { d: 0.12, s: 0.3, c: 0.3 },
   nothing: { d: 0, s: 0.2, c: 0 },
   // (her, for one frame on the television, the TV pad: less than her voice; each one in TV_RECENT s after
@@ -80,28 +78,21 @@ const DOING = {
   notice: 'Looking up',
   investigate: 'Going to check the lamp',
   inspect: 'Checking the lamp',
+  radio: 'Checking the radio',
   startled: 'Frozen',
   leave: 'Heading for the door',
+  door: 'Trying the stuck door handle',
   out: 'Outside, not looking back',
   dead: 'Not moving',
 };
 /** The words under a resident who has gone (src/ui/hud.ts, the `.gone` line and the card's aria-label). */
 const GONE_LINE = 'left the house';
-/** The door (src/ui/pads.ts, PAD_ICONS.door). */
-const DOOR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.4 20.4V3.8h9.2v16.6"/><path d="M4.6 20.4h14.8"/><circle class="f" cx="13.6" cy="12.4" r="1.1"/></svg>';
-
 export class JoMeter {
-  /** `el`: the empty element the card is made in (index.html: #jo-meter). Without one it only keeps the numbers. */
+  /** `el`: the resident monitor (index.html: #jo-meter). Without one it only keeps the numbers. */
   constructor(el) {
     this.el = el ?? null;
     this.shown = {};
-    if (el) {
-      // (src/ui/hud.ts, constructor: the same parts in the same order; it is not a button here, there is no dossier)
-      el.classList.add('person');
-      el.setAttribute('role', 'img');
-      el.innerHTML = `<span class="portrait"><img alt="" decoding="async" draggable="false" src="ui/jo.png" /></span><span class="who"><b>Jo<i aria-hidden="true">·</i><span class="mood"></span></b><span class="mood-bar" aria-hidden="true"><i></i></span><span class="gone" aria-hidden="true">${DOOR}${GONE_LINE}</span></span>`;
-      this.parts = { mood: el.querySelector('.mood'), bar: el.querySelector('.mood-bar i') };
-    }
+    this.moodLabel = el?.querySelector('.mood');
     this.reset();
   }
 
@@ -112,7 +103,7 @@ export class JoMeter {
     this.distress = 0;
     this.wantsOut = false;
     this.activity = 'routine';
-    this.saw = { ghost: 0, lightcut: 0, heard: 0, voice: 0 };
+    this.saw = { ghost: 0, lightcut: 0, heard: 0, voice: 0, radio: 0, latch: 0 };
     this.mem = { foundNothing: 0, shaken: 0, panicked: 0, calmed: 0 };
     this.lampWas = true;
     this.showingWas = false;
@@ -181,7 +172,9 @@ export class JoMeter {
     if (man.dead) return man.killed ? 'dead' : 'startled';
     const st = man.state;
     const then = st === 'walk' ? man.walk?.then : st === 'settle' ? man.next?.state : null;
-    if (man.fright) return then === 'gone' ? 'leave' : 'startled';
+    if (st === 'door') return 'door';
+    if (man.fright) return then === 'gone' || then === 'door' ? 'leave' : 'startled';
+    if (st === 'radio' || then === 'radio' || man.alarm?.way === 'radio') return 'radio';
     switch (st) {
       case 'wonder':
       case 'ponder':
@@ -281,19 +274,19 @@ export class JoMeter {
     // ---- what he is doing (sim: updateResident), and the check of the lamp that has just ended
     const was = this.activity;
     this.activity = this.activityOf(man);
-    if (was === 'inspect' && this.activity === 'routine') {
+    if ((was === 'inspect' || was === 'radio') && this.activity === 'routine') {
       this.curiosity = 0;
       this.stim('nothing');
     }
 
     // ---- it wears off (sim: decay)
     if (this.activity !== 'out') {
-      let rate = this.activity === 'leave' || this.seesGhost ? 0 : TUNE.decay.distress;
+      let rate = man.fright || this.seesGhost ? 0 : TUNE.decay.distress;
       if (!lampOn) rate *= 0.5;
       this.distress = Math.max(0, this.distress - rate * dt);
       if (this.activity !== 'investigate' && this.activity !== 'inspect') this.curiosity = Math.max(0, this.curiosity - TUNE.decay.curiosity * dt);
       this.suspicion = Math.max(0, this.suspicion - TUNE.decay.suspicion * dt);
-      if (this.wantsOut && this.activity !== 'leave' && this.distress < TUNE.calm) {
+      if (this.wantsOut && !man.fright && this.distress < TUNE.calm) {
         this.wantsOut = false;
         this.mem.calmed += 1;
       }
@@ -301,19 +294,18 @@ export class JoMeter {
     this.render();
   }
 
-  /**
-   * His mood as one word, and how far along the bar from calm to scared he is. (src/ui/hud.ts `moodOf`, whole:
-   * 'seek' and 'help' are kept though nothing here sets them.)
-   */
+  // Curiosity can draw him across the room, but only distress unlocks
+  // Finish It. A decision to leave never sets fear to a fixed value.
+  static scaredAt = TUNE.shaken;
   mood() {
     const a = this.activity;
     if (a === 'out') return { mood: 'gone', word: 'gone', level: 0 };
     if (a === 'dead') return { mood: 'dead', word: 'dead', level: 0 };
     const level = Math.round(Math.min(1, Math.max(this.distress, this.suspicion * 0.7, this.curiosity * 0.45)) * 20) / 20;
-    if (a === 'leave') return { mood: 'scared', word: 'leaving', level: 1 };
-    if (this.wantsOut) return { mood: 'scared', word: 'wants out', level: 1 };
-    if (a === 'startled' || a === 'seek' || this.distress >= 0.35) return { mood: 'scared', word: 'scared', level: Math.max(0.7, level) };
-    if (a === 'investigate' || a === 'inspect' || a === 'help') return { mood: 'uneasy', word: 'curious', level: Math.max(0.4, level) };
+    if (this.distress >= TUNE.panic) return { mood: 'scared', word: 'terrified', level: Math.max(0.9, level) };
+    if (this.distress >= JoMeter.scaredAt) return { mood: 'scared', word: 'scared', level: Math.max(0.7, level) };
+    if (this.distress >= 0.2) return { mood: 'uneasy', word: 'nervous', level: Math.max(0.5, level) };
+    if (a === 'investigate' || a === 'inspect' || a === 'radio' || a === 'help') return { mood: 'uneasy', word: 'curious', level: Math.max(0.4, level) };
     if (this.suspicion >= 0.25) return { mood: 'uneasy', word: 'uneasy', level: Math.max(0.45, level) };
     return { mood: 'calm', word: 'calm', level: Math.min(0.3, Math.max(0.12, level)) };
   }
@@ -328,10 +320,9 @@ export class JoMeter {
       write(value);
     };
     put('mood', `${m.mood}|${m.word}`, () => {
-      this.parts.mood.textContent = m.word;
+      this.moodLabel.textContent = m.word;
       this.el.dataset.mood = m.mood;
     });
-    put('level', String(m.level), (v) => (this.parts.bar.style.width = `${Math.round(Number(v) * 100)}%`));
     put('about', `${m.word}|${this.activity}`, () => this.el.setAttribute('aria-label', `Jo: ${m.mood === 'gone' ? GONE_LINE : m.word}. ${DOING[this.activity] ?? DOING.routine}.`));
   }
 

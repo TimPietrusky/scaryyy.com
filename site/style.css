@@ -133,7 +133,7 @@ body {
   letter-spacing: 0.01em;
 }
 
-/* (The name stands at the top of the right column from the first moment. The build line is ours: only with ?debug.) */
+/* (The badge sits in the upper row of vents. The build line is ours: only with ?debug.) */
 #app:not([data-debug]) #built {
   display: none;
 }
@@ -144,7 +144,7 @@ body {
 }
 
 /* ---- what just happened: for a screen reader only (main.js `caption`); nothing of it is drawn */
-#caption {
+#caption, #goal-status {
   position: fixed;
   width: 1px;
   height: 1px;
@@ -174,15 +174,6 @@ body {
   transition: opacity 0.4s ease-out;
 }
 
-/* (the goal: what to do, in one line, over everything else on the card) */
-#goal {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 800;
-  line-height: 1.25;
-  color: var(--ink);
-  text-wrap: balance;
-}
 
 /* (While it loads: the goal, how far, and Begin not yet pressable. Then where the page is, and Begin.) */
 #app[data-loading='true'] #phase {
@@ -250,15 +241,6 @@ body {
   transition: box-shadow var(--dip-time) ease-out, background-color var(--dip-time) ease-out, transform var(--dip-time) ease-out;
 }
 
-#ready kbd {
-  padding: 1px 6px 2px;
-  border: 1.5px solid var(--ink);
-  border-radius: 6px;
-  font: inherit;
-  font-size: 10px;
-  letter-spacing: 0.03em;
-  text-transform: none;
-}
 
 #ready:focus-visible {
   outline: 3px solid var(--gold);
@@ -286,15 +268,6 @@ body {
 /* In the run there is nothing to make ready: Start over goes back to Prepare. */
 #app[data-phase='run'] #ready {
   display: none;
-}
-
-/* A touch screen has no Enter and no Escape, and no keys for the pads. */
-@media (pointer: coarse) {
-  #ready kbd,
-  #countdown span,
-  .pad-key {
-    display: none;
-  }
 }
 
 /* ---- where she stands while hidden: a dashed ring on the floor and a small outline of her over it. Pale gold
@@ -369,15 +342,6 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-#countdown span {
-  padding: 4px 12px;
-  border: 2px solid var(--ink);
-  border-radius: 999px;
-  background: var(--paper);
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 700;
-}
 
 #countdown.beat b {
   animation: count-beat 0.5s ease-out;
@@ -471,7 +435,6 @@ body {
   letter-spacing: 0.03em;
 }
 
-/* The scare is the wide one: two pads across, under the lamp and the ghost. */
 #pad-scare {
   grid-column: span 2;
   width: auto;
@@ -489,17 +452,9 @@ body {
   font-size: 13px;
 }
 
-.pad-key {
-  position: absolute;
-  top: 3px;
-  left: 7px;
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.2;
-}
 
 @media (hover: hover) {
-  .pad:hover {
+  .pad:where(:not(#pad-finish)):hover {
     box-shadow: var(--hover);
   }
 }
@@ -532,6 +487,7 @@ body {
 
 #pad-lamp.is-on .strike,
 #pad-lamp.is-broken .strike,
+#pad-hud[aria-pressed='false'] .strike,
 #pad-sound[aria-pressed='false'] .strike {
   display: block;
 }
@@ -642,10 +598,10 @@ body {
 }
 
 /* A phone held upright: the picture is a strip across the top; the pads are one row under it. */
-@media (max-aspect-ratio: 1/1) {
+@media (orientation: portrait) {
   /* (The room stands on the strip and the pads: its floor is right over them, a thumb away.) */
   #app {
-    --pb: calc(var(--pad) + 150px + var(--jo-meter, 0px) + var(--finish-row));
+    --pb: calc(var(--pad) + 150px + 52px + var(--finish-row));
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: end center;
     /* (room round the screen for its bezel: the name over it, the goal card under it) */
@@ -658,7 +614,7 @@ body {
   #app {
     --scr-x: 12px;
     --scr-w: calc(100vw - 24px);
-    --scr-h: clamp(56.25vw, calc(100vh - var(--pb) - 32px - 2 * var(--bezel-w)), calc(56.25vw / 0.46));
+    --scr-h: calc(100vh - var(--pb) - 32px - 2 * var(--bezel-w));
     --scr-y: calc(100vh - var(--pb) - var(--bezel-w) - var(--scr-h));
   }
 
@@ -667,7 +623,7 @@ body {
   #view {
     --part: 0.46;
     width: auto;
-    height: clamp(56.25vw, 100%, calc(56.25vw / var(--part)));
+    height: var(--scr-h);
     aspect-ratio: 16 / 9;
     will-change: transform;
   }
@@ -677,7 +633,7 @@ body {
     top: auto;
     right: auto;
     left: 50%;
-    bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--pad) + 32px + var(--jo-meter, 0px) + var(--finish-row));
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--pad) + 32px + 52px + var(--finish-row));
     transform: translateX(-50%);
     width: calc(6 * var(--pad) + 64px);
     grid-template-columns: 1fr auto;
@@ -706,7 +662,7 @@ body {
   }
 
   #pad-finish {
-    grid-column: span 5;
+    grid-column: auto;
     width: auto;
     height: auto;
     grid-auto-flow: column;
@@ -744,7 +700,7 @@ body {
   }
 
   /* (the goal across the strip's top; while it loads, the bar and how far across it too) */
-  #goal,
+  #steps,
   .begin-bar,
   .begin-go {
     grid-column: 1 / -1;
@@ -756,7 +712,7 @@ body {
 }
 
 /* A phone on its side or a small window: smaller pads, so they stay off the people. */
-@media (max-height: 520px) and (min-aspect-ratio: 1/1) {
+@media (max-height: 520px) and (orientation: landscape) {
   /* (eight pads, three across, so three rows stay under the Ready strip: the card as wide as the strip) */
   :root {
     --pad: 48px;
@@ -777,9 +733,6 @@ body {
     width: min(100vw, calc(100vh * 16 / 9));
   }
 
-  #goal {
-    font-size: 13px;
-  }
 
   /* (no room for the line under Prepare here: the goal says what to do, the badge where the page is) */
   #phase-line {
@@ -819,11 +772,6 @@ body {
     font-size: 13px;
   }
 
-  .pad-key {
-    top: 2px;
-    left: 5px;
-    font-size: 10px;
-  }
 
   .pad-glyph svg {
     width: 22px;
@@ -875,265 +823,17 @@ body {
   cursor: not-allowed;
 }
 
-/* ---- Jo's meter (meter.js): the whole game's resident card, re-made here. Every rule is the game's
-   (src/ui/style.css: `.person`, `.portrait`, `.who`, `.mood`, `.mood-bar`, `.gone`, and the colours of its :root
-   that this page's :root does not have), in the first row of the pads' card: over the pads. Dark ink on the
-   card's cream, as there. It is not pressed: the game's card opens a dossier, and there is none here. */
-#jo-meter {
-  --paper-pale: #f8f3e6; /* the bar's empty track */
-  --gold-ink: #8a5a00; /* gold as words on paper: an uneasy mood */
-  --vermilion: #d9472b; /* fear, as a shape */
-  --vermilion-ink: #b23a26; /* the same as words on paper */
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  /* (6px and 6px: the game's card in its wide layout, the panel down the right; on a phone 7px and 8px, below) */
-  gap: 6px;
-  align-items: center;
-  min-width: 0;
-  min-height: 44px;
-  padding: 4px 6px 4px 4px;
-  text-align: left;
-  background: var(--paper) url('ui/paper.png');
-  color: var(--ink);
-  border: 1.5px solid var(--ink);
-  border-radius: 11px;
-}
-
-/* (until meter.js has filled it, there is nothing to show) */
-#jo-meter:empty {
-  display: none;
-}
-
-#jo-meter .portrait {
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  border: 1.5px solid var(--ink);
-  overflow: hidden;
-  display: block;
-  background: var(--ink-dim);
-}
-
-/* (ui/jo.png: the game's public/ui/jo.png, its painting of him on blue, at 132 px) */
-#jo-meter .portrait img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-#jo-meter .who {
-  min-width: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
-}
-
-/* (14.5px and 3px: the game's own numbers on a wide screen, where its card is about this wide) */
-#jo-meter .who b {
-  min-width: 0;
-  display: flex;
-  align-items: baseline;
-  gap: 3px;
-  font-size: 14.5px;
-  font-weight: 600;
-  line-height: 1.1;
-  white-space: nowrap;
-}
-
-#jo-meter .who b i {
-  font-style: normal;
-}
-
-#jo-meter .mood {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* The mood bar: indigo while calm, gold when uneasy, vermilion when scared. Its length is the fill's ink end. */
-#jo-meter .mood-bar {
-  display: block;
-  height: 9px;
-  border: 1.5px solid var(--ink);
-  border-radius: 5px;
-  background: var(--paper-pale);
-  overflow: hidden;
-}
-
-#jo-meter .mood-bar i {
-  display: block;
-  height: 100%;
-  width: 12%;
-  background: var(--ink);
-  border-right: 1.5px solid var(--ink);
-  transition: width 0.3s ease-out;
-}
-
-#jo-meter[data-mood='uneasy'] .mood {
-  color: var(--gold-ink);
-}
-
-#jo-meter[data-mood='uneasy'] .mood-bar i {
-  background: var(--gold);
-}
-
-#jo-meter[data-mood='scared'] {
-  border-color: var(--vermilion-ink);
-}
-
-#jo-meter[data-mood='scared'] .mood,
-#jo-meter[data-mood='gone'] .mood {
-  color: var(--vermilion-ink);
-}
-
-#jo-meter[data-mood='scared'] .mood-bar i {
-  background: var(--vermilion);
-}
-
-/* Gone: the portrait fades, and the bar gives way to the words. */
-#jo-meter .gone {
-  display: none;
-  align-items: center;
-  gap: 4px;
-  font-size: 12.5px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-#jo-meter .gone svg {
-  width: 15px;
-  height: 15px;
-  flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2.2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-#jo-meter .gone svg .f {
-  fill: currentColor;
-  stroke-width: 1.2;
-}
-
-#jo-meter[data-mood='gone'] .gone {
-  display: flex;
-}
-
-#jo-meter[data-mood='gone'] .mood-bar {
-  display: none;
-}
-
-#jo-meter[data-mood='gone'] .portrait img {
-  opacity: 0.45;
-}
-
-/* Dead (Finish it, meter.js): the words grey ink on the cream, the bar emptied and grey with a flat line through
-   it, the portrait darkened and without colour. Start over gives back the card as it was. */
-#jo-meter[data-mood='dead'] .mood {
-  color: #4f4c57;
-}
-
-#jo-meter[data-mood='dead'] .mood-bar {
-  position: relative;
-  background: #d6d2cb;
-  border-color: #6d6a75;
-}
-
-#jo-meter[data-mood='dead'] .mood-bar i {
-  width: 0;
-  border-right: 0;
-}
-
-#jo-meter[data-mood='dead'] .mood-bar::after {
-  content: '';
-  position: absolute;
-  left: 3px;
-  right: 3px;
-  top: 50%;
-  height: 1.5px;
-  margin-top: -0.75px;
-  background: #6d6a75;
-}
-
-#jo-meter[data-mood='dead'] .portrait img {
-  filter: grayscale(1) brightness(0.45);
-}
-
-/* A phone held upright: the card is a row of its own over the five pads, and the strip and the room stand that
-   much higher (--jo-meter: the card and the gap under it; the strip's and the room's own rules add it). */
-@media (max-aspect-ratio: 1/1) {
-  :root {
-    --jo-meter: 52px;
-  }
-
-  /* (the game's numbers on a phone: 15px, 4px; the card's 7px and 8px) */
-  #jo-meter {
-    gap: 7px;
-    padding-right: 8px;
-  }
-
-  #jo-meter .who b {
-    gap: 4px;
-    font-size: 15px;
-  }
-}
-
-/* A phone on its side: the pads' card is two small pads wide, and the meter is as small as that. */
-@media (max-height: 520px) and (min-aspect-ratio: 1/1) {
-  #jo-meter {
-    min-height: 34px;
-    gap: 4px;
-    padding: 3px 5px 3px 3px;
-  }
-
-  #jo-meter .portrait {
-    width: 24px;
-    height: 24px;
-  }
-
-  #jo-meter .who {
-    gap: 3px;
-  }
-
-  /* (the longest of his words, "wants out", still whole beside his name) */
-  #jo-meter .who b {
-    gap: 2px;
-    font-size: 11px;
-  }
-
-  #jo-meter .mood-bar {
-    height: 8px;
-  }
-
-  /* (the words alone: the card is too narrow here for the door beside them) */
-  #jo-meter .gone {
-    font-size: 10px;
-  }
-
-  #jo-meter .gone svg {
-    display: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  #jo-meter .mood-bar i {
-    transition: none;
-  }
-}
-
 /* A wide screen: two columns (Tim, 2026-12-10). The room as large as it fits on the left, the interface in a column of
-   its own on the right: the name, the goal card, and the pads at the foot. The two are centred together, nothing
+   its own on the right with the goal, pulse and action keys. The two are centred together, nothing
    is over the room, and the black at the sides is the --edge alone where the width is what bounds the room. The
    room's canvas is only moved and sized here: everything that lines up with it (her layer out before the room, the
    ring, the count) measures where it is (main.js boxes(), front.js). */
-@media (min-height: 521px) and (min-aspect-ratio: 1/1) {
+@media (min-height: 521px) and (orientation: landscape) {
   :root {
     /* (--k: the column's scale, 1 up to a 4K screen, where it is drawn larger: style.css's end) */
     --edge: calc(22px * var(--k));
-    --col: calc(280px * var(--k));
+    --panel-w: 390px;
+    --col: calc(var(--panel-w) * var(--k));
     --col-gap: calc(26px * var(--k));
     /* (the room as large as it fits with its bezel round it; --pair-x is the bezel's outer edge, both sides) */
     --room-w: min(calc(100vw - var(--col) - var(--col-gap) - 2 * var(--edge) - 2 * var(--bezel-w)), calc((100vh - 2 * var(--edge) - 2 * var(--bezel-w)) * 16 / 9));
@@ -1190,9 +890,6 @@ body {
     gap: 10px;
   }
 
-  #goal {
-    font-size: 19px;
-  }
 
   #deck {
     right: var(--pair-x);
@@ -1218,7 +915,7 @@ body {
 }
 
 /* A phone on its side: two columns as well, the screen on the left and the narrow column of cards on the right. */
-@media (max-height: 520px) and (min-aspect-ratio: 1/1) {
+@media (max-height: 520px) and (orientation: landscape) {
   :root {
     --edge: 10px;
     --col: 174px;
@@ -1233,7 +930,7 @@ body {
     --scr-h: var(--room-h);
     /* (as on a wide screen: the column as tall as the bezel; the pads smaller where it is short) */
     --bez-y: calc((100vh - var(--room-h)) / 2 - var(--bezel-w));
-    --pad: min(48px, calc((var(--room-h) - 170px) / 3));
+    --pad: clamp(38px, calc((var(--room-h) - 170px) / 3), 62px);
     --title-h: 24px;
   }
 
@@ -1265,7 +962,7 @@ body {
     align-items: center;
   }
 
-  #goal,
+  #steps,
   .begin-bar,
   .begin-go {
     grid-column: 1 / -1;
@@ -1288,7 +985,7 @@ body {
    size. Every word is light on dark (or dark on the lit amber), at least 4.5:1. */
 :root {
   --font: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace;
-  --rack: #4e504e;
+  --rack: #293335;
   --amber: #ffb648;
   --amber-hi: #ffd48a;
   --amber-glow: rgba(255, 166, 50, 0.55);
@@ -1389,12 +1086,6 @@ body {
   box-shadow: 0 6px 14px -6px rgba(0, 0, 0, 0.7);
 }
 
-#goal {
-  font-family: var(--font);
-  font-weight: 700;
-  color: var(--key-ink);
-  letter-spacing: -0.01em;
-}
 
 .begin-go {
   color: var(--key-dim);
@@ -1425,11 +1116,6 @@ body {
   box-shadow: inset 0 1px 0 rgba(255, 245, 220, 0.85), inset 0 -2px 0 rgba(120, 60, 0, 0.45), 0 0 0 2px #121311, 0 0 16px 1px rgba(255, 160, 40, 0.45);
 }
 
-#ready kbd {
-  border-color: #2a1a06;
-  border-radius: 999px;
-  font-family: var(--font);
-}
 
 #ready:focus-visible,
 .pad:focus-visible {
@@ -1455,9 +1141,6 @@ body {
   box-shadow: inset 0 1px 0 rgba(255, 240, 210, 0.18), 0 0 0 2px #121311;
 }
 
-#ready:disabled kbd {
-  border-color: #f1e6cc;
-}
 
 /* (while it counts it calls the count off: an unlit key) */
 #app[data-phase='count'] #ready {
@@ -1467,9 +1150,6 @@ body {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 0 0 2px #121311;
 }
 
-#app[data-phase='count'] #ready kbd {
-  border-color: var(--key-ink);
-}
 
 /* ---- the pads: chunky worn keys set in wells on a dark screwed plate */
 #deck {
@@ -1500,13 +1180,9 @@ body {
   color: var(--key-ink);
 }
 
-.pad-key {
-  color: var(--key-dim);
-  font-weight: 700;
-}
 
 @media (hover: hover) {
-  .pad:hover {
+  .pad:where(:not(#pad-finish)):hover {
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.26),
       inset 0 -3px 0 rgba(0, 0, 0, 0.35),
@@ -1542,8 +1218,7 @@ body {
     0 0 16px 3px var(--amber-glow);
 }
 
-.pad.is-on .pad-name,
-.pad.is-on .pad-key {
+.pad.is-on .pad-name {
   color: var(--amber-hi);
 }
 
@@ -1565,8 +1240,7 @@ body {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 2px 0 #0e0f0e, 0 0 0 2px var(--well);
 }
 
-#pad-finish.is-locked .pad-name,
-#pad-finish.is-locked .pad-key {
+#pad-finish.is-locked .pad-name {
   color: #b3b0a8;
 }
 
@@ -1579,73 +1253,6 @@ body {
   color: #ffd2c8;
 }
 
-/* ---- Jo's meter: an amber readout over the keys */
-#jo-meter {
-  --paper-pale: #22180a;
-  --gold-ink: #ffd36a;
-  --vermilion: #ff5a3c;
-  --vermilion-ink: #ff8a76;
-  background: linear-gradient(rgba(255, 170, 60, 0.07), rgba(0, 0, 0, 0) 60%), var(--lcd);
-  color: var(--amber);
-  border: 1px solid #070604;
-  border-radius: 5px;
-  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.8), 0 1px 0 rgba(255, 255, 255, 0.1);
-  font-family: var(--font);
-}
-
-#jo-meter .who b {
-  color: var(--amber);
-  font-weight: 700;
-  text-shadow: 0 0 5px var(--amber-glow);
-}
-
-#jo-meter .portrait {
-  border: 1.5px solid #d38a2a;
-  box-shadow: 0 0 6px var(--amber-glow);
-  background: #3a2a12;
-}
-
-#jo-meter .mood-bar {
-  height: 10px;
-  border: 1px solid #b8781f;
-  border-radius: 3px;
-  background: #22180a;
-  padding: 1px;
-}
-
-#jo-meter .mood-bar i {
-  border-right: 0;
-  border-radius: 1px;
-  background: repeating-linear-gradient(90deg, var(--amber) 0 9px, rgba(0, 0, 0, 0) 9px 11px);
-  box-shadow: 0 0 5px var(--amber-glow);
-}
-
-#jo-meter[data-mood='uneasy'] .mood-bar i {
-  background: repeating-linear-gradient(90deg, #ffd36a 0 9px, rgba(0, 0, 0, 0) 9px 11px);
-}
-
-#jo-meter[data-mood='scared'] {
-  border-color: #7a2015;
-}
-
-#jo-meter[data-mood='scared'] .mood-bar i {
-  background: repeating-linear-gradient(90deg, var(--vermilion) 0 9px, rgba(0, 0, 0, 0) 9px 11px);
-  box-shadow: 0 0 6px rgba(255, 80, 50, 0.6);
-}
-
-#jo-meter[data-mood='dead'] .mood {
-  color: #b3b0a8;
-}
-
-#jo-meter[data-mood='dead'] .mood-bar {
-  background: #1d1d1b;
-  border-color: #6d6a62;
-}
-
-#jo-meter[data-mood='dead'] .mood-bar::after {
-  background: #8f8c84;
-}
-
 /* ---- the count: amber numbers over the room */
 #countdown b {
   font-family: var(--font);
@@ -1655,25 +1262,19 @@ body {
   text-shadow: 0 0 28px rgba(255, 150, 30, 0.6), 0 6px 0 #120c05;
 }
 
-#countdown span {
-  font-family: var(--font);
-  background: #1e1f1d;
-  color: var(--key-ink);
-  border-color: #8f918e;
-}
 
 /* ---- each layout's own sizes */
 
 /* A wide screen: the name on a steel plate with two screws, the goal card under it the same steel, rails
    across the rack over and under the screen. */
-@media (min-height: 521px) and (min-aspect-ratio: 1/1) {
+@media (min-height: 521px) and (orientation: landscape) {
   :root {
     --title-h: 64px;
     --col-budget: 300px;
     --rail-h: max(5px, calc(var(--bezel-w) * 0.26));
     --rail-t: calc(var(--bez-y) - var(--bezel-w) * 0.7 - var(--rail-h));
     --rail-b: calc(100vh - var(--bez-y) + var(--bezel-w) * 0.7);
-    --screw: clamp(12px, calc(var(--bezel-w) * 0.6), 30px);
+    --screw: clamp(16px, calc(var(--bezel-w) * 0.8), 36px);
   }
 
   #label,
@@ -1711,9 +1312,6 @@ body {
     line-height: 1;
   }
 
-  #goal {
-    font-size: 16px;
-  }
 
   #ready {
     height: 46px;
@@ -1733,20 +1331,20 @@ body {
 }
 
 /* A 4K screen (and a large one): the column drawn larger, so it keeps its share of the page. */
-@media (min-height: 1300px) and (min-width: 2400px) and (min-aspect-ratio: 1/1) {
+@media (min-height: 1300px) and (min-width: 2400px) and (orientation: landscape) {
   :root {
     --k: 1.5;
   }
 }
 
-@media (min-height: 1750px) and (min-width: 3200px) and (min-aspect-ratio: 1/1) {
+@media (min-height: 1750px) and (min-width: 3200px) and (orientation: landscape) {
   :root {
     --k: 2;
   }
 }
 
 /* A phone on its side: the plates smaller, the name in amber on the rack, no rails (no room for them). */
-@media (max-height: 520px) and (min-aspect-ratio: 1/1) {
+@media (max-height: 520px) and (orientation: landscape) {
   :root {
     --u: 0.3px;
   }
@@ -1755,12 +1353,6 @@ body {
     padding: 6px 7px 5px;
   }
 
-  /* (one line across the narrow card) */
-  #goal {
-    font-size: 11px;
-    letter-spacing: -0.04em;
-    white-space: nowrap;
-  }
 
   #label b {
     font-size: 15px;
@@ -1790,7 +1382,7 @@ body {
 }
 
 /* A phone held upright: the plates smaller; the name in amber on the rack over the screen. */
-@media (max-aspect-ratio: 1/1) {
+@media (orientation: portrait) {
   :root {
     --u: 0.36px;
   }
@@ -1799,9 +1391,6 @@ body {
     padding: 8px 10px 7px;
   }
 
-  #goal {
-    font-size: 14px;
-  }
 
   #label b {
     font-size: 18px;
@@ -1813,11 +1402,613 @@ body {
 }
 
 /* (on a phone the name has no plate: a small dark amber window of its own, so it reads 11:1, not on the bare rack) */
-@media (max-height: 520px) and (min-aspect-ratio: 1/1), (max-aspect-ratio: 1/1) {
+@media (max-height: 520px) and (orientation: landscape), (orientation: portrait) {
   #label {
     padding: 1px 8px 2px;
     background: var(--lcd);
     border-radius: 4px;
     box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8), 0 0 0 1px #8f918e, 0 1px 0 1px rgba(0, 0, 0, 0.4);
   }
+}
+
+/* Receiver cabinet. Blue-black enamel over a brushed casting, a brass trim
+   around the screen and banks of punched vents above and below the unit. */
+#app::after {
+  background-image:
+    url('ui/screw.svg'), url('ui/screw.svg'), url('ui/screw.svg'), url('ui/screw.svg'),
+    linear-gradient(#060908,#0a0c0d 25%,#8c8d81 39%,#343e40 56%,#151d20 85%,#060805),
+    linear-gradient(#0009,transparent),
+    linear-gradient(#060909,#0a0c0d 20%,#656a63 39%,#293335 60%,#151d20 85%,#060805),
+    linear-gradient(#000a,transparent),
+    radial-gradient(ellipse at 36% 21%, #303735b5, #131c1edb 88%),
+    repeating-linear-gradient(0deg,#fff1 0 1px,#0001 1px 3px),
+    url('ui/rack.webp');
+  background-size:
+    var(--screw), var(--screw), var(--screw), var(--screw),
+    100% var(--rail-h), 100% 9px, 100% var(--rail-h), 100% 10px,
+    cover, auto, 410px;
+  background-repeat: no-repeat,no-repeat,no-repeat,no-repeat,no-repeat,no-repeat,no-repeat,no-repeat,no-repeat,repeat,repeat;
+  box-shadow: inset 0 3px 1px -2px #a5a08c, inset 0 -3px 1px -1px #080c0f, inset 0 0 60px #01070a99;
+}
+#app::before {
+  box-shadow: 0 0 0 var(--bezel-w) #232b2c, 0 0 0 calc(var(--bezel-w) + 1px) #0b1112,
+    0 7px 14px var(--bezel-w) #0008, inset 0 0 0 1px #070907;
+  border-radius: calc(var(--bezel-w) * 0.28);
+}
+.vents {
+  position: fixed;
+  pointer-events: none;
+  left: 7%;
+  right: 7%;
+  background: url('ui/vent.svg') center / 14px 34px repeat-x;
+  mask: repeating-linear-gradient(90deg, transparent 0 2%, black 2% 23%, transparent 23% 25%);
+  max-height: 100%;
+  opacity: 0.92;
+}
+.upper { top: 0; height: var(--rail-t); }
+.lower { bottom: 0; height: calc(100vh - var(--rail-b) - var(--rail-h)); }
+#app[data-ui="0"] .vents { display: none; }
+
+/* Silk screen and jewelled key lights. */
+#label {
+  align-items: center;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  text-shadow: 0 1px 1px #000;
+}
+#label b {
+  display: flex;
+  align-items: center;
+  color: #eee8d8;
+  font: italic 950 27px/1 'Arial Black', 'Helvetica Neue', Arial, sans-serif;
+  letter-spacing: -0.05em;
+  text-shadow: 0 1px 0 #000, 0 -1px #fff3;
+}
+.pad::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  background: radial-gradient(circle at 34% 25%, #fff8cc, #ffa62c 32%, #80380e 80%);
+  box-shadow: 0 0 0 2px #0e1111, 0 1px 0 2.5px #ffffff42, 0 0 10px #ff8e1f;
+  border-radius: 50%;
+}
+#label #built { position:absolute; top:100%; font-size:9px; }
+#activity { display: none; margin: 0; }
+#app[data-phase='run'] #activity {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  grid-column: 1 / -1;
+  height: 46px;
+  font: bold 13px var(--font);
+  color: var(--amber);
+  background: repeating-linear-gradient(#ffab4208 0 1px, transparent 1px 3px), #100e08;
+  border: 1px solid #050504;
+  border-radius: 4px;
+  box-shadow: inset 0 2px 6px #000, 0 1px #ffffff35;
+  text-shadow: 0 0 6px var(--amber-glow);
+}
+#stage {
+  background: linear-gradient(#0b1011,#202728 28%,#171d1e), url('ui/rack.webp');
+  background-clip: padding-box;
+  box-shadow: 0 2px 2px #000b, 0 6px 12px #0005;
+}
+#ready {
+  border-radius: 5px;
+  background: linear-gradient(#ffd68a,#f3a337 20%,#ffb447 75%,#ec9228 90%,#96551a 92%);
+  text-shadow: 0 1px #fff4;
+  box-shadow: inset 0 1px 1px #fff9,inset 0 0 0 3px #ffe4a532, 0 0 0 3px #090a09, 0 3px 1px 1px #000,0 0 16px #f099273b;
+}
+#ready:active { transform: translateY(2px); }
+
+/* Recessed amber monitor, also visible with sound muted. */
+#deck {
+  background:
+    linear-gradient(115deg,#273030c7,#101617e6),
+    repeating-linear-gradient(#fff1 0 1px,#0001 1px 2px),url('ui/rack.webp');
+  box-shadow: 0 2px 1px #070a0a,0 6px 12px #0007;
+}
+.monitor {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / auto minmax(0, 1fr) auto;
+  align-items: center;
+  position: relative;
+  height: 110px;
+  padding: 11px 13px 8px;
+  gap: 5px 10px;
+  overflow: hidden;
+  color: #ffc461;
+  font: bold 15px var(--font);
+  text-shadow: 0 0 6px var(--amber-glow);
+  background: linear-gradient(164deg,#ffffff10,transparent 58%),radial-gradient(ellipse,#412b0f,#120f08 85%) #160f07;
+  box-shadow: inset 0 2px 8px #000,inset 0 0 0 2px #080804,0 1px #ffffff50;
+  border-radius: 6px;
+}
+.monitor .portrait {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  box-shadow: 0 0 7px var(--amber-glow);
+  overflow: hidden;
+  background: currentColor;
+}
+.monitor .portrait img {
+  display:block;
+  width: 100%;
+  height: 100%;
+  filter: grayscale(1) contrast(1.2) brightness(1.4);
+  mix-blend-mode: multiply;
+}
+.monitor .who { display: grid; gap: 2px; }
+.monitor .who b { font-size: 18px; line-height: 1; }
+.monitor .mood { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
+.monitor[data-mood='scared'] .mood { color: #ff916a; }
+.monitor[data-signal='lost'] .portrait { opacity: .48; }
+.monitor[data-signal='lost'] .portrait img { filter: grayscale(1) brightness(.65); }
+.monitor::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  pointer-events: none;
+  border-radius: 4px;
+  background: repeating-linear-gradient(transparent 0 2px,#0002 2px 3px),linear-gradient(165deg,#fff1,transparent 32%,#fff1 33%,transparent 34%);
+}
+.trace {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  height: 100%;
+  overflow: hidden;
+  background: linear-gradient(#ffc16220 1px,transparent 1px) center / 100% 10px,
+    linear-gradient(90deg,#ffc16220 1px,transparent 1px) center / 10px 100%;
+  mask-image: linear-gradient(90deg,transparent,#000 10%,#000 92%,transparent);
+}
+.trace svg {
+  display: block;
+  width: 133.333%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.1;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 2px #ff9800b3);
+  animation: pulse-scroll 1s linear infinite;
+}
+@keyframes pulse-scroll { to { transform: translateX(-25%); } }
+.monitor[data-signal='alarm'] { color: #ff8863; }
+.monitor[data-signal='lost'] .trace svg { display: none; }
+.monitor[data-signal='lost'] .trace { background: linear-gradient(currentColor,currentColor) center / 100% 1px no-repeat; }
+.rate {
+  min-width: 48px;
+  font: 700 10px var(--font);
+  letter-spacing: 0.12em;
+  text-shadow: 0 0 6px var(--amber-glow);
+  text-align: center;
+}
+.rate strong { display: block; font-size: 24px; letter-spacing: -0.06em; }
+/* The old receiver. Both panels share the same brushed aluminium casting. */
+#stage, #deck {
+  background:
+    linear-gradient(106deg,#fff4, transparent 18%, #392e2017 47%, #fff3 66%, #110b0433 104%),
+    repeating-linear-gradient(#291b100a 0 1px,#fff1 1px 2px,transparent 2px 4px),
+    linear-gradient(#c2b9a5dd,#938a77df), url('ui/rack.webp');
+  box-shadow: 0 0 0 2px #090a08, inset 0 2px 1px #f6f1dd, inset 0 -3px 1px #544f43,0 6px 8px #0009;
+}
+#deck .monitor {
+  border-radius: 8px;
+  box-shadow: inset 0 3px 8px 2px #000, 0 0 0 2px #181613,0 1px 0 3px #f6edda70;
+}
+#deck .pad {
+  --cap: #e2d7bc;
+  --skirt: #84785e;
+  --face: #322c23;
+  --depth: 4px;
+  color: var(--face);
+  border: 1px solid #0b0b09;
+  border-radius: 4px;
+  background:
+    url('ui/key.svg') center / 100% 100% no-repeat,
+    linear-gradient(115deg,#ffffed11,transparent 42%,#1308050d),var(--cap);
+  box-shadow: inset 0 1px 1px #fffc,inset 0 -1px 0 #0004, inset 1px 0 1px #fff3, 0 var(--depth) var(--skirt),0 var(--depth) 0 1px #060603,0 5px 3px 1px #0009;
+  text-shadow: 0 1px #ffffff5e;
+}
+#deck .pad-name { color: inherit; letter-spacing: .055em; font-family: 'Helvetica Neue', Arial, sans-serif; font-weight: 800; }
+#deck .ghost .pad { --cap: #45433d; --face: #f4edda; --skirt: #1c1a16; text-shadow: 0 1px #000b; }
+#deck #pad-scare { --cap: #b8381f; --skirt: #641808; --face: #fff3db; text-shadow: 0 1px #350b05; }
+#deck #pad-finish { --cap: #ff642f; --skirt: #b72b0b; --face: #240804; }
+#deck #pad-finish.is-locked { --cap: #2b2926; --face: #c1bbac; --skirt: #151310; text-shadow: 0 1px #000b; cursor: pointer; }
+/* The inked corner number is also the keyboard binding. */
+#deck .pad::before {
+  content: attr(data-key);
+  position: absolute;
+  top: 5px;
+  left: 7px;
+  font: 700 12px/1 'Menlo', monospace;
+  color: inherit;
+  opacity: .88;
+  pointer-events: none;
+}
+@media (max-height: 669px), (max-width: 360px) {
+  #deck .pad::before { top: 3px; left: 4px; font-size: 9px; }
+}
+#deck .pad::after {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 5px;
+  height: 5px;
+  background: radial-gradient(circle at 33% 24%,#998b7a,#422919 42%,#130e0a 75%);
+  box-shadow: 0 0 0 1px #0e0b07,0 1px 0 1px #fff5;
+}
+#deck .pad.is-on::after, #deck .pad.targeted::after, #deck #pad-finish:not(.is-locked)::after {
+  background: #fff0b0;
+  box-shadow: 0 0 1px 1px #8f4309,0 0 5px 2px #ffae21,0 0 12px 3px #ff7b00bb;
+}
+#deck .pad.is-on, #deck .pad.targeted { filter: brightness(1.13); }
+#deck #pad-finish:not(.is-locked) {
+  background: linear-gradient(#ffc690,#ff793e 10%,#ff5b29 87%,#fa4916);
+  box-shadow: inset 0 1px 3px #fff7da,0 3px #85240c,0 0 10px 2px #ff581e;
+}
+@media (hover: hover) {
+  #deck .pad:where(:not(#pad-finish)):hover { filter: brightness(1.13); }
+}
+#deck .pad:not(.is-locked):active, #deck .pad.is-on:not(#pad-finish) {
+  transform: translateY(3px);
+  --depth: 1px;
+}
+#deck .pad.is-hit { animation: key-travel 0.17s ease-out; }
+@keyframes key-travel { 35% { transform: translateY(3px); } }
+
+/* The hidden position is one mark, close to the floor. */
+#spot i {
+  border: 1.5px solid #ffd280;
+  background: radial-gradient(ellipse,#ffc15929 5%,transparent 65%);
+  box-shadow: 0 0 6px #ffac2836,inset 0 0 5px #ffac2836;
+}
+#spot svg {
+  top: calc(-26px - var(--w) * 0.18);
+  fill: #150f07a6;
+  stroke-width: 1.8;
+}
+#spot::after {
+  content: '';
+  position: absolute;
+  left: -2px; top: -2px;
+  width: 4px; height: 4px;
+  border-radius: 50%;
+  background: #ffe1a6;
+  box-shadow: 0 0 7px #ffad30;
+}
+@media (min-height: 521px) and (orientation: landscape) {
+  :root {
+    --title-h: 57px;
+    --cabinet: calc((var(--room-h) + 2 * var(--bezel-w)) / var(--k));
+    --pad: clamp(46px, calc((var(--cabinet) - 324px) / 3), 96px);
+  }
+  #label {
+    padding: 0 16px;
+    height: calc(var(--title-h) - 7px);
+    border: 1px solid #0c0f0f;
+    background: linear-gradient(155deg,#ffffff1a,transparent 60%),
+      linear-gradient(#343b3cde,#141a1ada),url('ui/rack.webp');
+    box-shadow: inset 0 1px #ffffff52, inset 0 -2px #0006, 0 3px 6px #0007;
+  }
+  #deck {
+    width: var(--panel-w);
+    padding: 14px 14px 18px;
+    gap: 10px;
+    grid-template-columns: repeat(3,1fr);
+  }
+  #deck .pad { width: 100%; height: var(--pad); }
+  #deck .pad-name, #deck #pad-finish .pad-name { font-size: 12px; }
+  .monitor { height: max(120px,calc(var(--cabinet) - 492px)); }
+}
+@media (orientation: landscape) and (min-height: 521px) and (max-width: 1100px) {
+  :root { --k: 0.8; }
+}
+@media (orientation: portrait), (max-height: 520px) {
+  .vents, #deck .pad::after { display:none; }
+  #label b { font-size: 17px; }
+  #deck .pad { --depth: 2px; }
+  #app[data-phase='run'] #activity { height: 31px; font-size: 11px; }
+}
+@media (orientation: portrait) {
+  #label { left:12px; right:12px; top:5px; padding: 3px 10px; justify-items:start; }
+  #deck .pad-name { letter-spacing: 0; }
+}
+@media (orientation: portrait) and (max-height: 669px) {
+  #deck .pad-glyph svg { width: 20px; height: 20px; }
+  #deck .pad-name { font-size: 9px; }
+}
+@media (orientation: portrait) and (min-height: 670px) {
+  #app {
+    --kh: clamp(44px, calc((100vh - 387px - 60vw) / 3), 94px);
+    --bank: calc(3 * var(--kh) + 178px + max(12px,env(safe-area-inset-bottom)));
+    --pb: calc(var(--bank) + 128px);
+    --scr-h: min(calc(100vh - var(--pb) - 43px - 2 * var(--bezel-w)), 76vw);
+    --scr-y: calc(100vh - var(--pb) - var(--bezel-w) - var(--scr-h));
+    padding-top: calc(43px + var(--bezel-w));
+  }
+  #label { top: 10px; padding: 6px 12px; }
+  #label b { font-size: 20px; }
+  #view { width: auto; height: var(--scr-h); }
+  #deck, #stage { width: calc(100vw - 24px); }
+  #stage { bottom: var(--bank); grid-template-columns: minmax(0,1fr) auto; gap: 6px; }
+  #ready { min-width: 98px; height: 42px; }
+  #app[data-phase='run'] #activity { grid-column: 2; height: 42px; padding-inline: 8px; max-width: 39vw; text-align:center; }
+  #deck { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; padding: 13px 13px 17px; }
+  .monitor { height: 110px; }
+  .rate strong { font-size:20px; }
+  #deck .pad { width: 100%; height: var(--kh); gap: 3px; }
+  #deck .pad-name, #deck #pad-finish .pad-name { font-size:11px; }
+  #deck .pad::after { display:block; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .trace svg, #deck .pad.is-hit { animation: none; }
+}
+
+#app[data-loading='true'] #ready { display:none; }
+#app[data-loading='true'] #stage { row-gap: 5px; }
+@media (max-height: 520px) and (orientation: landscape) {
+  #label b { font-size: 15px; }
+  #deck .pad-name { letter-spacing: 0; }
+  #deck #pad-finish .pad-name { font-size: 7px; }
+  #deck .pad-glyph svg { width: 20px; height: 20px; }
+  #deck .pad { gap: 1px; }
+  #stage { width: var(--col); }
+  #deck { width: var(--col); grid-template-columns: repeat(3, 1fr); }
+  #deck .pad { width: 100%; height: var(--pad); }
+  #deck #pad-finish .pad-name { white-space:nowrap; }
+  #label { top: max(4px, min(var(--bez-y), calc(50vh - 154px))); }
+  #stage { top: max(26px, min(calc(var(--bez-y) + var(--title-h)), calc(50vh - 130px))); }
+  #deck { bottom: max(6px, min(var(--bez-y), calc(50vh - 154px))); }
+  #app[data-phase='run'] #activity { height:32px; }
+}
+
+/* The transport stays in the same position while Begin becomes Cancel,
+   then Jo's activity display. Reserve the illuminated amber key for Begin. */
+#stage { grid-template-columns: minmax(0,1fr); }
+#transport {
+  --key-size: 44px;
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0,1fr) repeat(3, var(--key-size));
+  gap: 9px;
+}
+#app[data-loading='true'] #transport { display:none; }
+#transport #ready, #app[data-phase='run'] #transport #activity {
+  grid-column: 1;
+  height: var(--key-size);
+  min-width: 0;
+  max-width: none;
+  padding: 0 4px;
+  text-align: center;
+}
+#transport .pad {
+  width: var(--key-size);
+  height: var(--key-size);
+  display: grid;
+  place-content: center;
+  padding: 0;
+  color: #e4e1d6;
+  border: 1px solid #131616;
+  border-radius: 5px;
+  background: linear-gradient(#626968, #424a49 14%, #343b3c 75%, #3c4444 87%, #1c2021 92%);
+  box-shadow: inset 0 1px 1px #fff5, inset 0 0 0 2px #ffffff07, 0 0 0 2px #090a09, 0 3px 1px #000;
+}
+#transport .pad::after, #transport .pad-name { display: none; }
+#transport .pad-glyph svg { width: 19px; height: 19px; }
+#app[data-hud='off'] #spot { opacity: 0; }
+#transport #pad-hud[aria-pressed='false'] circle { display: none; }
+#transport .pad[aria-pressed='false'] {
+  color: #b6b9b4;
+  background: linear-gradient(#202426,#303535);
+  box-shadow: inset 0 2px 3px #000a, 0 0 0 2px #080a0b, 0 3px #fff2;
+}
+#transport .pad:active { transform: translateY(2px); }
+@media (hover:hover) {
+  #transport button:hover { filter: brightness(1.12); }
+}
+/* Each control group sits in a single machined opening. */
+#deck { --spacing: 10px; }
+.bank {
+  display: grid;
+  grid-column: 2 / 4;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  gap: var(--spacing);
+  box-shadow: 0 0 0 3px #1c1915,0 4px 0 3px #0e0e0c,0 6px 1px 3px #fffa;
+  background: #211f1a;
+  border-radius: 3px;
+  position: relative;
+}
+/* Three room keys set the height. The paired controls share that same
+   space in two equal rows, with identical key widths across the deck. */
+#deck { grid-template-rows: auto 1fr 1fr; }
+.bank.room { grid-column: 1; grid-row: 2 / span 2; grid-template-columns: minmax(0,1fr); gap: inherit; }
+.bank.ghost { grid-row: 2; }
+.bank.scare { grid-row: 3; }
+#deck .bank:not(.room) .pad { height: auto; align-self: stretch; gap: 7px; }
+@media (min-height: 670px) {
+  #deck .bank:not(.room) .pad-glyph svg { width: 31px; height: 31px; }
+}
+#deck #pad-finish { grid-column: auto; grid-auto-flow: row; gap: 3px; place-content: center; }
+#deck #pad-finish .pad-name { white-space: nowrap; }
+@media (max-height: 669px) {
+  #deck { --spacing: 7px; }
+  .bank { box-shadow: 0 0 0 2px #181614,0 2px 0 2px #111,0 3px 0 2px #fff6; }
+}
+@media (orientation: portrait) {
+  #stage { gap: 7px; }
+  #transport { --key-size: 42px; }
+}
+@media (orientation: portrait) and (max-height: 669px) {
+  #app { --pb: calc(2 * var(--pad) + 230px); }
+  .monitor { height: 48px; }
+  #stage { width: calc(100vw - 24px); }
+  #transport { --key-size: 36px; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  #transport { --key-size: 32px; gap: 7px; }
+  #transport #ready { font-size: 12px; }
+  #transport .pad-glyph svg { width: 18px; height: 18px; }
+  #app[data-phase='run'] #transport #activity { font-size: 9px; }
+}
+
+@media (max-height: 669px) and (orientation: portrait), (max-height: 520px) and (orientation: landscape) {
+  .monitor { height: 42px; grid-template: 1fr / auto auto minmax(0,1fr) auto; gap: 5px; padding: 4px 6px; }
+  .monitor .portrait { width: 25px; height: 25px; }
+  .monitor .trace { grid-column: 3; grid-row: 1; }
+  .monitor .who b { font-size: 12px; }
+  .monitor .mood { font-size: 9px; letter-spacing: 0; }
+  .rate { min-width: 25px; font-size: 7px; }
+  .rate strong { font-size: 15px; }
+}
+@media (orientation: portrait) {
+  #app {
+    --scr-w: min(calc(100vw - 24px), calc(var(--scr-h) * 16 / 9));
+    --scr-x: calc((100vw - var(--scr-w)) / 2);
+  }
+  #deck, #stage { width: min(440px, calc(100vw - 24px)); }
+  #deck { grid-template-columns: repeat(3,minmax(0,1fr)); grid-auto-flow: row; }
+  #deck .pad { width: 100%; }
+}
+@media (orientation: portrait) and (max-height: 669px) {
+  #app { --pb: 335px; }
+  #stage { bottom: 230px; }
+  #deck { gap: 7px; padding: 10px 12px 14px; }
+  #deck .pad { height: 42px; gap: 1px; }
+  #deck #pad-finish { gap: 1px; }
+}
+
+
+/* A locked press lights a two-line legend in the key itself. */
+#fear-hint:not([hidden]) {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-row: 2;
+  place-content: center;
+  gap: 3px;
+  font: 700 13px/1.15 var(--font);
+  text-align: center;
+}
+#fear-hint strong { color: #ff9766; text-transform: uppercase; letter-spacing: .04em; }
+#fear-hint small { color: var(--amber); text-transform: lowercase; }
+.monitor:has(#fear-hint:not([hidden])) .trace { visibility: hidden; }
+@media (orientation: portrait) and (max-height: 669px), (orientation: landscape) and (max-height: 520px) {
+  .monitor:has(#fear-hint:not([hidden])) > :not(#fear-hint) { visibility: hidden; }
+  #fear-hint:not([hidden]) { position: absolute; inset: 0; grid-area: auto; font-size: 10px; }
+}
+#finish-hint {
+  position: absolute;
+  inset: 3px 1px 0;
+  display: none;
+  align-content: center;
+  white-space: pre-line;
+  font: 800 10px/1.26 'Helvetica Neue', Arial, sans-serif;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: .03em;
+  color: #ffcd7a;
+  text-shadow: 0 0 6px #ffa40aaa;
+  pointer-events: none;
+}
+#deck #pad-finish.is-locked.explain .pad-glyph,
+#deck #pad-finish.is-locked.explain .pad-name { visibility: hidden; }
+#deck #pad-finish.is-locked.explain #finish-hint { display: grid; }
+#deck #pad-finish.is-locked.explain::after { background: #ffb13f; box-shadow: 0 0 6px #fe9200; }
+#deck #pad-finish.is-locked:active { transform: translateY(2px); --depth: 1px; }
+@media (max-height: 669px), (max-width: 360px) {
+  #finish-hint { font-size: 8px; line-height: 1.08; inset: 5px 0 0; letter-spacing: 0; }
+}
+
+/* The badge interrupts the vent slots in the cabinet, behind the glass. */
+#label {
+  left: 50%;
+  right: auto;
+  transform: translate(-50%, -50%);
+  display: flex;
+  width: max-content;
+  height: auto;
+  border: none;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+#label b {
+  padding: .08em .2em .16em;
+  color: transparent;
+  background: linear-gradient(173deg,#fffce9 24%,#bdb59e 50%,#fdf5db 55%,#ada48e 96%);
+  background-clip: text;
+  text-shadow: none;
+  filter: drop-shadow(0 1px #665d49) drop-shadow(0 2px 1px #030503);
+}
+.upper {
+  mask: linear-gradient(90deg, transparent 2%,black 2% 20%,transparent 20% 23%,
+    black 23% calc(50% - 98px),transparent calc(50% - 98px) calc(50% + 98px),
+    black calc(50% + 98px) 77%,transparent 77% 80%,black 80% 98%,transparent 98%);
+}
+
+/* A single indicator and goal under smoked glass. */
+#stage {
+  border: 0 solid transparent;
+  border-image: url('ui/plate.svg') 128 / calc(32 * var(--u));
+  border-radius: 6px;
+  padding: 15px 15px 17px;
+  gap: 14px;
+}
+#steps {
+  display: grid;
+  align-content: center;
+  justify-content: start;
+  text-align: left;
+  height: 44px;
+  padding: 0 .82em;
+  background: linear-gradient(158deg,#fff1,transparent 58%),repeating-linear-gradient(#fab85006 0 1px,transparent 1px 3px),
+    radial-gradient(ellipse at 42% 45%,#382814,#110f09 94%);
+  border-radius: 6px;
+  box-shadow: inset 0 3px 8px 2px #000,0 0 0 2px #181613,0 1px 0 3px #f6edda70;
+  font: 700 19px/1.1 var(--font);
+  letter-spacing: -.025em;
+  color: #ffcd7c;
+  text-shadow: 0 0 7px #ff96066b;
+}
+#steps span { display: flex; align-items: center; gap: .74em; white-space: nowrap; }
+#steps span::before {
+  content: '';
+  box-sizing: border-box;
+  width: .95em;
+  height: .95em;
+  border-radius: 2px;
+  border: 1px solid #977545;
+  background: #100d08;
+  box-shadow: inset 0 1px 3px #000, 0 1px #ffffff18;
+}
+#steps[data-complete="true"] span::before {
+  border-color: #ffe599;
+  background: center / 100% no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 8l4 4 8-9' stroke='%23311f09' fill='none' stroke-width='3'/%3E%3C/svg%3E"),#ffc35c;
+  box-shadow: 0 0 9px #ffa32ba1;
+}
+@media (orientation: landscape) and (min-height:521px) {
+  #label { top: max(11px,calc(var(--rail-t) / 2)); }
+  #label b { font-size:clamp(14px,calc(var(--rail-t) * .55),37px); }
+  #stage { top: var(--bez-y); padding-block: 13px 17px; }
+}
+@media (orientation: portrait) {
+  #label { top: 21px; }
+  #stage { gap: 10px; padding: 12px 13px 15px; }
+  #steps { font-size: clamp(14px,4.6vw,19px); height: 42px; }
+}
+@media (orientation: portrait) and (max-height:669px) {
+  #label { top: 15px; }
+  #stage { padding-block: 10px 12px; }
+  #steps { height: 36px; }
+  #app { --pb: 340px; }
+}
+@media (orientation: landscape) and (max-height:520px) {
+  #label { top: max(6px,calc(var(--bez-y) / 2)); }
+  #label b { font-size: clamp(9px,calc(var(--bez-y) * .68),16px); }
+  #stage { top: max(5px,min(var(--bez-y),calc(50vh - 154px))); gap: 8px; padding: 10px 10px 12px; }
+  #steps { font-size: 10px; height: 34px; }
+  .monitor { height: clamp(43px,calc(var(--room-h) - 309px),114px); }
 }

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="14" height="34" viewBox="0 0 14 34">
+  <defs>
+    <linearGradient id="stamp" x1=".4" x2=".6" y2="1">
+      <stop stop-color="#060b0c"/><stop offset=".54" stop-color="#202827"/>
+      <stop offset=".91" stop-color="#424944"/><stop offset="1" stop-color="#86897b"/>
+    </linearGradient>
+    <linearGradient id="slot" x2="0" y2="1">
+      <stop stop-color="#010202"/><stop offset=".85" stop-color="#0b1011"/><stop offset="1" stop-color="#161b19"/>
+    </linearGradient>
+    <pattern id="screen" width="3" height="3" patternUnits="userSpaceOnUse">
+      <path d="M0 0L3 3M0 3L3 0" stroke="#8f9188" stroke-opacity=".14" stroke-width=".45"/>
+    </pattern>
+  </defs>
+  <rect x="2.4" y=".35" width="9.2" height="33" rx="4.6" fill="url(#stamp)"/>
+  <rect x="3.1" y="1" width="7.8" height="31.1" rx="3.9" fill="#030607"/>
+  <rect x="3.5" y="4" width="6.9" height="27.3" rx="3.45" fill="url(#slot)"/>
+  <rect x="3.5" y="4" width="6.9" height="27.3" rx="3.45" fill="url(#screen)"/>
+</svg>

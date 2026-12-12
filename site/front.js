@@ -30,6 +30,73 @@ void main() {
   gl_Position = vec4(aPos, 0.0, 1.0);
 }`;
 
+// The same travelling fracture runs over the live surface and releases its
+// flakes. Coordinates are in short screen edges so the burst stays round.
+const FRACTURE = `
+uniform vec4 uBreak;  // progress, direction, random seed, burst enabled
+uniform vec2 uScale;
+float noiseAt(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * vec3(.1031,.1030,.0973));
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+vec2 offsetAt(vec2 uv) {
+  return (uv - vec2(.5, .52)) * uScale;
+}
+float ageAt(vec2 uv) {
+  vec2 p = offsetAt(uv);
+  float wave = length(p) * .44;
+  float ragged = .13 * noiseAt(floor(p*47.) + uBreak.z) + .09 * noiseAt(floor(p*143.) - uBreak.z);
+  return uBreak.x - clamp(wave + ragged, .025, .55);
+}`;
+
+// Instanced splinters sample the alpha and radiance of her moving body on the
+// GPU. No readback, image snapshots, or allocations proportional to resolution.
+const FLAKE_VERT = `#version 300 es
+precision highp float;
+layout(location=0) in vec2 aPos;
+uniform sampler2D uLayer;
+uniform vec2 uGrid;
+uniform float uEnc, uExposure;
+out vec2 vLocal;
+out vec4 vInk;
+${FRACTURE}
+void main() {
+  vec2 cell = vec2(mod(float(gl_InstanceID),uGrid.x),floor(float(gl_InstanceID)/uGrid.x));
+  vec2 key = cell + uBreak.z;
+  vec3 r = vec3(noiseAt(key),noiseAt(key+13.),noiseAt(key-7.));
+  vec2 uv = (cell + .08 + .84*r.xy) / uGrid;
+  vec4 c = textureLod(uLayer,uv,0.);
+  float t = ageAt(uv);
+  if (c.a < .09 || t <= 0.) { gl_Position=vec4(2.,2.,0.,1.); return; }
+  vec2 d = offsetAt(uv);
+  float side = uBreak.y;
+  vec2 v = normalize(d + .26*(r.xy-.5) + vec2(.0001));
+  float reach = (.18 + 1.2*r.z*r.z) * (1.-exp(-4.3*t));
+  vec2 p = d + v*reach + vec2(side*.54*t, .26*t-.86*t*t);
+  float spin = r.x*6.28 + t*(r.y-.5)*18.;
+  vec2 axis = vec2(cos(spin),sin(spin));
+  float life = (1.-smoothstep(.59,1.,uBreak.x))*(1.-smoothstep(.22,.74,t));
+  float size = (.0014 + .0065*pow(r.y,3.)) * (.44+.56*life);
+  vec2 flake = mat2(axis,vec2(-axis.y,axis.x)) * (aPos*vec2(1.7+r.z,.64)*size);
+  gl_Position = vec4(2.*(p+flake)/uScale+vec2(0.,.04),0.,1.);
+  vec3 l = (uEnc>.5 ? c.rgb*c.rgb*8. : c.rgb) * uExposure / max(.1,c.a);
+  vec3 ink = .018 + min(vec3(.76),sqrt(max(vec3(0.),l))*.87);
+  float glint = pow(abs(axis.x),16.) * step(.74,r.z);
+  vInk = vec4(ink + glint*vec3(.62,.72,.82),life*c.a);
+  vLocal = aPos;
+}`;
+const FLAKE_FRAG = `#version 300 es
+precision highp float;
+in vec2 vLocal;
+in vec4 vInk;
+out vec4 o;
+void main() {
+  float edge = abs(vLocal.x)*.82 + abs(vLocal.y+.22*vLocal.x);
+  float a = vInk.a * (1.-smoothstep(.67,1.,edge));
+  o = vec4(vInk.rgb*a,a);
+}`;
+
 // Her layer, to the page: what the room's last pass does to her when she is in the room (main.js, POST_FRAG: the
 // exposure, the cold the room takes when she is in it, the curve, the grain, the fade), so that she is the same
 // woman on either side of the join.
@@ -38,6 +105,7 @@ precision highp float;
 in vec2 vUv;
 out vec4 o;
 uniform sampler2D uLayer;
+${FRACTURE}
 uniform vec2 uPx, uGrain;
 uniform float uExposure, uEnc, uFade, uCool;
 // (the scare's one-frame tear, as the room's last pass has it (main.js TEAR): kind 1 a scanline offset, 2 the
@@ -88,6 +156,7 @@ void main() {
     vec4 b = at(uv - s);
     c = vec4(r.r, c.g, b.b, max(c.a, max(r.a, b.a)));
   }
+  if (uBreak.w > .5) c *= 1. - smoothstep(-.032, .022, ageAt(uv));
   if (c.a < 0.003) {
     o = vec4(0.0);
     return;
@@ -154,6 +223,7 @@ export class Front {
     this.tear = null;
     /** The scare's: where she is drawn put off where she stands, [x, y, z] metres in the room (her leave at the tap), or null. Where she stands does not change. */
     this.away = null;
+    this.fracture = null;
     const el = (this.el = document.createElement('canvas'));
     el.id = 'front';
     el.hidden = true;
@@ -211,6 +281,7 @@ export class Front {
       });
     await this.twin.load(image, o.depth16);
     this.tone = compile(gl, VERT, TONE_FRAG);
+    this.flakes = compile(gl, FLAKE_VERT, FLAKE_FRAG);
     // (The room's film depth only moves what hides her by the camera's drift, a point or two: here it is one value,
     // the middle one, and nothing is moved.)
     this.flat = gl.createTexture();
@@ -392,7 +463,7 @@ export class Front {
     this.told = L;
     // As many points as the page has (two a pixel at the most), up to what a second layer of this size may cost.
     const dpr = Math.min(devicePixelRatio || 1, 2);
-    const most = this.options.set === 'half' ? 1.6e6 : 2.4e6;
+    const most = this.options.keep ? 2.4e6 : 1.6e6;
     const k = Math.min(1, Math.sqrt(most / (L.page[0] * dpr * L.page[1] * dpr)));
     const w = Math.max(16, Math.round(L.page[0] * dpr * k));
     const h = Math.max(16, Math.round(L.page[1] * dpr * k));
@@ -418,6 +489,10 @@ export class Front {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, layer.t);
       gl.uniform1i(pr.u.uLayer, 0);
+      const fx = this.fracture;
+      const short = Math.min(w, h);
+      gl.uniform4f(pr.u.uBreak, fx?.u ?? 0, fx?.side ?? 0, fx?.seed ?? 0, fx?.kind ?? 0);
+      gl.uniform2f(pr.u.uScale, w / short, h / short);
       gl.uniform2f(pr.u.uPx, Live.EDGE / w, Live.EDGE / h);
       gl.uniform2f(pr.u.uGrain, Math.floor(p.time * 24) * 17.0, Math.floor(p.time * 24) * 29.0);
       gl.uniform1f(pr.u.uExposure, p.exposure);
@@ -434,6 +509,22 @@ export class Front {
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      if (fx) {
+        const { p: program, u } = this.flakes;
+        const cells = this.options.set === 'half' ? 144 : 196;
+        const nx = Math.ceil(w / short * cells), ny = Math.ceil(h / short * cells);
+        gl.useProgram(program);
+        gl.uniform1i(u.uLayer, 0);
+        gl.uniform1f(u.uEnc, enc);
+        gl.uniform1f(u.uExposure, p.exposure);
+        gl.uniform2f(u.uGrid, nx, ny);
+        gl.uniform4f(u.uBreak, fx.u, fx.side, fx.seed, fx.kind);
+        gl.uniform2f(u.uScale, w / short, h / short);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nx * ny);
+        gl.disable(gl.BLEND);
+      }
     });
     if (!this.on) {
       this.on = true;

@@ -1,15 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 20 20">
-  <!-- A screw in the rack (style.css #app::after): the same as the plates' screws. -->
-  <defs>
-    <radialGradient id="g" cx="0.38" cy="0.34" r="0.75">
-      <stop offset="0" stop-color="#e6e7e4" />
-      <stop offset="0.55" stop-color="#8e908c" />
-      <stop offset="1" stop-color="#3e403d" />
-    </radialGradient>
-  </defs>
-  <circle cx="10" cy="10.4" r="9.4" fill="#000" fill-opacity="0.45" />
-  <circle cx="10" cy="10" r="9" fill="#141514" fill-opacity="0.8" />
-  <circle cx="10" cy="10" r="7.9" fill="url(#g)" />
-  <path d="M4.6 13.1l10.8-6.2" stroke="#1b1c1b" stroke-width="2" stroke-linecap="round" />
-  <path d="M5 14.2l10-5.8" stroke="#fff" stroke-opacity="0.3" stroke-width="0.7" stroke-linecap="round" />
+<svg xmlns="http://www.w3.org/2000/svg" width="112" height="112" viewBox="0 0 28 28">
+  <defs><linearGradient id="sink" x1="0" x2=".28" y1="0" y2="1"><stop offset="0" stop-color="#26231e"/><stop offset="0.38" stop-color="#070705"/><stop offset="0.72" stop-color="#4d4942"/><stop offset="1" stop-color="#f6efdb"/></linearGradient>
+  <linearGradient id="chamfer" x1="0" x2=".28" y1="0" y2="1"><stop offset="0" stop-color="#fffbe9"/><stop offset="0.16" stop-color="#b2b1a6"/><stop offset="0.36" stop-color="#61615d"/><stop offset="0.55" stop-color="#e6ddc9"/><stop offset="0.72" stop-color="#7e7c74"/><stop offset="1" stop-color="#1f1d19"/></linearGradient>
+  <radialGradient id="dome" cx=".33" cy=".2" r=".83"><stop offset="0" stop-color="#fffef4"/><stop offset="0.2" stop-color="#deded4"/><stop offset="0.38" stop-color="#bbbcb5"/><stop offset="0.53" stop-color="#878983"/><stop offset="0.61" stop-color="#636561"/><stop offset="0.82" stop-color="#3c3b38"/><stop offset="0.96" stop-color="#848076"/><stop offset="1" stop-color="#3c3934"/></radialGradient>
+  <linearGradient id="well" x1="0" x2=".28" y1="0" y2="1"><stop offset="0" stop-color="#030302"/><stop offset="0.5" stop-color="#1c1c18"/><stop offset="0.82" stop-color="#3e3b32"/><stop offset="1" stop-color="#b6af9d"/></linearGradient>
+  <path id="drive" d="M-1.42-4.9H1.42L1.23-2 2-1.23 4.9-1.42V1.42L2 1.23 1.23 2 1.42 4.9H-1.42L-1.23 2 -2 1.23 -4.9 1.42V-1.42L-2-1.23 -1.23-2Z"/>
+  <g id="head">
+    <circle r="13" fill="url(#sink)"/>
+    <circle r="11.75" fill="#100e0b"/>
+    <circle cy=".75" r="10.6" fill="#020201"/>
+    <circle r="10.3" fill="url(#chamfer)"/>
+    <circle r="8.95" fill="url(#dome)" stroke="#141414" stroke-opacity=".44" stroke-width=".58"/>
+    <circle r="7.7" fill="none" stroke="#fff9dc" stroke-opacity=".28" stroke-width=".42"/>
+    <path d="M-8-3Q-6-9 1-8M-5-5L-2-7" fill="none" stroke="#fff" stroke-opacity=".82" stroke-width=".75"/>
+  </g></defs>
+  <g transform="translate(14 14)">
+    <use href="#head"/>
+    <use href="#drive" transform="translate(.1 .65) rotate(24)" stroke="#e9e4d8" stroke-opacity=".7" stroke-width="1"/>
+    <use href="#drive" transform="rotate(24)" fill="url(#well)" stroke="#181714" stroke-width=".65"/>
+    <use href="#drive" transform="rotate(24) scale(.74)" fill="#080704"/>
+  </g>
 </svg>

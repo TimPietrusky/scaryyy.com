@@ -16,6 +16,7 @@ import { Front } from './front.js';
 import { Television, TV_GLSL } from './tv.js';
 import { TvFlash } from './tvflash.js';
 import { JoMeter } from './meter.js';
+import { Radio, RADIO_GLSL, DIAL } from './radio.js';
 import { House } from './house.js';
 
 const params = new URLSearchParams(location.search);
@@ -164,12 +165,15 @@ uniform float uRestW;
 uniform vec4 uTvRect;    // the screen, in the picture: x, y, w, h
 uniform float uRoll;
 uniform float uLampLevel;
+uniform float uDoorOpen;
 uniform vec4 uCut;       // the fill cut: the lamp's bounce far from it, the TV's bounce near the set, far from it, the rest
 uniform vec4 uCutD;      // over what distance (m): the lamp's bounce from and to, the TV's from and to
 uniform vec4 uJoAt0, uJoRect0, uJoAt1, uJoRect1, uGhostAt, uGhostRect;
 uniform vec3 uShadow;    // how much of Jo's shadow shows, how far between its two frames, how much of hers
 ${ROOM_SHADOWS}
 ${TV_GLSL}
+${RADIO_GLSL}
+uniform vec3 uPresence; // her position on the floor, and how much she shows
 // Jo is live too, and throws a shadow as she does (jo.js).
 uniform sampler2D uJoLamp, uJoTv;
 uniform mat4 uJoLampVP, uJoTvVP;
@@ -190,8 +194,8 @@ vec3 pool(vec3 c, vec3 at) {
   float m = (1.0 - smoothstep(uPool.z * 0.9, uPool.z, r)) * uPool.w;
   if (m <= 0.0) return c;
   // (thick and almost black where it is deep, a thinner red at its edge; the room's light still on it)
-  float deep = smoothstep(uPool.z * 0.55, uPool.z * 0.05, r);
-  vec3 k = mix(vec3(0.85, 0.08, 0.07), vec3(0.7, 0.05, 0.045), deep);
+  float deep = 1.0 - smoothstep(uPool.z * 0.10, uPool.z * 0.89, r);
+  vec3 k = mix(vec3(0.62, 0.12, 0.075), vec3(0.29, 0.032, 0.023), deep);
   return mix(c, c * k, m);
 }
 vec3 light(sampler2D lo, sampler2D hi, vec2 uv) {
@@ -221,13 +225,19 @@ void main() {
   if (onScreen > 0.5 && uRoll != 0.0) tuv.y = uTvRect.y + fract(in01.y + uRoll) * uTvRect.w;
   if (tuv.y != uv.y && glassAt(tuv) < 0.5) tuv.y = uv.y;
   vec3 lamp = light(uLampLo, uLampHi, uv) * uLampW;
-  vec3 tv = light(uTv0Lo, uTv0Hi, tuv) * uTvLight * uTvW.z;
+  vec3 tvPass = light(uTv0Lo, uTv0Hi, tuv) * uTvW.z;
+  vec3 tv = tvPass * uTvLight;
   // (Eyes that have opened up for a dark room still see the picture on the screen, not a white rectangle.)
   vec2 soft = smoothstep(vec2(0.0), vec2(0.03), in01) * smoothstep(vec2(0.0), vec2(0.03), 1.0 - in01);
   tv *= mix(1.0, uTvW.w, onScreen * soft.x * soft.y);
   // TELEVISION: the picture on the screen goes here. in01 is 0..1 across the screen (x right, y down), onScreen
   // is 1 inside it; the room's own picture has a blank lit screen there, in tv.
   tv = tvPicture(tv, uTvLight, in01, onScreen, uRoll);
+  // The white emitter in the bake bleeds through the filtered edge of the glass.
+  // Keep the programme inside a dark, antialiased bezel, even during a camera push.
+  vec2 tvEdge = min(in01, 1.0-in01) * uTvRect.zw * uD16.zw;
+  float rim = min(tvEdge.x, tvEdge.y);
+  tv *= 1.0 - smoothstep(-4.0, -1.0, rim) * (1.0 - smoothstep(0.65, 2.0, rim));
   vec3 rest = light(uRestLo, uRestHi, uv) * uRestW;
   // She is live, and in the room: where her shadow falls the lamp's light is taken away (the lamp's alone), the
   // television's too, more softly, and the floor is dark where her feet are.
@@ -237,17 +247,38 @@ void main() {
   lamp *= lampShade(uJoLamp, uJoLampVP, uJoL, at);
   tv *= mix(1.0, tvShade(uJoTv, uJoTvVP, uJoT, at), 1.0 - onScreen);
   // The fill is cut, the key kept (QUEUE 16, docs/proof/atmosphere/PLAN.md 5). The lamp's bounce goes down with the
-  // distance from it, its straight light never; the TV's bounce too, and with the lamp out the TV is the only light,
-  // so its bounce stays near the set and paints the room in the programme's colours. gStraight: from worldAt.
+  // distance from it. The TV keeps a strong pool of light near the screen.
+  // gStraight is measured in worldAt.
   float lampOn = clamp(uLampLevel, 0.0, 1.0);
   float bLamp = mix(1.0, uCut.x, smoothstep(uCutD.x, uCutD.y, distance(at, uLampAt)));
   lamp *= gStraight.x + (1.0 - gStraight.x) * bLamp;
   float bTv = mix(uCut.y, uCut.z, smoothstep(uCutD.z, uCutD.w, distance(at, uTvAt)));
   tv *= mix(1.0, gStraight.y + (1.0 - gStraight.y) * bTv, 1.0 - onScreen);
-  rest *= uCut.w;
+  // Cool light raking across the near side of the furniture.
+  float front = smoothstep(1.7, 3.65, at.z);
+  float pane = at.x + 0.62 * at.z - 0.42 * at.y;
+  float windowLight = smoothstep(2.4, 3.35, pane) * (1.0 - smoothstep(4.75, 5.55, pane));
+  rest *= uCut.w * (vec3(0.63, 1.0, 1.65)
+    + front * (0.65 + windowLight) * vec3(0.90, 2.45, 4.65));
+  // The indirect TV pass retains the fabric and leaf detail even when the
+  // screen is between shots. Keep direct specular highlights out of the fill.
+  vec3 bounce = min(tvPass, vec3(0.012)) * (1.0 - gStraight.y);
+  rest += bounce * front * (0.59 + 0.8 * windowLight + 0.62 * smoothstep(3.75, 4.35, at.z)) * vec3(0.43, 0.85, 1.65) * (0.44 + lampOn * 0.56);
+  // The door is edge-on. Its opening lets a wedge of moonlight fall
+  // across the boards without exposing a second room.
+  float fromDoor = max(0.0, 5.0 - at.x);
+  float gap = abs(at.z - 2.95 + 0.21 * fromDoor);
+  float edge = 0.45 * uDoorOpen + 0.08 * fromDoor;
+  float shaft = 1.0 - smoothstep(edge, edge + 0.04 + 0.15 * fromDoor, gap);
+  rest += vec3(0.055,0.12,0.21) * shaft * exp(-fromDoor) * uDoorOpen * (1.0 - smoothstep(0.0,0.15,at.y));
   vec3 c = lamp + tv + rest;
   c *= footShade(uFoot0, at, 0.085) * footShade(uFoot1, at, 0.085) * footShade(uUnder, at, 0.27);
   c *= footShade(uJoFoot0, at, 0.1) * footShade(uJoFoot1, at, 0.1) * footShade(uJoUnder, at, 0.3);
+  // Colour drains from the objects close to her. The TV glass stays emissive.
+  vec2 rel = at.xz - uPresence.xy;
+  float cold = (1.0 - smoothstep(0.0, 2.7, dot(rel,rel))) * uPresence.z * (1.0 - onScreen);
+  c = mix(c, dot(c, vec3(0.21, 0.72, 0.07)) * vec3(0.39, 0.74, 1.0), cold * 0.85);
+  c = radioLight(at, c);
   c = pool(c, at);
   // The cut through the building is outside, under the night: it is not what the eye opens up for when the lamp
   // goes, and it is held at the exposure it had.
@@ -426,14 +457,14 @@ void main() {
   vec2 at = vec2(vUv.x, 1.0 - vUv.y);
   vec2 away = (at - uFocus) * vec2(uAspect, 1.0);
   float edge = smoothstep(0.42, 1.05, length(away));
-  vec3 c = mix(sharp, soft, edge * 0.45) * uExposure;
+  vec3 c = mix(sharp, soft, edge * 0.22 * scene.a) * uExposure;
   // (The glow of what is bright: of the shade and the screen, not a veil over everyone who stands in front of them.)
   // (What is over the mark keeps its own colour: cut colour by colour, the glow of a warm white wall was red, and
   // lay as a red cap on the dark hair of whoever stood before it.)
   float over = dot(bloom, vec3(0.2126, 0.7152, 0.0722)) * uExposure;
   // (scene.a: how much of the room shows here, and not somebody who stands in it. A dark head in front of the lit
   // shade keeps most of its dark: with all the shade's glow over it, his hair went pale and his face went.)
-  c += bloom * uExposure * max(1.0 - 1.6 / max(over, 1e-4), 0.0) * 0.1 * mix(0.22, 1.0, scene.a);
+  c += bloom * uExposure * max(1.0 - 1.6 / max(over, 1e-4), 0.0) * 0.1 * scene.a;
   // When she is in the room, its light goes a little cold.
   float grey = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = mix(c, mix(vec3(grey), c, 0.9) * vec3(0.93, 0.99, 1.09), uCool);
@@ -491,10 +522,10 @@ let quad = null;
 let dustBuf = null;
 let floatTargets = false;
 const targets = {};
-function makeTarget(w, h) {
+function makeTarget(w, h, hdr = floatTargets) {
   const t = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, t);
-  if (floatTargets) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  if (hdr) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
   else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -530,6 +561,15 @@ function setup() {
 // room's canvas is, is kept as its place within #app; the narrow screen's pan (`follow`, which moves it by a
 // transform) is put back on from `pan.px`, and #app's own jolt (the scare's) moves both alike.
 const layout = { dirty: true, app: { w: 0, h: 0, left: 0, top: 0 }, canvas: { w: 0, h: 0, x: 0, y: 0 } };
+// Allow room for all three rows and the scope, even on a short laptop.
+// The cabinet and its controls scale together. Phones have their own layout.
+function fitRack() {
+  const scale = Math.min(2.4, innerWidth / 1440, innerHeight / 715);
+  document.documentElement.style.setProperty('--k', String(Math.max(0.42, scale)));
+  layout.dirty = true;
+}
+fitRack();
+addEventListener('resize', fitRack);
 function measure() {
   if (!layout.dirty) return layout;
   layout.dirty = false;
@@ -559,7 +599,8 @@ function boxes() {
 function resize() {
   const css = { width: measure().canvas.w, height: layout.canvas.h };
   const dpr = Math.min(devicePixelRatio || 1, SET === 'half' ? 2 : 2.5);
-  const cap = SET === 'half' ? 1600 : 2560;
+  // The cutaway is also the size of the 4x MSAA figure buffers. Bound it on Retina displays.
+  const cap = SET === 'half' ? 1600 : params.has('keep') ? 2560 : 1536;
   const w = Math.max(16, Math.min(cap, Math.round(css.width * dpr)));
   const h = Math.max(9, Math.round((w * css.height) / Math.max(1, css.width)));
   if (canvas.width === w && canvas.height === h && targets.scene) return;
@@ -574,10 +615,8 @@ function resize() {
   targets.halfB = makeTarget(w >> 1, h >> 1);
   targets.quarterA = makeTarget(w >> 2, h >> 2);
   targets.quarterB = makeTarget(w >> 2, h >> 2);
-  // (for the room out of focus: the finished picture, and two half-size ones to blur it in)
-  targets.post = makeTarget(w, h);
-  targets.defA = makeTarget(w >> 1, h >> 1);
-  targets.defB = makeTarget(w >> 1, h >> 1);
+  // The post pass is already tone-mapped. Its blur can reuse the two finished bloom buffers.
+  targets.post = makeTarget(w, h, false);
 }
 
 // ------------------------------------------------------------------ the people's sequences
@@ -638,7 +677,7 @@ const S = {
   stir: 0,
   /**
    * Where the page is. 'prepare': everything can be tried and she can be put anywhere, and nobody reacts.
-   * 'count': Ready was pressed, five seconds run down (and can be called off). 'run': it has started, Jo reacts.
+   * 'count': Ready was pressed, the countdown can be called off. 'run': it has started, Jo reacts.
    * (The captures, which have no pads to press, begin in a run; `?phase=` says otherwise.)
    */
   phase: ['prepare', 'run'].includes(params.get('phase')) ? params.get('phase') : params.get('ui') === '0' || params.has('auto') ? 'run' : 'prepare',
@@ -647,7 +686,7 @@ const S = {
   againTo: 'prepare',
 };
 /** The count before a run, in seconds. */
-const COUNT = 5;
+const COUNT = 3;
 const EXPOSURE = Number(params.get('exposure')) || 2.1;
 const LAMP = Number(params.get('lamp')) || 1.0;
 /** How far the eyes open when the lamp goes. */
@@ -664,12 +703,12 @@ const numbersOf = (name, n) => {
   return v.length === n && v.every(Number.isFinite) ? v : null;
 };
 const CUT = FINISH_ON
-  ? { k: numbersOf('cut', 4) ?? [0.22, 0.55, 0.25, 0.12], d: numbersOf('cutd', 4) ?? [1.0, 3.2, 0.6, 2.2], figTv: 0.45 }
+  ? { k: numbersOf('cut', 4) ?? [0.66, 0.82, 0.6, 0.85], d: numbersOf('cutd', 4) ?? [1.0, 3.2, 0.6, 2.2], figTv: 0.67 }
   : { k: [1, 1, 1, 1], d: [0.9, 2.4, 0.9, 2.6], figTv: 1 };
 // finish.py's steps 2 to 6 in the post pass: mid power, toe from and to, cool pull with the lamp on and out, hue kept
 // on and out, the corners, grain.
 const FINISH = FINISH_ON
-  ? { mid: 1.5, toe: [0.014, 0.075], cool: [0.8, 0.4], keep: [0.4, 0.9], vig: 0.3, grain: 0.06, lift: Number(params.get('eyelift') ?? 0) }
+  ? { mid: 1.11, toe: [0.001, 0.022], cool: [0.53, 0.84], keep: [0.66, 0.48], vig: 0.21, grain: 0.045, lift: Number(params.get('eyelift') ?? 0) }
   : { mid: 1, toe: [0, 0], cool: [0, 0], keep: [0, 0], vig: -1, grain: 0.05, lift: 1 };
 // The eyes open for the dark, but under the finish only this much (0: not at all): the lamp going out must leave the
 // room darker, not lift it past where it was (Tim, piece 1).
@@ -681,6 +720,7 @@ const sound = new Sound(manifest.audio);
 const telly = new Television();
 // The house gets worse as a run goes on (house.js): the set's static, the lamp's brownout, a channel change.
 const house = new House(sound, telly);
+const radio = new Radio($('pad-radio'), sound, caption);
 sound.television = telly;
 // The TV pad (tvflash.js): her, for one frame, on his television. `tvFlashed`: what it does to Jo.
 const tvFlash = gl ? new TvFlash(gl, telly, { start: () => sound.play('tv_static', { gain: 0.32, into: sound.tvFilter, quietLog: true }), shown: (rec) => tvFlashed(rec) }) : null;
@@ -756,6 +796,7 @@ function startOver() {
   if (S.again >= 0) return;
   // (her voice, said before: Jo does not hear it after the start over)
   clearTimeout(voiceTimer);
+  cancelPendingScare();
   S.again = S.time;
   S.againTo = 'prepare';
   S.fadeTo = 0;
@@ -763,20 +804,19 @@ function startOver() {
 }
 // ---- Prepare, Ready, the count, the run
 const PHASES = {
-  prepare: ['Prepare', 'Try every pad and put her where you want her. Nobody reacts yet.', 'Begin', 'Enter'],
-  count: ['Starting', 'She starts hidden, where she is. You can still move her.', 'Cancel', 'Esc'],
-  run: ['Started', 'Jo reacts now. Start over goes back to Prepare.', '', ''],
+  prepare: ['Prepare', 'Try every pad and put her where you want her. Nobody reacts yet.', 'Begin'],
+  count: ['Starting', 'She starts hidden, where she is. You can still move her.', 'Cancel'],
+  run: ['Started', 'Jo reacts now. Start over goes back to Prepare.', ''],
 };
 function showPhase() {
-  const [name, line, button, key] = PHASES[S.phase];
+  const [name, line, button] = PHASES[S.phase];
   app.dataset.phase = S.phase;
   $('phase-name').textContent = name;
   $('phase-line').textContent = line;
   $('ready-name').textContent = button;
-  $('ready-key').textContent = key;
   $('ready').setAttribute('aria-label', S.phase === 'count' ? 'Cancel the count' : `Begin: a count from ${COUNT}, then it starts`);
 }
-/** Ready: the count from five, then the run. Everything still works while it counts; Ready again (it says Cancel) or Escape calls it off. */
+/** Ready starts the count. The same key or Escape cancels it. */
 function ready() {
   if (app.dataset.loading === 'true' || S.again >= 0) return;
   begin();
@@ -805,6 +845,12 @@ function countStep() {
   const left = Math.max(0, Math.ceil(COUNT - (S.time - S.countAt) - 1e-6));
   if (left === S.countLeft) return;
   S.countLeft = left;
+  if (left === 0) {
+    // Start on the beat after 1, with no extra zero or restart fade.
+    sound.tock(true);
+    reset('run');
+    return;
+  }
   const el = $('countdown');
   el.firstElementChild.textContent = String(left);
   el.setAttribute('aria-label', String(left));
@@ -813,22 +859,17 @@ function countStep() {
   el.classList.remove('beat');
   void el.offsetWidth;
   el.classList.add('beat');
-  sound.tock(left === 0);
-  if (left === 0) {
-    // Nothing: the room goes to black and comes back as it starts (lamp on, Jo seated, she hidden where she is).
-    S.again = S.time;
-    S.againTo = 'run';
-    S.fadeTo = 0;
-  }
+  sound.tock(false);
 }
 function reset(to = 'prepare') {
+  cancelPendingScare();
   // (Finish it, cut off or done: Jo comes back below (resetJo); her blood goes with it, she is clean again (Tim,
   // 2026-12-10: fresh blood only after the kill); the house's sound comes back)
   if (live) live.blood = 0;
   if (kill) {
     for (const c of kill.cries) c.stop();
     kill = null;
-    if (live) Object.assign(live, { hunch: 0, kneel: 0, force: null, hands: null });
+    if (live) Object.assign(live, { hunch: 0, kneel: 0, jumpHeight: 0, force: null, hands: null });
     $('pad-finish').classList.remove('is-on');
   }
   if (man) man.kicking = 0;
@@ -840,6 +881,7 @@ function reset(to = 'prepare') {
   // (his blood on the floor goes with him: he is back; hers stays on her)
   S.pool = null;
   house.reset();
+  radio.reset();
   S.lampOn = true;
   S.lampLevel = 1;
   S.lampAt = -10;
@@ -858,6 +900,9 @@ function reset(to = 'prepare') {
   S.lampBroken = false;
   resetJo();
   meter.reset();
+  explainUntil = 0;
+  bpm = 68;
+  panelAt = -1;
   if (lamp) lamp.reset();
   $('pad-lamp').classList.remove('is-broken');
   $('pad-lamp').removeAttribute('aria-disabled');
@@ -868,9 +913,20 @@ function reset(to = 'prepare') {
   }
   sound.lamp(true);
   S.phase = to;
+  $('goal-status').textContent = '';
   $('countdown').hidden = true;
   showPhase();
   caption(to === 'run' ? 'It has started. She is hidden, where you left her. Jo reacts now.' : 'Prepare again: she is where you left her. Nobody reacts yet.');
+}
+function toggleHud() {
+  const show = app.dataset.hud === 'off';
+  app.dataset.hud = show ? 'on' : 'off';
+  $('pad-hud').setAttribute('aria-pressed', String(show));
+  try {
+    localStorage.setItem('proof.hud', app.dataset.hud);
+  } catch {
+    // Keep the switch usable when storage is disabled.
+  }
 }
 function toggleSound() {
   const on = !sound.muted;
@@ -910,7 +966,6 @@ function toggleJo(to = !joWanted) {
 // reacts to it, and nothing in the room changes.
 const scare = new JumpScare({ base: 'assets/scare/', muted: () => sound.muted, play: (hit) => sound.scare(undefined, hit), still: () => matchMedia('(prefers-reduced-motion: reduce)').matches && !params.has('motion'), her: () => ({ live: FILM_GHOST ? null : live, front, sound, set: SET, jo: man?.ready ? man : null, shown: S.ghost, again: S.again >= 0, lamp: scareLamp, tv: tvHiccup, boxes, defocus: (px) => (S.defocus = px), tear: (v) => (S.tear = v), hide: () => showGhost(false), push: scarePush }) });
 let scareLit = false;
-let scareHiding = false;
 let scareHeld = false;
 /**
  * The scare at the glass puts the lamp out and gives it back (scare3d.js): `v` 0..1, how far it is out on top of
@@ -925,10 +980,24 @@ function scareLamp(v) {
 let front = null;
 let scareDue = null;
 let herWait = 0;
-/** Scare pressed before her face is on her: she is shown, her face asked for, and the scare fired once it can play (15 s at most). */
+function cancelPendingScare() {
+  if (herWait) cancelAnimationFrame(herWait);
+  herWait = 0;
+  scareDue = null;
+  clearTimeout(hearTimer);
+  hearTimer = 0;
+  if (scare.three?.running) {
+    scare.three.end();
+    sound.scareCut();
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) cancelPendingScare();
+});
+/** A cold start needs the model. The scare has its own visibility (scare.shows)
+ * and must never operate the player's Ghost switch while waiting for it. */
 function waitForHer() {
   if (herWait) return;
-  if (!S.ghost) showGhost(true);
   void scare.loadHer?.();
   const t0 = performance.now();
   const tick = () => {
@@ -956,7 +1025,8 @@ function scarePush(k) {
   }
   if (!S.scarePushAt) {
     S.scarePush = 1;
-    S.scarePushAt = live.onScreen([live.at.x, (live.at.y ?? 0) + 1.5, live.at.z], view());
+    const mount = live.ceiling;
+    S.scarePushAt = live.onScreen(mount ? [mount.x, mount.y, mount.z] : [live.at.x, (live.at.y ?? 0) + 1.5, live.at.z], view());
   }
   S.scarePush = k;
 }
@@ -1030,6 +1100,8 @@ function hearScream() {
     if (!man?.ready || man.gone || man.fright || S.phase !== 'run' || !live) return;
     // (in the room, turned to him and before him, but his head was turned away, looking round after the last
     // one: it is in his face all the same, and he starts, as scare3d.js `facing` would have had it)
+    const above = scare.three?.ceiling;
+    if (above) return man.hear({x: above.x, y: above.y - 1.45, z: above.z});
     if (!lens && screamsAtHim()) return man.startle({ x: live.at.x, z: live.at.z });
     // (from where she screams; at the glass, from out before the room, behind him)
     man.hear(lens ? { x: live.at.x, y: 1.5, z: Math.max(live.at.z, 4.8) } : { x: live.at.x, y: 1.45, z: live.at.z });
@@ -1051,8 +1123,8 @@ function screamsAtHim(body = true) {
   return toward > (scare.three?.constructor?.TO_JO ?? 0.6) && (!body || Math.abs(off) < 1.3);
 }
 function jumpScare() {
-  // (Tim, 2026-12-11: always her, never the old flat picture. Her face not on her yet (a fresh load, nothing
-  // pressed before): she shows herself, and the scare comes as soon as she can play it, as if she had been shown first.)
+  if (S.again >= 0 || herWait) return;
+  // Only the 3D model can play this, including the first press after a reload.
   if (!FILM_GHOST && !scare.three?.ready) return waitForHer();
   // (With her out before the room and to be seen, the cut lands on a jump of hers: she jumps now, and her face
   // comes with the jump: `step`. With a windup before the hit (scare3d.js) the tap is answered at once instead:
@@ -1081,7 +1153,7 @@ function sendHer(px, py) {
   let [x, z] = live.floorAt((px - box.left) / box.width, (py - box.top) / box.height, view());
   const edge = live.floor.inside;
   const again = !live.outside && !live.moving && live.go.z > edge - 0.3 && z > edge - 0.5 && Math.abs(x - live.go.x) < 0.8;
-  if (z > live.floor.end || again) z = live.twinned ? live.floor.end + Live.REACH - 0.06 : edge - 0.03;
+  if (py >= box.bottom - 8 || z > live.floor.end || again) z = live.twinned ? live.floor.end + Live.REACH - 0.06 : edge - 0.03;
   live.walkTo(x, z);
 }
 /** Said once each: at the front of the floor, that she can come out of it; out at the last, what to press. */
@@ -1095,10 +1167,10 @@ function sayTheWayOut() {
   } else if (!said.glass && live.out > Live.REACH - 0.3) {
     said.glass = true;
     said.front = true;
-    caption(touch ? 'She is at the glass. Scare. A tap on the room sends her back in.' : 'She is at the glass. Scare (3). The up arrow or a click on the room sends her back in.');
+    caption(touch ? 'She is at the glass. Scare. A tap on the room sends her back in.' : 'She is at the glass. Scare (6). The up arrow or a click on the room sends her back in.');
   }
 }
-// The Voice pad: her voice (sound.js `whisper`: a whisper, a hum, a breath; never the same twice running; as near
+// The Voice pad: her voice (sound.js `whisper`: a whispered line or a hush; never the same twice running; as near
 // and as far across as she is). In a run Jo hears it once it has been said (jo.js `hearVoice`), if he is there and
 // not frightened already; in Prepare nobody reacts. (docs/proof/voice/PLAN.md)
 let voiceTimer = 0;
@@ -1128,7 +1200,7 @@ function speak() {
 // brings him back; it stays on her). The sound carries it, and then the house goes quiet. No hard stop.
 // The pad unlocks when his fear is near the top and he is still in the room (and in a run); locked, it is greyed.
 const KILL = {
-  open: 0.85,               // his fear level (meter.js mood().level, or the checks' hold) the pad unlocks at
+  open: JoMeter.scaredAt,
   // where his feet lie (x, z): he lies along x, his feet to the door, his head away from it. (Measured at 1440x900,
   // live.js Live.SPLIT: 3.3 shows 0 points of him above the knee, lying still and kicking, and his shins; 3.62
   // showed his thighs past the couch's end.)
@@ -1147,24 +1219,67 @@ const KILL = {
 };
 let kill = null;
 let finishOpen = null;
+let finishReady = null;
+let explainUntil = 0;
+const fearHint = $('fear-hint').textContent.trim().replace(/\s+/g, ' ') + '.';
+const finishHints = {
+  gone: { key: 'Jo is\noutside', message: 'Jo is already outside.' },
+  dead: { key: 'Start\nover', message: 'Restart to try again.' },
+  prepare: { key: 'Begin\nfirst', message: 'Press Begin first. ' + fearHint, fear: true },
+  count: { key: 'Wait for\nstart', message: 'Wait for the countdown. ' + fearHint, fear: true },
+  outside: { key: 'Return\ninside', message: 'Bring her back inside.' },
+  scare: { key: 'Scare in\nprogress', message: 'Wait for the scare to end.' },
+  fear: { key: 'Scare Jo\nmore', message: fearHint, fear: true },
+};
+function finishHint() {
+  if (man?.gone) return finishHints.gone;
+  if (man?.dead) return finishHints.dead;
+  if (S.phase !== 'run') return finishHints[S.phase];
+  if (live?.outside) return finishHints.outside;
+  return scare.showing ? finishHints.scare : finishHints.fear;
+}
 const qa = (x, y, z, a) => [x * Math.sin(a / 2), y * Math.sin(a / 2), z * Math.sin(a / 2), Math.cos(a / 2)];
 const qm = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
 /** Can it be done now: his fear near the top, he in the room and alive, a run on, she in the room and no scare up. */
 function finishable() {
   if (kill || !man?.ready || man.gone || man.dead || S.phase !== 'run' || S.again >= 0 || !live?.ready || FILM_GHOST) return false;
   if (scare.showing || live.outside) return false;
-  return (S.fearHold ?? meter.mood().level) >= KILL.open;
+  return (S.fearHold ?? meter.distress) >= KILL.open;
 }
 /** The pad as it is now: locked (greyed, a lock) or open. Each frame; the page is touched only when it changes. */
 function finishPad() {
   // (while she is at him the pad is lit, not locked)
   const open = finishable() || !!kill;
+  const ready = open && !kill;
+  if (ready !== finishReady) {
+    finishReady = ready;
+    $('deck').dataset.ready = String(ready);
+  }
+  // The door can still be stuck while he is fleeing.
+  const steps = $('steps');
+  const complete = S.phase === 'run' && !!man?.gone;
+  if (steps.dataset.complete !== String(complete)) {
+    steps.dataset.complete = String(complete);
+    steps.setAttribute('aria-label', complete ? 'Goal complete' : 'Goal');
+  }
+  const hint = !open && S.time < explainUntil ? finishHint() : null;
+  const goal = ready ? 'Finish It is ready.' : hint ? hint.message :
+    man?.gone ? 'Jo is outside.' : man?.dead ? 'Jo is down.' : man?.fright ? 'Jo is trying to flee.' : '';
+  if ($('goal-status').textContent !== goal) $('goal-status').textContent = goal;
+  const el = $('pad-finish');
+  if (!!hint !== el.classList.contains('explain')) el.classList.toggle('explain', !!hint);
+  const hideFear = !hint?.fear;
+  if ($('fear-hint').hidden !== hideFear) $('fear-hint').hidden = hideFear;
+  if (hint && $('finish-hint').textContent !== hint.key) $('finish-hint').textContent = hint.key;
   if (open === finishOpen) return;
   finishOpen = open;
-  const el = $('pad-finish');
   el.classList.toggle('is-locked', !open);
   el.setAttribute('aria-disabled', String(!open));
-  el.setAttribute('aria-label', open ? 'Finish it' : 'Finish it: locked until Jo is terrified');
+  el.setAttribute('aria-label', open ? 'Finish It' : 'Finish It. ' + fearHint);
+  if (ready) {
+    explainUntil = 0;
+    caption('Finish It is ready. Use it before Jo gets outside.');
+  }
 }
 /** One of the kill's sounds through a low-pass (a cry into the floor, a blow through a body): `hz` how muffled. */
 function muffled(name, hz, opts = {}) {
@@ -1179,16 +1294,24 @@ function muffled(name, hz, opts = {}) {
   })());
   return sound.play(name, { ...opts, into });
 }
+function explainFinish() {
+  if (finishable() || kill) return;
+  explainUntil = S.time + 3.5;
+  finishPad();
+}
 function finishIt() {
   if (!finishable()) {
-    caption(kill ? 'She is with him.' : man?.dead ? 'Jo is on the floor. Start over brings him back.' : 'Finish it is locked: Jo is not frightened enough yet.');
+    explainFinish();
     return;
   }
   const rnd = Math.random;
   const [fx, fz] = KILL.feet;
   const to = { x: fx + KILL.her[0], z: fz + KILL.her[1], yaw: KILL.her[2] };
   const from = { x: live.at.x, z: live.at.z, yaw: live.at.yaw };
-  const far = Math.hypot(to.x - from.x, to.z - from.z);
+  const atDoor = man.state === 'door' || man.walk?.then === 'gone' || (man.next?.state === 'door');
+  const drag = atDoor ? { start:man.capturePose(), door:man.doorOpen, duration:.59, lift:.52 } : null;
+  const catchAt = drag ? {x:drag.start.pp[0]-.35, z:drag.start.pp[2], yaw:Math.PI/2} : to;
+  const far = Math.hypot(catchAt.x - from.x, catchAt.z - from.z);
   // The lunge: three to five of her jumps, over a quarter of a second, each a little to one side of the line,
   // her head thrown each time, her body square to him at the last.
   const n = Math.max(3, Math.min(5, Math.ceil(far / 0.7) + 1));
@@ -1196,12 +1319,12 @@ function finishIt() {
   for (let i = 1; i <= n; i++) {
     const u = i / n;
     const side = i < n ? (rnd() * 2 - 1) * 0.12 : 0;
-    const dir = Math.atan2(to.x - from.x, to.z - from.z);
+    const dir = Math.atan2(catchAt.x - from.x, catchAt.z - from.z);
     jumps.push({
       t: (KILL.contact * (i - 0.6)) / n,
-      x: from.x + (to.x - from.x) * u + Math.cos(dir) * side,
-      z: from.z + (to.z - from.z) * u - Math.sin(dir) * side,
-      yaw: i < n ? dir + (rnd() * 2 - 1) * 0.3 : to.yaw,
+      x: from.x + (catchAt.x - from.x) * u + Math.cos(dir) * side,
+      z: from.z + (catchAt.z - from.z) * u - Math.sin(dir) * side,
+      yaw: i < n ? dir + (rnd() * 2 - 1) * 0.3 : catchAt.yaw,
       head: qm(qa(0, 1, 0, (rnd() * 2 - 1) * 0.5), qa(0, 0, 1, (rnd() * 2 - 1) * 0.6)),
       far: far / n,
     });
@@ -1210,6 +1333,7 @@ function finishIt() {
   const joFrom = man.root;
   const over = Math.max(0.42, Math.min(1.1, 0.42 + 0.22 * Math.max(0, Math.hypot(joFrom.x - (fx - 1), joFrom.z - fz) - 1.2)));
   kill = { t: 0, from, to, jumps, over, next: KILL.kill, want: { hunch: 0.5, kneel: 0 }, held: 0, cries: [], fired: {}, muff: null, blood0: live.blood ?? 0 };
+  if (drag) Object.assign(kill, {drag, over:.27});
   // she is shown for it, at once
   if (!S.ghost) {
     S.ghost = true;
@@ -1224,13 +1348,17 @@ function finishIt() {
   sound.play('breath', { gain: 0.35, delay: 0.05 });
   $('pad-finish').classList.add('is-on');
   finishPad();
+  radio.reset();
   caption('She has him.');
 }
 /** The kill, one step: her pose, his legs, the sounds, in real seconds. */
 function killStep(dt) {
   const K = kill;
   K.t += dt;
-  const t = K.t;
+  // The door adds a pull between the approach and the fall. All subsequent
+  // sounds, contact poses and the stain keep their timing relative to release.
+  const D = K.drag;
+  const t = K.t - (D ? Math.min(D.duration, Math.max(0,K.t-KILL.contact)) : 0);
   const rnd = Math.random;
   const G = live.glitch;
   // (each thing once, at its moment; a cry of his is kept, to be cut short)
@@ -1261,29 +1389,66 @@ function killStep(dt) {
     G.count++;
     G.last = { n: G.count, far: j.far, dur: 0, how: 'go' };
   }
+  if (D && K.t >= KILL.contact && !D.release) {
+    const u = Math.min(1,(K.t-KILL.contact)/D.duration);
+    at('grab', KILL.contact, () => {
+      S.nudgeV += .05;
+      sound.play('couch_sit', {gain:.55});
+      return sound.play('jo_yelp', {gain:.85});
+    });
+    man.doorOpen = D.door*(1-ease(u*2));
+    man.pullFromDoor(D.start,u,KILL.feet[0]+.13,KILL.feet[1]);
+    live.hands = [man.wp[man.B.upperarm_l], man.wp[man.B.upperarm_r]];
+    const [left,right] = live.hands;
+    // Stay a forearm behind the shoulders as he leans back, even if he was
+    // looking over one shoulder when the player hit the key.
+    live.at.x = (left[0]+right[0])/2 - .36 - .06*(1-u);
+    live.at.z = (left[2]+right[2])/2;
+    live.at.yaw = Math.PI/2;
+    live.hunch = .32*(1-u);
+    live.kneel = .34*u*u;
+    live.force = {reach:0};
+    if (u===1) {
+      D.release = {...live.at};
+      live.hands = null;
+    }
+  }
+  if (D?.release && t < KILL.kill) {
+    const u = ease((t-KILL.contact)/(KILL.kill-KILL.contact));
+    live.at.x = D.release.x + (K.to.x-D.release.x)*u*u;
+    live.at.z = D.release.z + (K.to.z-D.release.z)*u - .38*Math.sin(Math.PI*u);
+    live.at.yaw = D.release.yaw + (K.to.yaw-D.release.yaw)*ease(u*1.35);
+  }
+  if (D && t >= KILL.kill) Object.assign(live.at, K.to);
   Object.assign(live.go, { x: live.at.x, z: live.at.z, yaw: live.at.yaw, speed: 0 });
+  if (D && K.t >= KILL.contact && !D.release) return;
   // ---- she has him: he goes down, a cry, the couch, the floor; "No! Get away!" cut off; then into the floor
   const down = KILL.contact + K.over;
   at('contact', KILL.contact, () => {
-    man.fell({ x: KILL.feet[0], z: KILL.feet[1] }, K.over);
+    man.fell({ x: KILL.feet[0], z: KILL.feet[1] }, K.over, !!D);
     S.nudgeV += 0.07;
     live.force = { reach: 1 };
     sound.play('kick', { gain: 0.75 });
     sound.play('couch', { gain: 0.6, delay: 0.03 });
-    return sound.play('jo_yelp', { gain: 0.85 });
+    if (!D) return sound.play('jo_yelp', { gain: 0.85 });
   });
-  at('floor', down, () => void muffled('kick', 900, { gain: 0.95 }));
+  at('floor', down, () => {
+    if (D) S.nudgeV += .095;
+    muffled('kick', 900, { gain: 0.95 });
+  });
+  if (D) at('land', KILL.kill, () => {
+    S.nudgeV += .07;
+    sound.play('couch_sit', {gain:.65});
+  });
   at('no', down + 0.05, () => sound.play('jo_bolt', { gain: 0.8 }));
   at('noCut', down + 0.5, () => cut());
   at('panic', 1.25, () => muffled('jo_panic', 850, { gain: 0.85 }));
   at('creak1', 1.4, () => void sound.play('couch_sit', { gain: 0.55 }));
   at('panicCut', 2.05, () => cut(0.05));
   at('scream', 2.25, () => muffled('jo_scream_b', 520, { gain: 0.75 }));
-  at('creak2', 2.4, () => void sound.play('settle_a', { gain: 0.5 }));
   at('screamCut', 2.6, () => cut());
   at('last', 3.15, () => muffled('jo_yelp', 450, { gain: 0.6 }));
   at('breath', 3.45, () => muffled('jo_breath', 700, { gain: 0.45 }));
-  at('creak3', 3.7, () => void sound.play('door_creak_short', { gain: 0.25 }));
   at('breathOut', 4.1, () => cut(0.7));
   // ---- the house goes quiet
   at('quiet', 4.4, () => {
@@ -1293,7 +1458,15 @@ function killStep(dt) {
   });
   // ---- her: down onto him, then at him (hunched, jerking, rising and falling), then up
   const W = K.want;
+  if (D && t >= KILL.contact) live.jumpHeight = 0;
   if (t < KILL.contact) Object.assign(W, { hunch: 0.45, kneel: 0 });
+  else if (D && t < KILL.kill) {
+    // Let him clear her before the leap. Tuck, then drop the last few frames.
+    const u = (t-KILL.contact)/(KILL.kill-KILL.contact);
+    const flight = Math.max(0,(u-.21)/.79);
+    live.jumpHeight = D.lift * 4*flight*(1-flight);
+    Object.assign(W, {hunch:.15+.9*ease(flight), kneel:.34+.66*ease(flight)});
+  }
   else if (t < KILL.kill) {
     const u = Math.min(1, (t - KILL.contact) / (KILL.kill - KILL.contact));
     // (in three steps, not eased: she drops)
@@ -1411,30 +1584,36 @@ function tvFlashed(rec) {
   rec.jo = 'take';
   setTimeout(() => {
     if (S.phase !== 'run' || !man?.ready || man.gone || man.fright) return;
-    if (man.hear({ x: 1.45, y: 0.86, z: 0.36 }, true)) caption('Jo looks twice at the screen.');
+    const [x,y,z] = live.meta.tv.at;
+    if (man.hear({ x, y, z }, true)) caption('Jo looks twice at the screen.');
   }, 140 + Math.random() * 160);
 }
-const ACTIONS = { 'pad-lamp': () => cutLamp(S.lampOn), 'pad-ghost': () => showGhost(!S.ghost), 'pad-scare': jumpScare, 'pad-voice': speak, 'pad-finish': finishIt, 'pad-tv': flashTv, 'pad-again': startOver, 'pad-sound': toggleSound };
+const ACTIONS = { 'pad-radio': () => radio.toggle(), 'pad-lamp': () => cutLamp(S.lampOn), 'pad-ghost': () => showGhost(!S.ghost), 'pad-scare': jumpScare, 'pad-voice': speak, 'pad-finish': finishIt, 'pad-tv': flashTv, 'pad-hud': toggleHud, 'pad-again': startOver, 'pad-sound': toggleSound };
 function press(id, byKey) {
   const pad = $(id);
-  // (while she is at him, only Sound and Start over)
-  if (kill && id !== 'pad-sound' && id !== 'pad-again') return;
+  if (kill && pad.closest('#deck')) return;
   if (byKey) {
     pad.classList.remove('is-hit');
     void pad.offsetWidth;
     pad.classList.add('is-hit');
   }
   // (no pad's click in a scare: Scare itself never clicks, and nothing does while one runs)
-  if ((id !== 'pad-sound' || sound.muted) && id !== 'pad-scare' && !scare.showing) sound.play('press', { gain: 0.3 });
+  if ((id !== 'pad-sound' || sound.muted) && id !== 'pad-scare' && id !== 'pad-hud' && !scare.showing) sound.play('press', { gain: 0.3 });
   ACTIONS[id]();
 }
-for (const id of Object.keys(ACTIONS)) $(id)?.addEventListener('click', () => press(id, false)); // (a pad not in the page yet, mid-build, must not stop the room loading)
+const padByKey = new Map();
+for (const id of Object.keys(ACTIONS)) {
+  const pad = $(id);
+  padByKey.set(pad.dataset.key, id);
+  pad.setAttribute('aria-keyshortcuts', pad.dataset.key);
+  pad.addEventListener('click', () => press(id, false));
+}
 // While she is hidden, a ring on the floor where she stands (and a small outline of her over it): she is put
 // somewhere before she is shown, and without it that is done blind.
 let spotShown = false;
 function placeSpot() {
   sayTheWayOut();
-  const show = app.dataset.loading !== 'true' && !!live && live.ready && !FILM_GHOST && S.ghostOpacity < 0.5 && S.fade > 0.6 && !scare.showing;
+  const show = app.dataset.hud !== 'off' && app.dataset.loading !== 'true' && !!live && live.ready && !FILM_GHOST && S.ghostOpacity < 0.5 && S.fade > 0.6 && !scare.showing;
   const el = $('spot');
   if (show !== spotShown) el.classList.toggle('is-shown', (spotShown = show));
   if (!show) return;
@@ -1453,7 +1632,7 @@ function placeSpot() {
   const side = on([a.x + 0.5, a.y, a.z]);
   // (out there her feet are soon off the page and she is very large: the mark stays at the foot of the room's
   // picture, no larger than she is at the end of its floor)
-  const low = out ? Math.min(foot[1], box.bottom - 4, A.h - 8) : foot[1];
+  const low = Math.min(foot[1], box.bottom - 13, A.h - 8);
   el.style.transform = `translate(${Math.max(24, Math.min(A.w - 24, foot[0])).toFixed(1)}px, ${low.toFixed(1)}px)`;
   el.style.setProperty('--w', `${Math.max(30, Math.min(side[0] - foot[0], out ? box.height * 0.09 : 1e9)).toFixed(1)}px`);
   el.style.setProperty('--h', `${Math.min(foot[1] - head[1], out ? box.height * 0.5 : 1e9).toFixed(1)}px`);
@@ -1499,8 +1678,7 @@ addEventListener('keydown', (e) => {
     cancelCount();
     return;
   }
-  const pad = document.querySelector(`.pad[data-key="${key}"]`);
-  if (pad) press(pad.id, true);
+  if (padByKey.has(key)) press(padByKey.get(key), true);
 });
 addEventListener('keyup', (e) => {
   walking.delete(e.key.toLowerCase());
@@ -1527,13 +1705,42 @@ function door() {
   $('ready').disabled = false;
   if ($('begin') && $('begin-go')) $('begin-go').textContent = 'Begin';
 }
+// The pads and the things in the room are the same controls. Project the
+// props through today's view, including the phone's crop and camera sway.
+function propAt(e) {
+  if (!live?.ready || live.outside || kill || scare.showing || app.dataset.loading === 'true') return null;
+  const { box } = boxes();
+  const v = view();
+  const hit = (point, w, h) => {
+    const [x, y] = live.onScreen(point, v);
+    const scale = box.width * v.zoom * manifest.pxPerMetre / FW;
+    return Math.abs(e.clientX - box.left - x * box.width) < Math.max(19, w * scale / 2)
+      && Math.abs(e.clientY - box.top - y * box.height) < Math.max(19, h * scale / 2);
+  };
+  if (!S.lampBroken && hit(live.meta.lamp.at, 0.49, 0.39)) return 'pad-lamp';
+  if (hit([DIAL[0], DIAL[1] + 0.08, DIAL[2]], 0.52, 0.33)) return 'pad-radio';
+  if (hit(live.meta.tv.at, live.meta.tv.w - .02, live.meta.tv.h - .02)) return 'pad-tv';
+  return null;
+}
+let hovered = null;
+function hoverProp(id) {
+  if (hovered === id) return;
+  if (hovered) $(hovered).classList.remove('targeted');
+  hovered = id;
+  canvas.style.cursor = id ? 'pointer' : '';
+  if (id) $(id).classList.add('targeted');
+}
+canvas.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') hoverProp(propAt(e)); });
+canvas.addEventListener('pointerleave', () => hoverProp(null));
 canvas.addEventListener('click', (e) => {
-  if (app.dataset.loading === 'true') return;
+  if (app.dataset.loading === 'true' || kill) return;
+  const prop = propAt(e);
+  if (prop) return press(prop, true);
   sendHer(e.clientX, e.clientY);
 });
 // (and on the page beside the picture, where there is any: below the room is out before it)
 app.addEventListener('click', (e) => {
-  if (e.target === app && app.dataset.loading !== 'true') sendHer(e.clientX, e.clientY);
+  if (e.target === app && !kill && app.dataset.loading !== 'true') sendHer(e.clientX, e.clientY);
 });
 
 // ------------------------------------------------------------------ a narrow screen: part of the room, going with her
@@ -1562,14 +1769,15 @@ function follow(dt) {
     const her = live.onScreen([live.at.x, 0.9, live.at.z], v)[0];
     const head = joHead();
     const seated = !man?.ready || ['sit', 'wonder', 'recoil'].includes(man.state);
-    // Where it would be with nobody to follow: the television's left edge at the screen's, while Jo sits; Jo, once he is up.
-    to = head ? (seated ? manifest.tv[0][0] / FW - 0.02 + part / 2 : live.onScreen(head, v)[0]) : her;
+    // Keep the new lamp and TV together when the screen can fit both.
+    to = head ? (seated ? live.onScreen(live.meta.lamp.at, v)[0] - 0.07 + part / 2 : live.onScreen(head, v)[0]) : her;
     // She is never nearer the screen's edge than this. (Behind the card that starts it, it is Jo and his television.)
-    const edge = Math.min(0.05, part * 0.2);
+    const edge = Math.min(0.082, part * 0.2);
     if (app.dataset.loading !== 'true') to = Math.max(her - part / 2 + edge, Math.min(her + part / 2 - edge, to));
     // (Out before the room she is drawn over the page, not in the picture: the room stays where it was when she
     // left it, so that the same place on the screen is the same place for a tap.)
-    if (live.outside && pan.at !== null) to = pan.at;
+    if (radio.on && radio.age < 2.4 && !S.ghost) to = (live.onScreen(DIAL, v)[0] + (head ? live.onScreen(head, v)[0] : her)) / 2;
+    if ((live.outside || live.ceiling) && pan.at !== null) to = pan.at;
   }
   to = Math.max(part / 2, Math.min(1 - part / 2, to));
   pan.at = pan.at === null || app.dataset.loading === 'true' ? to : pan.at + (to - pan.at) * (1 - Math.exp(-dt * 3.2));
@@ -1598,7 +1806,10 @@ const dustData = new Float32Array(DUST_N * 4);
 }
 function moveDust(dt) {
   const ppm = manifest.pxPerMetre;
-  const [lx, ly] = manifest.lamp;
+  const [x, y, z] = live.meta.lamp.at;
+  const cam = live.meta.camera;
+  const lx = (x - cam.x0) * ppm;
+  const ly = (cam.vTop - y * Math.cos(cam.pitch) + z * Math.sin(cam.pitch)) * ppm;
   const kick = S.stir;
   for (let i = 0; i < DUST_N; i++) {
     const d = dust[i];
@@ -1639,6 +1850,36 @@ function moveDust(dt) {
   }
 }
 
+// A pulse for this fictional resident. Use his actual distress, movement and
+// startle response, independently of the TV audio or the player's mute setting.
+let bpm = 68;
+let panelAt = -1;
+const activities = {
+  routine: 'Watching TV', notice: 'Listening', radio: 'Checking the radio',
+  investigate: 'Going to the lamp', inspect: 'Checking the lamp',
+  startled: 'Startled', leave: 'Running for the door', door: 'Door stuck', out: 'Outside', dead: 'No pulse',
+};
+function readPanel(dt) {
+  const absent = man?.gone || man?.killed;
+  const target = 68 + 2 * Math.sin(S.time * 0.88) + meter.distress * 46
+    + (man?.fright ? 52 : man?.state === 'walk' ? 22 : meter.curiosity * 14);
+  bpm += (target - bpm) * (1 - Math.exp(-dt * (target > bpm ? 2 : 0.55)));
+  if (S.time >= panelAt && S.time < panelAt + 0.2 && !!absent === (meter.el.dataset.signal === 'lost')) return;
+  panelAt = S.time;
+  const rate = absent ? '—' : String(Math.round(bpm));
+  if ($('bpm').textContent !== rate) {
+    $('bpm').textContent = rate;
+    // Change speed without jumping to a different phase of the trace.
+    const trace = meter.el.querySelector('.trace svg').getAnimations?.()[0];
+    trace?.updatePlaybackRate?.(bpm / 60);
+    meter.el.dataset.signal = absent ? 'lost' : bpm > 106 ? 'alarm' : 'on';
+  }
+  if (S.phase !== 'run') return;
+  const activity = man?.dead && !man.killed ? 'Struggling' : meter.activity === 'routine' && man?.state !== 'sit' ? 'Returning to the couch' : activities[meter.activity];
+  if ($('activity').textContent !== activity) $('activity').textContent = activity;
+
+}
+
 // ------------------------------------------------------------------ one step of time
 const ease = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 const idlePhase = () => (S.time % SEQ.idle.length) / SEQ.idle.step;
@@ -1654,6 +1895,7 @@ function step(dt) {
   // (the house: its lamp browns out once, and stays a little dimmer: house.js)
   house.step(dt, { run: S.phase === 'run', level: man?.ready && !man.gone ? meter.mood().level : 0, scaring: !!scare.at || scare.showing, fright: meter.activity === 'startled', lampOn: S.lampOn });
   S.lampLevel *= house.brown;
+  radio.step(dt);
   // The eyes: they open slowly for the dark (after a beat of seeing nothing much), and close fast for the light.
   // (not for the scare's: there is no time for the eyes to open, and the room is to go dark)
   const want = S.lampOn ? 1 : EYES_DARK;
@@ -1721,15 +1963,17 @@ function step(dt) {
   if (man?.ready) {
     // Jo, live: he reacts to the lamp and to her only in a run (the page's flow keeps S.phase).
     // (her scream in the room shows her face, turned to him: if he turns to it, he sees it)
-    const herFace = scare.at?.mode === 'room' && scare.shows > 0.6 && screamsAtHim(false);
-    man.step(dt, { lampOn: S.lampOn, run: (S.phase ?? 'run') === 'run', her: live && (S.ghostOpacity > 0.6 || herFace) && !FILM_GHOST ? { shown: true, x: live.at.x, z: live.at.z } : null });
+    const at = live?.renderAt;
+    const herFace = scare.at?.mode === 'room' && scare.shows > 0.6 && (live?.ceiling || screamsAtHim(false));
+    if (!kill || man.dead) man.step(dt, { radio: radio.on && radio.age > 0.35, lampOn: S.lampOn, run: (S.phase ?? 'run') === 'run', her: live && (S.ghostOpacity > 0.6 || herFace) && !FILM_GHOST ? { shown: true, x: at.x, z: at.z } : null });
     S.jo = man.gone ? 'gone' : 'idle';
-    meter.step(dt, man, { run: S.phase === 'run', lampOn: S.lampOn, showing: S.ghost, her: live && (S.ghostOpacity > 0.6 || (scare.at?.mode === 'room' && scare.shows > 0.6)) && !FILM_GHOST ? { x: live.at.x, z: live.at.z } : null, scare: scare.at });
+    meter.step(dt, man, { run: S.phase === 'run', lampOn: S.lampOn, showing: S.ghost, her: live && (S.ghostOpacity > 0.6 || (scare.at?.mode === 'room' && scare.shows > 0.6)) && !FILM_GHOST ? { x: at.x, z: at.z } : null, scare: scare.at });
   } else {
     S.sight = S.ghostOpacity > 0.6 && inSight() ? (S.sight || 0) + dt : 0;
     if (S.sight > 0.35 && S.phase === 'run') joSees();
   }
   if (lamp) lamp.step(dt);
+  readPanel(dt);
   // Jo.
   if (S.jo === 'turning' && t - S.joAt > 0.3) {
     S.jo = 'react';
@@ -1825,11 +2069,16 @@ function view() {
   // are the upper floor above and the ground below, stay out of the picture.)
   // (the room scare's push-in toward her, scare3d.js atRoom: on top of it all, about where her head was on the frame)
   const push = S.scarePush ?? 1;
-  const zoom = (1.042 + (0.004 * handNoise(t * 0.05, 5) + 0.0012 * breath) * k + 0.06 * fear + S.nudge * 0.09) * push;
+  const zoom = (1.218 + (0.004 * handNoise(t * 0.05, 5) + 0.0012 * breath) * k + 0.06 * fear + S.nudge * 0.09) * push;
   const pivot = (manifest.joDepth - manifest.depth.near) / (manifest.depth.far - manifest.depth.near);
   // (the push-in eases the frame's middle about 30 % of the way toward Jo on the sofa)
-  const pan = [0.0015 * handNoise(t * 0.05, 6) * k + 0.3 * fear * (JO_FRAME[0] - 0.5) * (1 - 1 / zoom), -0.002 + 0.0008 * handNoise(t * 0.043, 9) * k + 0.3 * fear * (JO_FRAME[1] - 0.5) * (1 - 1 / zoom)];
+  const pan = [-0.029 + 0.0015 * handNoise(t * 0.05, 6) * k + 0.3 * fear * (JO_FRAME[0] - 0.5) * (1 - 1 / zoom), -0.005 + 0.0008 * handNoise(t * 0.043, 9) * k + 0.3 * fear * (JO_FRAME[1] - 0.5) * (1 - 1 / zoom)];
   if (push > 1 && S.scarePushAt) for (const i of [0, 1]) pan[i] += 1.15 * (S.scarePushAt[i] - 0.5) * (1 - 1 / push);
+  // There is no hall in this demo. Keep even a scare at the right edge
+  // inside the living-room plate, with a little room for camera parallax.
+  const half = 0.5 / zoom;
+  pan[0] = Math.max(0.055 + half - 0.5, Math.min(0.888 - half - 0.5, pan[0]));
+  pan[1] = Math.max(0.068 + half - 0.5, Math.min(0.917 - half - 0.5, pan[1]));
   return { shear: [(ax * range) / FW, (ay * range) / FH], pan, zoom, pivot, range };
 }
 /** Where Jo sits in the frame (0..1 across, down): the push-in eases toward it. */
@@ -1953,10 +2202,11 @@ function draw() {
   gl.uniform3f(pr.u.uPatch, 1, 1, 0);
   gl.uniform1f(pr.u.uRestW, kRoom('room_rest'));
   gl.uniform4fv(pr.u.uCut, CUT.k);
+  radio.bind(gl, pr.u);
+  gl.uniform3f(pr.u.uPresence, live.renderAt.x, live.renderAt.z, showHer);
   gl.uniform4fv(pr.u.uCutD, CUT.d);
-  const xs = manifest.tv.map((c) => c[0]);
-  const ys = manifest.tv.map((c) => c[1]);
-  gl.uniform4f(pr.u.uTvRect, Math.min(...xs) / FW, Math.min(...ys) / FH, (Math.max(...xs) - Math.min(...xs)) / FW, (Math.max(...ys) - Math.min(...ys)) / FH);
+  gl.uniform1f(pr.u.uDoorOpen, man?.doorOpen ?? 0);
+  gl.uniform4fv(pr.u.uTvRect, live.meta.tv.rect);
   // (a number, always: a tv.js kept from before, without `roll`, gave undefined here, NaN on the glass, and the
   // programme smeared into vertical bars: Tim, 2026-12-10)
   const rollNow = S.roll >= 1 || S.roll <= 0 ? telly.roll : S.roll;
@@ -2058,8 +2308,6 @@ function draw() {
     if (S.jo !== 'gone' && !joNow) person('jo', jo0, jo1, joMix, 1, 0, manifest.joDepth);
   };
   const drawHer = () => {
-    // (her blood's red goes with the lamp, on every copy of her: live.js Live.bloodRef)
-    Live.LAMP_LEVEL = S.lampLevel;
     const flying = !!lamp && lamp.flying;
     if (showHer <= 0.003 && !joNow && !flying) return;
     const scene = { f: targets.scene.f, w: targets.scene.w, h: targets.scene.h, depth: tex.depth };
@@ -2141,16 +2389,16 @@ function draw() {
   pr = P.blur;
   gl.useProgram(pr.p);
   const stepOf = defocus / 2 / 2.315;
-  blur(targets.post, targets.defA, stepOf, 0);
-  blur(targets.defA, targets.defB, 0, stepOf);
-  blur(targets.defB, targets.defA, stepOf, 0);
-  blur(targets.defA, targets.defB, 0, stepOf);
+  blur(targets.post, targets.halfA, stepOf, 0);
+  blur(targets.halfA, targets.halfB, 0, stepOf);
+  blur(targets.halfB, targets.halfA, stepOf, 0);
+  blur(targets.halfA, targets.halfB, 0, stepOf);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.viewport(0, 0, canvas.width, canvas.height);
   pr = P.mix;
   gl.useProgram(pr.p);
   bind(pr, 'uSharp', 0, targets.post.t);
-  bind(pr, 'uSoft', 1, targets.defB.t);
+  bind(pr, 'uSoft', 1, targets.halfB.t);
   gl.uniform1f(pr.u.uMix, Math.min(1, defocus / 2));
   gl.uniform4f(pr.u.uTear, tear?.[0] ?? 0, tear?.[1] ?? 0, tear?.[2] ?? 0, 0);
   drawQuad();
@@ -2181,8 +2429,6 @@ function tick(now) {
   finishPad();
   // (the Scare pad is lit for as long as her face is on the screen)
   if (scare.showing !== scareLit) $('pad-scare').classList.toggle('is-on', (scareLit = scare.showing));
-  // (while she is gone at the glass the pad says what a second tap does: she comes now)
-  if ((scare.hiding && scare.three?.mode === 'lens') !== scareHiding) $('pad-scare').querySelector('.pad-name').textContent = (scareHiding = scare.hiding && scare.three?.mode === 'lens') ? 'Now' : 'Scare';
   // (held at the glass, the Scare pad is a pad that is down: the next press lets her go)
   if (scare.held !== scareHeld) (scareHeld = scare.held) ? $('pad-scare').setAttribute('aria-pressed', 'true') : $('pad-scare').removeAttribute('aria-pressed');
   requestAnimationFrame(tick);
@@ -2209,9 +2455,13 @@ async function main() {
     tv: (on) => sound.hushTv(on),
     distress: () => meter.distress,
     lamp: (on) => cutLamp(!on, 'jo'),
+    radio: () => { if (radio.on) radio.toggle(true); },
+    heardRadio: () => meter.stim('radio'),
+    stuck: () => meter.stim('latch'),
     flinch: () => {
       S.nudgeV += 0.055;
     },
+    falls: room2.lamp && [room2.lamp.way[0], room2.lamp.way[2]],
     kick: () => {
       S.lampBroken = true;
       if (lamp) lamp.kick();
@@ -2264,6 +2514,7 @@ async function main() {
   app.dataset.loading = 'false';
   try {
     if (localStorage.getItem('proof.muted') === '1') toggleSound();
+    if (localStorage.getItem('proof.hud') === 'off') toggleHud();
   } catch {
     // (No storage.)
   }
@@ -2310,7 +2561,7 @@ window.__proof = {
     S.held = held;
   },
   /** Finish it: the pad (open or locked), the kill as it goes, his legs, her blood, and the split's count (Live.SPLIT, `split`). */
-  finish: () => ({ open: finishable(), locked: $('pad-finish').classList.contains('is-locked'), ariaDisabled: $('pad-finish').getAttribute('aria-disabled'), running: !!kill, t: kill?.t ?? null, dead: !!man?.dead, jo: man?.state ?? null, kicking: man?.kicking ?? 0, blood: live?.blood ?? 0, hunch: live?.hunch ?? 0, kneel: live?.kneel ?? 0, grounded: live?.grounded ?? null, legs: man?.dead && man.state === 'down' ? man.legLow().map((l) => ({ calf: l.calf, heel: l.heel, calfAt: l.calfAt, heelAt: l.heelAt })) : null, pool: poolNow(), meter: (() => { const r = meter.read(); const el = document.getElementById('jo-meter'); return { word: r.word, mood: r.mood, level: r.level, activity: r.activity, shown: el?.querySelector('.mood')?.textContent ?? null, data: el?.dataset.mood ?? null, bar: el?.querySelector('.mood-bar i')?.style.width ?? null, label: el?.getAttribute('aria-label') ?? null }; })(), her: live ? { x: live.at.x, z: live.at.z, yaw: live.at.yaw } : null, split: live?.split ?? null, level: S.fearHold ?? (man?.ready && !man.gone ? meter.mood().level : 0), KILL }),
+  finish: () => ({ open: finishable(), locked: $('pad-finish').classList.contains('is-locked'), ariaDisabled: $('pad-finish').getAttribute('aria-disabled'), running: !!kill, t: kill?.t ?? null, dead: !!man?.dead, jo: man?.state ?? null, kicking: man?.kicking ?? 0, blood: live?.blood ?? 0, hunch: live?.hunch ?? 0, kneel: live?.kneel ?? 0, grounded: live?.grounded ?? null, legs: man?.dead && man.state === 'down' ? man.legLow().map((l) => ({ calf: l.calf, heel: l.heel, calfAt: l.calfAt, heelAt: l.heelAt })) : null, pool: poolNow(), meter: (() => { const r = meter.read(); const el = document.getElementById('jo-meter'); return { word: r.word, mood: r.mood, level: r.level, activity: r.activity, shown: el?.querySelector('.mood')?.textContent ?? null, data: el?.dataset.mood ?? null, bpm: $('bpm').textContent, label: el?.getAttribute('aria-label') ?? null }; })(), her: live ? { x: live.at.x, z: live.at.z, yaw: live.at.yaw } : null, split: live?.split ?? null, level: S.fearHold ?? (man?.ready && !man.gone ? meter.distress : 0), KILL }),
   /** For the check: Jo drawn flat above and below his knee, and counted (live.js Live.SPLIT); 0 to stop. */
   split: (v) => {
     Live.SPLIT = v;
@@ -2364,11 +2615,11 @@ window.__proof = {
   fire: (name) => house.fire(name),
   /** The Voice pad: what she said (the sound's log), Jo's ladder, the television. For scripts/proof/28-voice-check.mjs. */
   voice: () => ({
-    ready: Object.keys(sound.buffers).filter((k) => k.startsWith('her_') && k.endsWith('_room')).length >= 15,
+    ready: sound.voicesReady,
     said: sound.log.filter((l) => l.call === 'whisper'),
     tv: sound.log.filter((l) => l.call === 'hushTv'),
     hushed: !!sound.tvHushed,
-    lines: sound.log.filter((l) => l.call === 'play' && /^jo_(hello|mara|whos|laugh|okay|breath|no|house|stop|bolt)/.test(l.name ?? '')).map((l) => ({ name: l.name, take: l.take, t: l.t })),
+    lines: sound.log.filter((l) => l.call === 'play' && /^jo_(hello|whos|okay|breath|no|house|stop|bolt)/.test(l.name ?? '')).map((l) => ({ name: l.name, take: l.take, t: l.t })),
     ladder: man?.heardVoice ?? [],
     step: man?.voiceStep ?? 0,
     n: man?.voiceN ?? 0,

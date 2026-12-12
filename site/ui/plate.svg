@@ -1,28 +1,46 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="800" height="800" viewBox="0 0 200 200">
-  <!-- The pads' plate, a 9-slice (style.css #deck): slice 32 a side (x4 in the file's pixels). Only its edge and its
-       screws: the plate's paint is the deck's own background. -->
   <defs>
-    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#fff" stop-opacity="0.3" />
-      <stop offset="0.5" stop-color="#fff" stop-opacity="0.08" />
-      <stop offset="1" stop-color="#000" stop-opacity="0.6" />
-    </linearGradient>
-    <radialGradient id="screw" cx="0.38" cy="0.34" r="0.75">
-      <stop offset="0" stop-color="#e3e4e1" />
-      <stop offset="0.55" stop-color="#8e908c" />
-      <stop offset="1" stop-color="#3e403d" />
-    </radialGradient>
-    <g id="s">
-      <circle r="9" fill="#0d0e0d" fill-opacity="0.75" />
-      <circle r="7.8" fill="url(#screw)" />
-      <path d="M-5.4 3.1l10.8-6.2" stroke="#1b1c1b" stroke-width="2" stroke-linecap="round" />
-      <path d="M-5 4.2l10-5.8" stroke="#fff" stroke-opacity="0.3" stroke-width="0.7" stroke-linecap="round" />
-    </g>
+  <linearGradient id="sink" x1="0" x2=".28" y1="0" y2="1"><stop offset="0" stop-color="#26231e"/><stop offset="0.38" stop-color="#070705"/><stop offset="0.72" stop-color="#4d4942"/><stop offset="1" stop-color="#f6efdb"/></linearGradient>
+  <linearGradient id="chamfer" x1="0" x2=".28" y1="0" y2="1"><stop offset="0" stop-color="#fffbe9"/><stop offset="0.16" stop-color="#b2b1a6"/><stop offset="0.36" stop-color="#61615d"/><stop offset="0.55" stop-color="#e6ddc9"/><stop offset="0.72" stop-color="#7e7c74"/><stop offset="1" stop-color="#1f1d19"/></linearGradient>
+  <radialGradient id="dome" cx=".33" cy=".2" r=".83"><stop offset="0" stop-color="#fffef4"/><stop offset="0.2" stop-color="#deded4"/><stop offset="0.38" stop-color="#bbbcb5"/><stop offset="0.53" stop-color="#878983"/><stop offset="0.61" stop-color="#636561"/><stop offset="0.82" stop-color="#3c3b38"/><stop offset="0.96" stop-color="#848076"/><stop offset="1" stop-color="#3c3934"/></radialGradient>
+  <linearGradient id="well" x1="0" x2=".28" y1="0" y2="1"><stop offset="0" stop-color="#030302"/><stop offset="0.5" stop-color="#1c1c18"/><stop offset="0.82" stop-color="#3e3b32"/><stop offset="1" stop-color="#b6af9d"/></linearGradient>
+  <path id="drive" d="M-1.42-4.9H1.42L1.23-2 2-1.23 4.9-1.42V1.42L2 1.23 1.23 2 1.42 4.9H-1.42L-1.23 2 -2 1.23 -4.9 1.42V-1.42L-2-1.23 -1.23-2Z"/>
+  <g id="head">
+    <circle r="13" fill="url(#sink)"/>
+    <circle r="11.75" fill="#100e0b"/>
+    <circle cy=".75" r="10.6" fill="#020201"/>
+    <circle r="10.3" fill="url(#chamfer)"/>
+    <circle r="8.95" fill="url(#dome)" stroke="#141414" stroke-opacity=".44" stroke-width=".58"/>
+    <circle r="7.7" fill="none" stroke="#fff9dc" stroke-opacity=".28" stroke-width=".42"/>
+    <path d="M-8-3Q-6-9 1-8M-5-5L-2-7" fill="none" stroke="#fff" stroke-opacity=".82" stroke-width=".75"/>
+  </g>
+  <linearGradient id="edge" x2="0" y2="1"><stop offset="0" stop-color="#fff9e6"/><stop offset="0.07" stop-color="#c4baa7"/><stop offset="0.21" stop-color="#a09889"/><stop offset="0.62" stop-color="#8c8373"/><stop offset="0.94" stop-color="#5e584d"/><stop offset="1" stop-color="#342e25"/></linearGradient>
   </defs>
-  <rect x="0.7" y="0.7" width="198.6" height="198.6" rx="9.3" fill="none" stroke="#0b0c0b" stroke-opacity="0.9" stroke-width="1.4" />
-  <rect x="2.2" y="2.2" width="195.6" height="195.6" rx="8" fill="none" stroke="url(#edge)" stroke-width="1.8" />
-  <use href="#s" x="16" y="16" />
-  <use href="#s" x="184" y="16" />
-  <use href="#s" x="16" y="184" />
-  <use href="#s" x="184" y="184" />
+  <rect x="1" y="1" width="198" height="198" rx="10" fill="none" stroke="#100f0d" stroke-width="2"/>
+  <rect x="3.15" y="3.15" width="193.7" height="193.7" rx="8.3" fill="none" stroke="url(#edge)" stroke-width="3.3"/>
+  <rect x="5.1" y="5.1" width="189.8" height="189.8" rx="6.4" fill="none" stroke="#665840" stroke-opacity=".42" stroke-width=".7"/>
+  <g transform="translate(16 16)">
+    <use href="#head"/>
+    <use href="#drive" transform="translate(.1 .65) rotate(16)" stroke="#e9e4d8" stroke-opacity=".7" stroke-width="1"/>
+    <use href="#drive" transform="rotate(16)" fill="url(#well)" stroke="#181714" stroke-width=".65"/>
+    <use href="#drive" transform="rotate(16) scale(.74)" fill="#080704"/>
+  </g>
+  <g transform="translate(184 16)">
+    <use href="#head"/>
+    <use href="#drive" transform="translate(.1 .65) rotate(64)" stroke="#e9e4d8" stroke-opacity=".7" stroke-width="1"/>
+    <use href="#drive" transform="rotate(64)" fill="url(#well)" stroke="#181714" stroke-width=".65"/>
+    <use href="#drive" transform="rotate(64) scale(.74)" fill="#080704"/>
+  </g>
+  <g transform="translate(16 184)">
+    <use href="#head"/>
+    <use href="#drive" transform="translate(.1 .65) rotate(39)" stroke="#e9e4d8" stroke-opacity=".7" stroke-width="1"/>
+    <use href="#drive" transform="rotate(39)" fill="url(#well)" stroke="#181714" stroke-width=".65"/>
+    <use href="#drive" transform="rotate(39) scale(.74)" fill="#080704"/>
+  </g>
+  <g transform="translate(184 184)">
+    <use href="#head"/>
+    <use href="#drive" transform="translate(.1 .65) rotate(-6)" stroke="#e9e4d8" stroke-opacity=".7" stroke-width="1"/>
+    <use href="#drive" transform="rotate(-6)" fill="url(#well)" stroke="#181714" stroke-width=".65"/>
+    <use href="#drive" transform="rotate(-6) scale(.74)" fill="#080704"/>
+  </g>
 </svg>

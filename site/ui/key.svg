@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" preserveAspectRatio="none">
+  <!-- Clear moulded bevel over the key's own pigment. -->
+  <defs>
+    <linearGradient id="lip" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".85"/>
+      <stop offset=".055" stop-color="#fff" stop-opacity=".15"/>
+      <stop offset=".2" stop-color="#fff" stop-opacity=".025"/>
+      <stop offset=".79" stop-color="#180e05" stop-opacity=".06"/>
+      <stop offset=".88" stop-color="#fff0d5" stop-opacity=".09"/>
+      <stop offset=".92" stop-color="#fffae5" stop-opacity=".24"/>
+      <stop offset=".935" stop-color="#3e2d15" stop-opacity=".10"/>
+      <stop offset="1" stop-color="#0e0801" stop-opacity=".35"/>
+    </linearGradient>
+    <linearGradient id="side">
+      <stop stop-color="#fff" stop-opacity=".57"/>
+      <stop offset=".038" stop-color="#fff" stop-opacity=".09"/>
+      <stop offset=".12" stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".87" stop-color="#150a02" stop-opacity="0"/>
+      <stop offset=".97" stop-color="#150a02" stop-opacity=".14"/>
+      <stop offset="1" stop-color="#100802" stop-opacity=".4"/>
+    </linearGradient>
+  </defs>
+  <rect width="96" height="96" rx="5" fill="url(#lip)"/>
+  <rect width="96" height="96" rx="5" fill="url(#side)"/>
+  <path d="M3 83V7Q3 3 8 3H87" stroke="#fff" stroke-opacity=".27" stroke-width=".8" fill="none"/>
+  <path d="M4 86Q5 88 10 88H87Q92 88 92 83V6" stroke="#2e1a09" stroke-opacity=".17" stroke-width=".95" fill="none"/>
+</svg>
