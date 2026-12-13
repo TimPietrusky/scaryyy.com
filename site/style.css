@@ -2234,6 +2234,53 @@ body {
 .monitor .who {white-space:nowrap;min-width:max-content}
 .monitor .mood {letter-spacing:0}
 #app #label {top:auto;bottom:0;transform:translateX(-50%);left:50%}
+/* A phone has two uninterrupted rows in shortcut order. The status glass
+   keeps its height even when the next tip wraps to a second line. */
+@media (orientation:portrait), (orientation:landscape) and (max-height:520px) {
+  #deck #keys {
+    --key-gap:7px;
+    grid-template-rows:minmax(0,1fr) 33px;
+    row-gap:9px;
+    padding:12px 12px 14px;
+  }
+  #keys .bank {
+    grid-template:repeat(2,minmax(0,1fr)) / repeat(5,minmax(0,1fr));
+    gap:var(--key-gap);
+  }
+  #keys .bank::before, #keys .bank::after { content:none; }
+  #app #deck #keys .bank .pad {
+    grid-column:auto;
+    min-width:0;
+    width:100%;
+    gap:clamp(2px,1cqw,4px);
+    padding:clamp(5px,2.1cqw,9px) 0 0;
+  }
+  #app #deck #keys .pad-glyph svg {
+    width:clamp(16px,7cqw,29px);
+    height:clamp(16px,7cqw,29px);
+  }
+  #app #deck #keys .pad-name {
+    font-size:clamp(8px,3.2cqw,13px);
+    letter-spacing:0;
+  }
+  #app #deck #keys #pad-finish .pad-name { font-size:clamp(8px,3cqw,12px); }
+  #pad-throw .throw-object { display:none; }
+  #deck #keys .pad::before { font-size:clamp(8px,3cqw,12px);top:4px;left:5px; }
+  #deck #keys .pad::after { display:block;top:5px;right:5px; }
+  #deck #keys .pad.is-locked::after { width:clamp(6px,2.45cqw,10px);height:clamp(8px,3cqw,12px);top:4px;right:4px; }
+  #deck #keys #finish-hint { font-size:clamp(7px,2.7cqw,11px);letter-spacing:0;line-height:1.04;inset:8px 0 0; }
+  #action-help { font-size:clamp(10px,3.55cqw,13px);line-height:1.1; }
+  #action-text:empty::before { content:"tap the floor to move the ghost"; }
+  #app[data-hud=off] #action-text:empty::before { content:"tap the eye to show her marker"; }
+}
+@media (orientation:landscape) and (max-height:520px) {
+  #deck #keys {
+    --key-gap:5px;
+    grid-template-rows:minmax(0,1fr) 27px;
+    row-gap:7px;
+    padding:9px 9px 11px;
+  }
+}
 @media (orientation:landscape) and (min-height:521px) {
   :root {--k:clamp(.42,min(tan(atan2(100vw,1360px)),tan(atan2(100vh,645px))),2.4);
     --stack:calc(607px * var(--k)); --inset-y:calc((100vh - var(--stack))/2)}
@@ -2250,25 +2297,82 @@ body {
   .lower i:nth-child(3){justify-self:start}
   #app #label b {padding-inline:0 .06em}
 }
-@media (orientation:portrait) {
-  #app {--bottom-logo:calc(32px + env(safe-area-inset-bottom))}
-  #app #label {bottom:calc(env(safe-area-inset-bottom) + 5px)}
-  #deck {bottom:var(--bottom-logo)}
-  #app {--pb:calc(var(--bank) + 127px); --bank:calc(min(75vw + 49px,41vh,390px) + 94px + var(--bottom-logo));
-    --scr-h:min(calc(100vh - var(--pb) - 16px - 2 * var(--bezel-w)),75vw);
-    --scr-y:calc(100vh - var(--pb) - var(--bezel-w) - var(--scr-h));padding-top:calc(16px + var(--bezel-w))}
-  #deck {height:calc(var(--bank) - var(--bottom-logo) - 10px)}
-  #stage {bottom:var(--bank)}
-  #keys {padding:12px 12px 16px}
+/* The glass, mask, loader, captions and the actual canvas use the same
+   rectangle. Safari's toolbar changes the visible height independently
+   of 100vh. Measure from the safe top so it cannot hide the bezel. */
+@media (orientation:portrait), (orientation:landscape) and (max-height:520px) {
+  #app {
+    --viewport:100vh;
+    --safe-t:env(safe-area-inset-top,0px);
+    --safe-b:env(safe-area-inset-bottom,0px);
+    --safe-x:max(env(safe-area-inset-left,0px),env(safe-area-inset-right,0px));
+    --usable:calc(var(--viewport) - var(--safe-t) - var(--safe-b));
+    --inner-w:calc(100vw - 2 * var(--safe-x));
+    height:var(--viewport);bottom:auto;padding:0;
+  }
+  @supports (height:100dvh) { #app {--viewport:100dvh} }
+  #view, #countdown {
+    position:absolute;left:var(--scr-x);top:var(--scr-y);
+    width:var(--scr-w);height:var(--scr-h);grid-area:auto;
+    place-self:start;place-content:center;
+  }
+  #countdown b {font-size:min(26vmin,calc(var(--scr-h) * .6))}
+  #deck {height:calc(var(--pulse-h) + var(--gap) + var(--keys-h));gap:var(--gap)}
+  #residents {height:var(--pulse-h);grid-auto-rows:minmax(0,1fr)}
+  #stage, #deck {width:var(--col);bottom:auto}
+  #stage {height:var(--stage-h);gap:var(--gap)}
 }
-@media (orientation:portrait) and (max-height:669px) {
-  #app {--bank:calc(39vh + 75px + var(--bottom-logo));--pb:calc(var(--bank) + 110px)}
-  #app #label b {font-size:15px}
-  #deck {height:calc(var(--bank) - var(--bottom-logo) - 7px)}
-  #keys {padding:9px 10px 12px}
+@media (orientation:portrait) {
+  #app {
+    /* A 16:9 screen and two rows of five square keys use .5625 + .4
+       times the column width. Reserve their fixed trim first. Grow the
+       controls only once the entire room fits, including short Safari
+       viewports where the media-query height omits the toolbar. */
+    --col:min(440px,calc(var(--inner-w) - 24px),max(280px,calc((var(--usable) - 234.2px) / .9625)));
+    --keys-h:calc((var(--col) - 52px) * .4 + 75px);
+    --free:calc(var(--usable) - var(--keys-h) - var(--col) * .5625);
+    --badge-h:clamp(0px,calc(var(--free) - 180px),32px);
+    --rise:clamp(0px,calc((var(--free) - 212px) / 9),10px);
+    --gap:calc(7px + var(--rise) * .4);
+    --bezel-w:calc(7px + var(--rise) * .3);
+    --stage-h:calc(78px + var(--gap) + var(--rise) * 3.3);
+    --pulse-h:calc(50px + var(--rise) * 3);
+    --controls-h:calc(var(--stage-h) + var(--pulse-h) + var(--keys-h) + 3 * var(--gap) + var(--badge-h));
+    --scr-w:min(calc(var(--inner-w) - 24px),max(0px,calc((var(--usable) - var(--controls-h) - 2 * var(--bezel-w) - 10px) * 16 / 9)));
+    --scr-h:calc(var(--scr-w) * 9 / 16);
+    --scr-x:calc((100vw - var(--scr-w)) / 2);
+    --scr-y:calc(var(--safe-t) + max(var(--bezel-w) + 5px,(var(--usable) - var(--controls-h) - var(--scr-h)) / 2));
+    --stage-y:calc(var(--scr-y) + var(--scr-h) + var(--bezel-w) + var(--gap));
+  }
+  #stage {top:var(--stage-y);padding-block:calc(8px + var(--rise) * .4) calc(10px + var(--rise) * .5)}
+  #steps {height:calc(26px + var(--rise) * 1.6)}
+  #transport {--key-size:calc(34px + var(--rise) * .8)}
+  #residents {padding-block:calc(7px + var(--rise) * .4) calc(9px + var(--rise) * .4)}
+  .monitor {padding-block:calc(3px + var(--rise) * .4)}
+  .monitor .portrait {width:calc(25px + var(--rise) * 1.1);height:calc(25px + var(--rise) * 1.1)}
+  #deck {top:calc(var(--stage-y) + var(--stage-h) + var(--gap))}
+  #app #label {top:calc(var(--stage-y) + var(--controls-h) - var(--badge-h));bottom:auto}
+  #app #label b {font-size:clamp(0px,calc((var(--badge-h) - var(--gap)) * .8),17px)}
 }
 @media (orientation:landscape) and (max-height:520px) {
-  #app #label {left:calc(var(--scr-x) + var(--scr-w) / 2);bottom:2px}
-  #deck {bottom:7px;height:calc(100vh - 119px)}
-  #stage {top:6px}
+  #app {
+    --gap:7px;--pulse-h:56px;--stage-h:95px;
+    --col:clamp(256px,34vw,300px);
+    --keys-h:calc((var(--col) - 38px) * .4 + 59px);
+    --bank-h:calc(var(--stage-h) + var(--pulse-h) + var(--keys-h) + 2 * var(--gap));
+    --scale:min(1,tan(atan2(var(--usable) - 10px,var(--bank-h))));
+    --stage-y:calc(var(--safe-t) + (var(--usable) - var(--bank-h) * var(--scale)) / 2);
+    --scr-w:min(calc(var(--inner-w) - var(--col) * var(--scale) - 48px),calc((var(--usable) - 46px) * 16 / 9));
+    --scr-h:calc(var(--scr-w) * 9 / 16);
+    --scr-x:calc((100vw - var(--scr-w) - var(--col) * var(--scale) - 16px) / 2);
+    --scr-y:calc(var(--safe-t) + (var(--usable) - var(--scr-h) - 16px) / 2);
+  }
+  #stage, #deck {
+    left:calc(var(--scr-x) + var(--scr-w) + 24px);right:auto;
+    transform-origin:top left;transform:scale(var(--scale));
+  }
+  #stage {top:var(--stage-y)}
+  #deck {top:calc(var(--stage-y) + (var(--stage-h) + var(--gap)) * var(--scale))}
+  #app #label {left:calc(var(--scr-x) + var(--scr-w) / 2);top:calc(var(--scr-y) + var(--scr-h) + 10px);bottom:auto}
+  #app #label b {font-size:12px}
 }
