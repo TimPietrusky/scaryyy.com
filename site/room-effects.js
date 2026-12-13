@@ -1,4 +1,6 @@
-import {shelvedBooks,stepBooks} from './books.js';
+import {Debris} from './debris.js';
+import {wallPrints} from './gallery.js';
+import {shelvedBooks} from './books.js';
 // The disturbance follows the actual animation clock, including early strikes.
 // Only explicit inputs and physical contact can disturb objects.
 const decay = (x,k,dt) => x * Math.exp(-k*dt);
@@ -18,10 +20,14 @@ export class RoomEffects {
   constructor() { this.reset(); }
   reset() {
     this.books=shelvedBooks();
+    this.frames=wallPrints();
+    this.debris=new Debris(this.books,this.frames);
+    this.fall=new Float32Array(24);
     this.time = this.impacts = this.spill = this.smallTarget = this.target = this.travel = this.ship = this.stain = 0;
     this.small = this.smallV = this.leaf = this.swing = this.rock = this.cushion = this.surge = 0;
     this.leafV = this.swingV = this.rockV = this.cushionV = this.surgeV = 0;
     this.stress = 0;
+    this.wave = null;
     this.last = this.hit = this.pose = null;
     this.nearPlant = this.tuned = false;
   }
@@ -38,12 +44,19 @@ export class RoomEffects {
     this.last={style,pressure,at:this.time,mode,near,facing};
     return style;
   }
-  impact(at, power) {
+  tvHit([x,y,z]) {
+    const speed=5.8;
+    const targets=[[beach,1.5],[portrait,1.73],[plant,.64],[bottle,1.18],[mug,.56]];
+    const hits=targets.map(([prop,h])=>({prop,at:Math.hypot(prop[0]-x,h-y-.156*(prop[1]-z))/speed}));
+    this.wave={x,y,z,speed,age:0,hits};
+  }
+  impact(at, power, only=null) {
     this.impacts++;
-    const big = strength(at,portrait)*power;
-    const little = strength(at,beach)*power;
-    const shelf = strength(at,bottle)*power;
-    const table = strength(at,mug)*power;
+    const kickFor=prop=>only ? (prop===only?power:0) : strength(at,prop)*power;
+    const big = kickFor(portrait);
+    const little = kickFor(beach);
+    const shelf = kickFor(bottle);
+    const table = kickFor(mug);
     // Leave remote frames at their existing angle, even on repeated hits.
     // The bottom of each frame swings away from the source.
     if(big) {
@@ -58,34 +71,32 @@ export class RoomEffects {
     }
     this.rockV -= shelf*2.15;
     this.ship = Math.min(10,this.ship+4*shelf);
-    this.leafV += (at.x<plant[0] ? -135 : 135)*strength(at,plant)*power;
+    this.leafV += (at.x<plant[0] ? -135 : 135)*kickFor(plant);
     this.surgeV += (at.x<mug[0] ? -32 : 32)*table;
     // A weak tremor can rattle the cup without spilling anything.
     if(table>.5) this.stain = Math.min(1,this.stain+.9*(table-.5));
   }
   step(dt, man, live, scare, radio, fear, still, foley) {
     this.time+=dt;
+    const w=this.wave;
+    if(w){
+      w.age+=dt;
+      for(const hit of w.hits)if(!hit.done && w.age>=hit.at){
+        hit.done=true;
+        if(!still)this.impact(w,hit.prop===mug ? .45 : .76,hit.prop);
+      }
+      if(w.age>.62)this.wave=null;
+    }
     const s=scare.three;
     if(s?.running && !s.winding && s.count!==this.hit && s.held===null) {
       this.hit=s.count;
       if(s.mode==='room' && !live.outside) {
         const at=s.ceiling ?? live.at;
         this.impact(at,1);
-        // Only a nearby room strike can dislodge a volume. The radio,
-        // a fall by Jo and a second press during the hit cannot do it.
-        if(!still){
-          const power=strength(at,[Math.max(3.3,Math.min(4.6,at.x)),.41]);
-          let delay=0;
-          for(const [i,b] of this.books.entries()){
-            if(b.age===null && power>[.18,.48,.74][i]){
-              b.age=-delay;
-              delay+=.145;
-            }
-          }
-        }
+
       }
     }
-    stepBooks(this.books,dt,foley);
+    this.debris.advance(dt,man,foley,this.onHit);
     if(man?.ready){
       const moving=man.state==='walk' && !man.gone;
       const near=moving && strength(man.root,plant,1.05)>0;
@@ -124,6 +135,10 @@ export class RoomEffects {
   }
   bind(gl,u) {
     const k=this.still?0:1;
+    for(let i=0;i<this.frames.length;i++){
+      this.fall.set(this.frames[i].pose,i*4);
+    }
+    gl.uniform4fv(u['uFall[0]'],this.fall);
     gl.uniform2f(u.uSwing,k*.11*Math.tanh(this.small/.11),k*.132*Math.tanh(this.swing/.132));
     gl.uniform1f(u.uCushion,this.cushion*k);
     gl.uniform1f(u.uSpill,this.spill);
@@ -146,7 +161,7 @@ vec2 disturbed(vec2 uv){
   if(p.y>306. && p.y<343.) d.y-=uCushion*insideBox(p-vec2(338,324),vec2(48,1),16.);
   return uv+d/plateScale;
 }
-vec3 glassAndWood(vec3 c,vec2 uv,vec2 screen,float glass,vec3 world){
+vec3 glassAndWood(vec3 c,vec2 uv,vec2 screen,float glass){
   vec2 p=plate(uv);
   if(glass>.5){
     float stripe=1.-smoothstep(.0,.19,abs(screen.x+.28*screen.y-.28));
@@ -163,12 +178,6 @@ vec3 glassAndWood(vec3 c,vec2 uv,vec2 screen,float glass,vec3 world){
     float wet=1.-smoothstep(uSpill,uSpill+.085,rim);
     c*=mix(vec3(1.),vec3(.42,.27,.15),wet);
     c+=wet*vec3(.013,.009,.006)*uLampLevel*smoothstep(.42,.97,v.y);
-  }
-  if(world.y<.045){
-    // Sliver under the closed door, then the open door's existing wider shaft.
-    vec2 jamb=vec2(5.-world.x,world.z-2.95);
-    float seam=(1.-smoothstep(.34,.45,abs(jamb.y)))*exp(-max(0.,jamb.x)*6.);
-    c+=seam*vec3(.013,.031,.067)*(1.-uDoorOpen);
   }
   return c;
 }

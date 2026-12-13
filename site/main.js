@@ -1,3 +1,6 @@
+import {Haunting,basics,replies} from './progression.js';
+import {dropBook} from './books.js';
+import {Stage,DOOR_SHIFT} from './stage.js';
 // The living room, pre-rendered, played back, with a live figure in it. The room and Jo were path-traced offline
 // (scripts/proof/): the room once per light, Jo per light with his own shadows. This page adds the passes up in
 // linear light, lays Jo in, tone-maps, and lets the game's own disturbances switch the lights and send Jo out
@@ -6,7 +9,7 @@
 // No build step, no libraries, nothing fetched but files beside the page: pictures as <img>, her numbers as a
 // module, sound by fetch.
 import { MovingProps } from './props.js';
-import { ROOM_VERT, WALL, galleryMesh, drawGallery } from './gallery.js';
+import { ROOM_VERT, WALL, galleryMesh, drawGallery, drawLooseFrames } from './gallery.js';
 import { RoomEffects, PROPS } from './room-effects.js';
 import manifest from './assets/manifest.js';
 import room2 from './assets/room2.js';
@@ -219,6 +222,14 @@ void main() {
   d = texture(uDepth, uv).r;
   uv = base + uShear * (d - uPivot);
   uv = uPrint==0 ? disturbed(uv) : vUv;
+  // Extend the wood texture only. Keep the actual floor coordinate for
+  // lighting, contact shadows and stains on the boards by the door.
+  vec2 roomUv=uv;
+  // The tabletop ends at .869 and the baked wall starts at .89.
+  // Ease into the clear strip beyond its rim with a continuous slope,
+  // keeping each board and its contact shadow on the same scanline.
+  if(uPrint==0 && uv.x>.873 && uv.y>.739)
+    uv.x=.873+.012*(1.-exp(-83.3333*(uv.x-.873)));
   // The television's picture can slip (a vertical roll): only inside its screen.
   vec2 tuv = uv;
   vec2 in01 = (uv - uTvRect.xy) / uTvRect.zw;
@@ -234,7 +245,7 @@ void main() {
   // programme, also exclude the emitter bleeding from adjacent texels.
   if (screenBounds > onScreen) tvPass = min(tvPass, vec3(.035));
   vec3 rest = light(uRestLo, uRestHi, uv) * uRestW;
-  if(uPrint==0 && uv.y<.36 && uv.x>.26 && uv.x<.54) wall(uv,lamp,tvPass,rest);
+  if(uPrint==0 && uv.y<.71 && uv.x>.19 && uv.x<.87) wall(uv,lamp,tvPass,rest);
   vec3 tv = tvPass * uTvLight;
   // (Eyes that have opened up for a dark room still see the picture on the screen, not a white rectangle.)
   vec2 soft = smoothstep(vec2(0.0), vec2(0.03), in01) * smoothstep(vec2(0.0), vec2(0.03), 1.0 - in01);
@@ -250,6 +261,7 @@ void main() {
   // She is live, and in the room: where her shadow falls the lamp's light is taken away (the lamp's alone), the
   // television's too, more softly, and the floor is dark where her feet are.
   vec3 at = worldAt(uv);
+  at.x=uCam.x+roomUv.x*uCam.y;
   lamp *= lampShade(uHerLamp, uLampVP, uHerL, at);
   tv *= mix(1.0, tvShade(uHerTv, uTvVP, uHerT, at), 1.0 - onScreen);
   lamp *= lampShade(uJoLamp, uJoLampVP, uJoL, at);
@@ -274,11 +286,11 @@ void main() {
   rest += bounce * front * (0.59 + 0.8 * windowLight + 0.62 * smoothstep(3.75, 4.35, at.z)) * vec3(0.43, 0.85, 1.65) * (0.44 + lampOn * 0.56);
   // The door is edge-on. Its opening lets a wedge of moonlight fall
   // across the boards without exposing a second room.
-  float fromDoor = max(0.0, 5.0 - at.x);
-  float gap = abs(at.z - 2.95 + 0.21 * fromDoor);
+  float fromDoor = max(0.0, ${4.92+DOOR_SHIFT} - at.x);
+  float gap = abs(at.z - 1.48 - 0.19 * fromDoor);
   float edge = 0.45 * uDoorOpen + 0.08 * fromDoor;
   float shaft = 1.0 - smoothstep(edge, edge + 0.04 + 0.15 * fromDoor, gap);
-  rest += vec3(0.055,0.12,0.21) * shaft * exp(-fromDoor) * uDoorOpen * (1.0 - smoothstep(0.0,0.15,at.y));
+  rest += vec3(.049,.064,.082) * shaft * exp(-fromDoor) * smoothstep(.08,.95,uDoorOpen) * (1.0 - smoothstep(0.0,0.15,at.y));
   vec3 c = lamp + tv + rest;
   c *= footShade(uFoot0, at, 0.085) * footShade(uFoot1, at, 0.085) * footShade(uUnder, at, 0.27);
   c *= footShade(uJoFoot0, at, 0.1) * footShade(uJoFoot1, at, 0.1) * footShade(uJoUnder, at, 0.3);
@@ -287,7 +299,7 @@ void main() {
   float cold = (1.0 - smoothstep(0.0, 2.7, dot(rel,rel))) * uPresence.z * (1.0 - onScreen);
   c = mix(c, dot(c, vec3(0.21, 0.72, 0.07)) * vec3(0.39, 0.74, 1.0), cold * 0.85);
   c = radioLight(at, c);
-  c = glassAndWood(c,uv,in01,onScreen,at);
+  c = glassAndWood(c,roomUv,in01,onScreen);
   c = pool(c, at);
   // The cut through the building is outside, under the night: it is not what the eye opens up for when the lamp
   // goes, and it is held at the exposure it had.
@@ -434,6 +446,9 @@ uniform sampler2D uScene, uSoft, uBloom;
 uniform float uExposure, uEnc, uTime, uFade, uCool, uAspect;
 uniform vec2 uFocus, uGrain;
 uniform float uStress;
+// xy is the projected glass centre, z the wave radius in room metres,
+// w the width of one metre in picture heights. Zero bypasses the pass.
+uniform vec4 uTvWave;
 uniform vec4 uFin;       // the finish (scripts/proof/finish.py): mid power, toe from, toe to, corners (< 0: as before)
 uniform vec4 uFin2;      // the darks' cool pull with the lamp on, out; how much of their own hue they keep, on, out
 uniform vec2 uFin3;      // grain, how far out the lamp is
@@ -463,6 +478,28 @@ float hash(vec2 p) {
 }
 void main() {
   vec2 uv = tearUv(vUv);
+  if(uTvWave.w>0. && uTvWave.z<1.6){
+    vec2 scale=vec2(uAspect,1.)/uTvWave.w;
+    vec2 p=(uv-uTvWave.xy)*scale;
+    // A pressure change at the edges of the glass, fading into the room.
+    // The ghost stays sharp. Outside the set the props carry the motion.
+    vec2 q=max(abs(p)-vec2(.48,.21),vec2(0.));
+    float r=length(q);
+    vec2 normal=sign(p)*q/max(.04,r);
+    // Adapted from Gökay Aydoğan's GLSL Studies, liquids/lib/02_expanding_capillary_wave_packet.glsl
+    // (MIT, vendor/glsl-studies-LICENSE.txt). Sample the packet slope in
+    // room metres. Its group speed drives the hinges and loose objects.
+    float age=max(0.,uTvWave.z-.24);
+    float d=r-age;
+    if(abs(d)<.52){
+      float chirp=.52*age, inv=1./(1.+chirp*chirp);
+      float env=exp(-24.*d*d*inv)*sqrt(sqrt(inv));
+      float phase=13.*d-2.*age-.5*atan(chirp)+24.*d*d*chirp*inv;
+      float amp=env*smoothstep(0.,.20,age)*(1.-smoothstep(.28,1.3,age));
+      float slope=-48.*d*inv*cos(phase)-(13.+48.*d*chirp*inv)*sin(phase);
+      uv+=normal/scale*(.0011*amp*slope);
+    }
+  }
   vec4 scene = texture(uScene, uv);
   vec3 sharp = lin(scene.rgb);
   if (uTear.x > 1.5 && uTear.x < 2.5) sharp = vec3(lin(texture(uScene, uv + vec2(0.014 * uTear.y, 0.0)).rgb).r, sharp.g, lin(texture(uScene, uv - vec2(0.014 * uTear.y, 0.0)).rgb).b);
@@ -539,7 +576,7 @@ function program(vs, fs) {
 }
 
 let P = null;
-let movingProps, gallery, quad = null;
+let stage, movingProps, gallery, quad = null;
 let dustBuf = null;
 let floatTargets = false;
 const targets = {};
@@ -568,7 +605,8 @@ function setup() {
     post: program(VERT_TARGET, POST_FRAG),
     mix: program(VERT_TARGET, MIX_FRAG),
   };
-  gallery = galleryMesh(gl);
+  gallery = galleryMesh(gl,program);
+  stage = new Stage(gl,program);
   movingProps = new MovingProps(gl,program);
   quad = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, quad);
@@ -738,10 +776,12 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const house = new House(sound, telly);
 const radio = new Radio($('pad-radio'), sound, caption);
 sound.television = telly;
-// The TV pad (tvflash.js): her, for one frame, on his television. `tvFlashed`: what it does to Jo.
-const tvFlash = gl ? new TvFlash(gl, telly, { start: () => sound.play('tv_static', { gain: 0.32, into: sound.tvFilter, quietLog: true }), shown: (rec) => tvFlashed(rec) }) : null;
+// The TV pad (tvflash.js): her close-up on his television. `tvFlashed`: what it does to Jo.
+const tvFlash = gl ? new TvFlash(gl, telly, { start: () => sound.play('tv_static', { gain: 0.32, into: sound.tvFilter, quietLog: true }), pulse: rec => tvFlashed(rec) }) : null;
 // Jo's meter (meter.js): the whole game's resident card, over the pads. It reads Jo; it changes nothing.
 const meter = new JoMeter(addMonitor('jo', 'Jo', 'ui/jo.png'));
+const game = meter.progress = new Haunting();
+meter.render();
 const rateLabel = meter.el.querySelector('.rate strong');
 rateLabel.id = 'bpm';
 meter.el.append($('fear-hint'));
@@ -813,6 +853,7 @@ function joSees() {
 /** Start over: back to Prepare (through black). She keeps her spot. */
 function startOver() {
   if (S.again >= 0) return;
+  clearLines();
   // (her voice, said before: Jo does not hear it after the start over)
   clearTimeout(voiceTimer);
   cancelPendingScare();
@@ -823,7 +864,7 @@ function startOver() {
 }
 // ---- Prepare, Ready, the count, the run
 const PHASES = {
-  prepare: ['Prepare', 'Try every pad and put her where you want her. Nobody reacts yet.', 'Begin'],
+  prepare: ['Prepare', 'Try the lamp, TV and radio and put her where you want her. Nobody reacts yet.', 'Begin'],
   count: ['Starting', 'She starts hidden, where she is. You can still move her.', 'Cancel'],
   run: ['Started', 'Jo reacts now. Start over goes back to Prepare.', ''],
 };
@@ -844,7 +885,8 @@ function ready() {
     return;
   }
   if (S.phase !== 'prepare') return;
-  S.phase = 'count';
+  scare.release();
+  reset('count');
   S.countAt = S.time;
   S.countLeft = COUNT + 1;
   showPhase();
@@ -881,6 +923,7 @@ function countStep() {
   sound.tock(false);
 }
 function reset(to = 'prepare') {
+  clearLines();
   cancelPendingScare();
   // (Finish it, cut off or done: Jo comes back below (resetJo); her blood goes with it, she is clean again (Tim,
   // 2026-12-10: fresh blood only after the kill); the house's sound comes back)
@@ -899,6 +942,16 @@ function reset(to = 'prepare') {
   S.quietAt = S.killedAt = null;
   // (his blood on the floor goes with him: he is back; hers stays on her)
   S.pool = null;
+  game.reset();
+  tvFlash?.reset();
+  $('action-symbol').replaceChildren();
+  $('action-text').textContent='';
+  clearTimeout(voiceTimer);
+  clearTimeout(voiceLit);
+  clearTimeout(hearTimer);
+  $('pad-voice').classList.remove('is-on');
+  notice = null;
+  S.doorFocus=0;
   house.reset();
   effects.reset();
   if (scare.three) scare.three.constructor.lensHits = 0;
@@ -1095,38 +1148,26 @@ function fireScare() {
     else if (striking && hearTimer) hearScream();
     return;
   }
-  // Which of the two it was (scare.js `at`). At the glass it is for whoever is watching, and as her it stays until
-  // the pad is pressed again. In the room she screams where she stands, at what is before her: if that is Jo and
-  // he can see her, he takes fright as he does when she shows herself to him (jo.js `startle`), in a run.
-  const a = scare.at;
-  if (a.mode === 'room') {
-    const jo = a.facingJo && man?.ready && !man.gone && (S.phase ?? 'run') === 'run';
-    // (he starts at her scream, after the beds' drop-out: scare.js `at.hitIn`)
-    if (jo && !man.fright) setTimeout(() => scare.showing && !man.fright && !man.gone && man.startle({ x: live.at.x, z: live.at.z }), Math.max(0, (a.hitIn ?? 0) - 0.09) * 1000);
-    else if (!jo) caption(S.phase !== 'run' ? 'She screams where she stands. Nobody reacts yet: this is Prepare.' : 'She screams where she stands. Jo hears it.');
-  } else caption(`Her face, at the glass.${scare.held ? ' She stays until you press Scare again.' : ''}${S.phase === 'run' ? ' Jo hears her scream behind him.' : ''}`);
-  // A scream he does not see her face for is still loud, and in his living room: he hears it (jo.js `hear`), on
-  // its onset. (Seen, in the room and at him, it is the start above instead.)
-  if (!(a.mode === 'room' && a.facingJo) && man?.ready && !man.gone && !man.fright && S.phase === 'run') hearScream();
+  // The hit, not the wind-up or a second tap to release a held pose,
+  // counts as one scare. A hidden ghost stays hidden between strikes.
+  hearScream();
 }
 let hearTimer = 0;
-/** Jo hears the scream as it is heard: at the hit (scare3d.js `t0` + `hitIn`; struck early, sooner). */
 function hearScream() {
   clearTimeout(hearTimer);
-  const s3 = scare.three;
-  const left = s3?.running && s3.held === null ? Math.max(0, s3.t0 / 1000 + s3.hitIn - performance.now() / 1000) : 0;
-  const lens = scare.at?.mode === 'lens';
-  hearTimer = setTimeout(() => {
-    hearTimer = 0;
-    if (!man?.ready || man.gone || man.fright || S.phase !== 'run' || !live) return;
-    // (in the room, turned to him and before him, but his head was turned away, looking round after the last
-    // one: it is in his face all the same, and he starts, as scare3d.js `facing` would have had it)
-    const above = scare.three?.ceiling;
-    if (above) return man.hear({x: above.x, y: above.y - 1.45, z: above.z});
-    if (!lens && screamsAtHim()) return man.startle({ x: live.at.x, z: live.at.z });
-    // (from where she screams; at the glass, from out before the room, behind him)
-    man.hear(lens ? { x: live.at.x, y: 1.5, z: Math.max(live.at.z, 4.8) } : { x: live.at.x, y: 1.45, z: live.at.z });
-  }, left * 1000);
+  const clip=scare.three;
+  const left=clip?.running && clip.held===null ? Math.max(0,clip.t0+clip.hitIn*1000-performance.now()) : 0;
+  hearTimer=setTimeout(()=>{
+    hearTimer=0;
+    if(!man?.ready || man.dead || man.gone || S.phase!=='run' || S.again>=0 || game.fleeing) return;
+    game.scares=Math.min(2,game.scares+1);
+    const at=clip?.ceiling ?? live.at;
+    if(!man.fright) man.startle(at);
+    else {
+      man.remember('sight',[at.x,1.35,at.z]);
+      man.jolt={t:0,size:.8,side:-1,shudder:32};
+    }
+  },left);
 }
 /**
  * She is turned to his head (scare3d.js `TO_JO`), and (`body`) before his body: not his head, that may be looking
@@ -1208,10 +1249,15 @@ function speak() {
   caption(said.line ? `She whispers: ${said.line}` : 'She whispers.');
   clearTimeout(voiceTimer);
   if (S.phase !== 'run' || !p || !man?.ready || man.gone || man.fright) return;
+  game.listening = true;
   const from = { x: at.x, y: 1.45, z: glass ? Math.max(at.z, 4.8) : at.z };
   voiceTimer = setTimeout(() => {
     voiceTimer = 0;
-    if (S.phase === 'run' && man?.ready && !man.gone && !man.fright) man.hearVoice(from);
+    game.listening = false;
+    if (S.phase === 'run' && man?.ready && !man.gone && !man.fright && S.again < 0) {
+      man.hearVoice(from);
+      if (game.lines < 2) line(++game.lines === 1 ? 'jo_who' : 'jo_hell');
+    }
   }, (said.seconds + 0.25) * 1000);
 }
 // ---- Finish it (Tim, Dec 2026): she kills Jo. Implied: the sofa hides it. She lunges at him on the couch and
@@ -1263,15 +1309,17 @@ const qa = (x, y, z, a) => [x * Math.sin(a / 2), y * Math.sin(a / 2), z * Math.s
 const qm = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
 /** Can it be done now: his fear near the top, he in the room and alive, a run on, she in the room and no scare up. */
 function finishable() {
+  if (S.phase==='prepare') return !!man?.ready && !kill && !man.dead && !man.gone && !scare.showing;
   if (kill || !man?.ready || man.gone || man.dead || S.phase !== 'run' || S.again >= 0 || !live?.ready || FILM_GHOST) return false;
-  if (scare.showing || live.outside) return false;
+  if (!game.fleeing || scare.showing || live.outside) return false;
   return (S.fearHold ?? meter.distress) >= KILL.open;
 }
 /** The pad as it is now: locked (greyed, a lock) or open. Each frame; the page is touched only when it changes. */
 function finishPad() {
+  syncKeys();
   // (while she is at him the pad is lit, not locked)
   const open = finishable() || !!kill;
-  const ready = open && !kill;
+  const ready = open && !kill && S.phase==='run';
   if (ready !== finishReady) {
     finishReady = ready;
     $('deck').dataset.ready = String(ready);
@@ -1294,6 +1342,7 @@ function finishPad() {
   if (hint && $('finish-hint').textContent !== hint.key) $('finish-hint').textContent = hint.key;
   if (open === finishOpen) return;
   finishOpen = open;
+  if(!open)el.classList.remove('is-hit');
   el.classList.toggle('is-locked', !open);
   el.setAttribute('aria-disabled', String(!open));
   el.setAttribute('aria-label', open ? 'Finish It' : 'Finish It. ' + fearHint);
@@ -1325,6 +1374,7 @@ function finishIt() {
     explainFinish();
     return;
   }
+  clearLines();
   const rnd = Math.random;
   const [fx, fz] = KILL.feet;
   const to = { x: fx + KILL.her[0], z: fz + KILL.her[1], yaw: KILL.her[2] };
@@ -1576,43 +1626,176 @@ function poolNow() {
   const g = 1 - (1 - k) * (1 - k);
   return { x: p.x, z: p.z, r: 0.04 + (KILL.pool[3] - 0.04) * g, on: 1, k };
 }
-/**
- * The TV pad: her, for one frame, on his television (tvflash.js), as soon as the last one has had its gap. In a
- * run each one he is there for scares him a little (meter.js 'tv': less for each one in the ten seconds before),
- * and on some he catches it: a double take at the screen (jo.js `hear`, soft), likelier the more frightened he is.
- */
 function flashTv() {
   if (!tvFlash) return;
+  void scare.loadHer();
   tvFlash.press();
-  caption(S.phase !== 'run' ? 'His television loses its picture, and her face cuts in. Nobody reacts yet: this is Prepare.' : 'His television loses its picture, and her face cuts in.');
 }
-let tvTakeAt = -1e9;
+// Run once on the first frame with her face visible, never on a queued press.
 function tvFlashed(rec) {
-  rec.jo = 'none';
-  if (S.phase !== 'run' || !man?.ready || man.gone || man.dead) return;
-  const before = meter.distress;
+  const tv=live.meta.tv.at;
+  effects.tvHit(tv);
+  rec.jo='none';
+  if (!man?.ready || man.gone || man.dead || kill || game.fleeing) return;
+  const before=game.fear;
+  game.tv=Math.min(2,game.tv+1);
+  rec.bump=(game.fear-before)/100;
   meter.stim('tv');
-  const e = meter.events[meter.events.length - 1];
-  rec.bump = +(meter.distress - before).toFixed(4);
-  rec.rep = e?.kind === 'tv' ? +e.rep.toFixed(3) : null;
-  rec.distress = +meter.distress.toFixed(4);
-  rec.jo = 'felt';
-  // (a double take: not while he is already in a fright or still taking the last one in)
-  const p = Math.min(0.75, 0.3 + 0.5 * meter.distress);
-  rec.p = +p.toFixed(3);
-  if (man.fright || man.alarm || performance.now() - tvTakeAt < 2500 || Math.random() >= p) return;
-  tvTakeAt = performance.now();
-  rec.jo = 'take';
-  setTimeout(() => {
-    if (S.phase !== 'run' || !man?.ready || man.gone || man.fright) return;
-    const [x,y,z] = live.meta.tv.at;
-    if (man.hear({ x, y, z }, true)) caption('Jo looks twice at the screen.');
-  }, 140 + Math.random() * 160);
+  meter.render();
+  const [x,y,z]=tv;
+  if(!man.fright && !game.listening) man.hear({x,y,z},true);
+  man.jolt={t:0,size:rec.bump?1.65:1.04,side:rec.n%2?1:-1,shudder:38};
+  man.tvShock=man.elapsed;
+  rec.jo='take';
+  caption('Jo recoils from the television.');
+  if(S.phase==='run' && !game.listening && !game.fighting && rec.bump)
+    line(game.tv===1?'jo_tv':'jo_channel');
 }
-const ACTIONS = { 'pad-radio': () => radio.toggle(), 'pad-lamp': () => cutLamp(S.lampOn), 'pad-ghost': () => showGhost(!S.ghost), 'pad-scare': jumpScare, 'pad-voice': speak, 'pad-finish': finishIt, 'pad-tv': flashTv, 'pad-hud': toggleHud, 'pad-again': startOver, 'pad-sound': toggleSound };
+let notice = null;
+// Keep at most one waiting response. A quicker succession of events
+// replaces the waiting line, so he never narrates a backlog of old cues.
+let speaking = null;
+let pendingLine = null;
+function clearLines() {
+  pendingLine = null;
+  speaking?.audio?.stop();
+  speaking = null;
+  $('jo-line').hidden = true;
+}
+function line(key) {
+  if (S.phase !== 'run' || S.again >= 0 || game.fleeing || kill || man?.dead || man?.gone) return;
+  const urgent = key === 'jo_challenge' || key === 'jo_out' || key === 'jo_away';
+  if (urgent && speaking && !speaking.urgent) clearLines();
+  if (!urgent && (speaking?.urgent || pendingLine?.urgent)) return;
+  pendingLine = {key, urgent, at:S.time};
+  updateLines();
+}
+function updateLines() {
+  if (!speaking && !pendingLine) return;
+  if (game.fleeing || man?.dead || man?.gone || kill) return clearLines();
+  if (speaking) {
+    const finished = speaking.audio ? sound.ctx.currentTime >= speaking.audio.end : S.time >= speaking.end;
+    if (!finished) return;
+    speaking = null;
+  }
+  if (!pendingLine) return;
+  const {key, urgent, at} = pendingLine;
+  // Give an unusually slow voice pack a moment to arrive. Captions
+  // work independently if audio is unavailable.
+  if (sound.ctx && !sound.buffers[key+'_room'] && S.time-at < .45) return;
+  pendingLine = null;
+  if (!urgent && S.time-at > 2.45) return;
+  const audio = sound.foley?.resident(sound,man,key,1,0);
+  const duration = audio ? audio.end-sound.ctx.currentTime : sound.length[key+'_room'] || 2.3;
+  speaking = {audio, urgent, end:S.time+duration};
+  $('jo-line').textContent = replies[key];
+  $('jo-line').hidden = false;
+  S.lineUntil = S.time + Math.max(1.6,duration);
+}
+function throwBlocked() {
+  if (!man?.ready) return 'Waiting for Jo';
+  if (man.gone) return 'Jo is outside';
+  if (kill || man.dead || man.killed) return 'Jo is down';
+  return '';
+}
+function lockReason(key) {
+  if (key==='throw') {
+    const reason=throwBlocked();
+    if (reason) return reason;
+  }
+  if (key==='lamp' && S.lampBroken) return 'Lamp broken';
+  if (S.phase!=='prepare') {
+    if (basics.includes(key)) return '';
+    if (S.phase!=='run') return 'Begin first';
+    const reason=game.lock(key);
+    if(reason) return reason;
+  }
+  if(key==='books' && effects.books.every(b=>b.age!==null)) return 'Shelf empty';
+  if(key==='frame' && effects.frames.every(f=>f.age!==null)) return 'Wall empty';
+  if(key==='throw'){
+    if(effects.books.some(b=>b.flight)) return 'Book in flight';
+    if(effects.books.every(b=>b.spent)) return 'No books left';
+    if(!effects.books.some(b=>b.rest && b.landed && !b.spent)) return 'Drop a book and let it land first';
+  }
+  return '';
+}
+const powerKeys = [...basics,'books','frame','voice','tv','ghost','scare','throw'];
+function syncKeys() {
+  for (const key of powerKeys) {
+    const pad=$('pad-'+key);
+    const reason=lockReason(key);
+    if(pad.dataset.reason===reason) continue;
+    pad.dataset.reason=reason;
+    if(reason)pad.classList.remove('is-hit');
+    pad.classList.toggle('is-locked',!!reason);
+    pad.classList.toggle('spent',reason==='Shelf empty'||reason==='Wall empty'||reason==='No books left');
+
+    pad.setAttribute('aria-disabled',String(!!reason));
+    pad.setAttribute('aria-label',pad.querySelector('.pad-name').textContent+(reason?'. '+reason:''));
+  }
+}
+function landed(key, from) {
+  if(game.landed.has(key)) return;
+  game.landed.add(key);
+  man.hear(from,true);
+  caption(key==='books'?'A book hits the floor.':'The photograph hits the floor.');
+  line(game.landed.size===1 ? 'jo_cut' : 'jo_off');
+}
+effects.onHit=()=>{
+  if (throwBlocked()) return;
+  if(S.phase==='run') game.hits=Math.min(3,game.hits+1);
+  man.jolt={t:0,size:1.12,side:game.hits%2?1:-1,shudder:34};
+  sound.play('grunt',{gain:.7});
+  caption(S.phase==='run'?'A book hits Jo. '+game.hits+' of 3.':'A book hits Jo.');
+};
+const ACTIONS = {
+  'pad-books':()=>dropBook(effects.books),
+  'pad-frame':()=>{
+    const frame=effects.frames.find(f=>f.age===null);
+    if(frame) frame.age=0;
+  },
+  'pad-throw':()=>{
+    effects.debris.throwBook(throwBlocked);
+  },
+  'pad-radio': () => radio.toggle(), 'pad-lamp': () => cutLamp(S.lampOn), 'pad-ghost': () => showGhost(!S.ghost), 'pad-scare': jumpScare, 'pad-voice': speak, 'pad-finish': finishIt, 'pad-tv': flashTv, 'pad-hud': toggleHud, 'pad-again': startOver, 'pad-sound': toggleSound };
+const keyHelp={
+  lamp:()=>S.lampOn?'switch the lamp off':'switch the lamp on',
+  tv:()=>'shock jo through the tv',
+  radio:()=>radio.on?'turn the radio off':'turn the radio on',
+  books:()=>'drop one book from the shelf',
+  frame:()=>'knock one photo off the wall',
+  voice:()=>'whisper in jo’s ear',
+  ghost:()=>S.ghost?'hide the ghost':'reveal the ghost where you placed her',
+  scare:()=>'make her jump at jo',
+  throw:()=>effects.books.some(b=>b.rest&&!b.spent)?'throw one fallen book at jo':'drop a book and let it land first',
+  finish:() => finishable()?'stop jo from escaping':finishHint()?.fear?'wait until jo runs for the door':finishHint()?.key.replace(/\s+/g,' '),
+};
+function describeAction(key,pad,reason) {
+  const icon=pad.querySelector('.pad-glyph svg').cloneNode(true);
+  icon.removeAttribute('class');
+  $('action-symbol').replaceChildren(icon);
+  $('action-text').textContent=(reason || keyHelp[key]() || 'wait for jo').toLowerCase();
+}
 function press(id, byKey) {
   const pad = $(id);
   if (kill && pad.closest('#deck')) return;
+  if (S.again>=0 && pad.closest('#keys')) return;
+  const key=id.slice(4);
+  const why=powerKeys.includes(key)?lockReason(key):'';
+  if(keyHelp[key])describeAction(key,pad,why);
+  if(powerKeys.includes(key)) {
+    if (why) {
+      notice={text:why,until:S.time+1.6};
+      caption(why);
+
+      return;
+    }
+    notice=null;
+    if (S.phase==='run' && basics.includes(key) && !game.used.has(key)) {
+      game.used.add(key);
+      if (game.used.size===1) line('jo_night');
+    }
+  }
   if (byKey) {
     pad.classList.remove('is-hit');
     void pad.offsetWidth;
@@ -1625,6 +1808,7 @@ function press(id, byKey) {
     sound.play('press', { gain:.3, rate, hz:ivory ? 7900 : 4300 });
   }
   ACTIONS[id]();
+  syncKeys();
 }
 const padByKey = new Map();
 for (const id of Object.keys(ACTIONS)) {
@@ -1738,6 +1922,8 @@ function propAt(e) {
   };
   if (!S.lampBroken && hit(live.meta.lamp.at, 0.49, 0.39)) return 'pad-lamp';
   if (hit([DIAL[0], DIAL[1] + 0.08, DIAL[2]], 0.52, 0.33)) return 'pad-radio';
+  if (effects.frames.some(f=>f.age===null && hit([f.x/445.82-.2,(2.316-f.y/445.82)/.988,.1],f.width,f.height))) return 'pad-frame';
+  if (effects.books.some(b=>b.age===null && hit([b.x,b.y,b.z],.22,.3))) return 'pad-books';
   if (hit(live.meta.tv.at, live.meta.tv.w - .02, live.meta.tv.h - .02)) return 'pad-tv';
   return null;
 }
@@ -1797,6 +1983,9 @@ function follow(dt) {
     // left it, so that the same place on the screen is the same place for a tap.)
     if (radio.on && radio.age < 2.4 && !S.ghost) to = (live.onScreen(DIAL, v)[0] + (head ? live.onScreen(head, v)[0] : her)) / 2;
     if ((live.outside || live.ceiling) && pan.at !== null) to = pan.at;
+    const falling=effects.frames.find(f=>f.age!==null && !f.down);
+    if(falling)to=live.onScreen([falling.pose[0],1,1],v)[0];
+    if (game.fleeing && !kill) to=1-part/2;
   }
   to = Math.max(part / 2, Math.min(1 - part / 2, to));
   pan.at = pan.at === null || app.dataset.loading === 'true' ? to : pan.at + (to - pan.at) * (1 - Math.exp(-dt * 3.2));
@@ -1880,7 +2069,8 @@ const activities = {
 };
 function readPanel(dt) {
   const absent = man?.gone || man?.killed;
-  const target = 68 + 2 * Math.sin(S.time * 0.88) + meter.distress * 46
+  const surge=man?.tvShock==null?0:34*Math.exp(-(man.elapsed-man.tvShock)/1.1);
+  const target = 68 + surge + 2 * Math.sin(S.time * 0.88) + meter.distress * 46
     + (man?.fright ? 52 : man?.state === 'walk' ? 22 : meter.curiosity * 14);
   bpm += (target - bpm) * (1 - Math.exp(-dt * (target > bpm ? 2 : 0.55)));
   if (S.time >= panelAt && S.time < panelAt + 0.2 && !!absent === (meter.el.dataset.signal === 'lost')) return;
@@ -1894,7 +2084,9 @@ function readPanel(dt) {
     trace?.updatePlaybackRate?.(bpm / 60);
   }
   if (S.phase !== 'run') return;
-  const activity = man?.dead && !man.killed ? 'Struggling' : meter.activity === 'routine' && man?.state !== 'sit' ? 'Returning to the couch' : activities[meter.activity];
+  const activity = !man?.gone && !man?.dead && !game.fleeing ?
+    (notice && S.time<notice.until ? notice.text : game.next()) :
+    man?.dead && !man.killed ? 'Struggling' : meter.activity === 'routine' && man?.state !== 'sit' ? 'Returning to the couch' : activities[meter.activity];
   if ($('activity').textContent !== activity) $('activity').textContent = activity;
 
 }
@@ -1905,6 +2097,9 @@ const idlePhase = () => (S.time % SEQ.idle.length) / SEQ.idle.step;
 function step(dt) {
   S.time += dt;
   const t = S.time;
+  if (t>=S.lineUntil) $('jo-line').hidden=true;
+  const focus=game.fleeing && !kill && (man?.state==='door'||man?.walk?.then==='gone');
+  S.doorFocus=(S.doorFocus||0)+((focus?1:0)-(S.doorFocus||0))*(1-Math.exp(-dt*2.7));
   // The lamp: its filament dies over a few frames (and comes up almost at once).
   const since = t - S.lampAt;
   S.lampLevel = S.lampOn ? Math.min(1, 1 - Math.exp(-since / 0.035) * (1 - 0.0)) : Math.exp(-since / 0.07) * Math.max(0, 1 - since / 0.6);
@@ -1973,6 +2168,7 @@ function step(dt) {
     const at = live?.renderAt;
     const herFace = scare.at?.mode === 'room' && scare.shows > 0.6 && (live?.ceiling || screamsAtHim(false));
     if (!kill || man.dead) man.step(dt, { radio: radio.on && radio.age > 0.35, lampOn: S.lampOn, run: (S.phase ?? 'run') === 'run', her: live && (S.ghostOpacity > 0.6 || herFace) && !FILM_GHOST ? { shown: true, x: at.x, z: at.z } : null });
+    updateLines();
     S.jo = man.gone ? 'gone' : 'idle';
     meter.step(dt, man, { run: S.phase === 'run', lampOn: S.lampOn, showing: S.ghost, her: live && (S.ghostOpacity > 0.6 || (scare.at?.mode === 'room' && scare.shows > 0.6)) && !FILM_GHOST ? { x: at.x, z: at.z } : null, scare: scare.at });
   } else {
@@ -1982,6 +2178,12 @@ function step(dt) {
   if (lamp) lamp.step(dt);
   sound.foley?.step(man, S.phase==='run' && man?.ready && !man.gone && !man.dead && !kill && !sound.muted);
   effects.step(dt, man, live, scare, radio, meter.distress, reduced.matches && !params.has('motion'), sound.muted ? null : sound.foley);
+  if (S.phase==='run' && man?.ready && !man.gone && !kill) {
+    if(effects.frames.some(f=>f.down)) landed('frame',{x:1,y:.15,z:1.7});
+    if(effects.books.some(b=>b.landed)) landed('books',{x:3.7,y:.15,z:1.7});
+    if(!man.fright && S.ghost && S.ghostOpacity>.9 && !live.outside && g>.9)
+      man.startle(live.at);
+  }
   // Jo.
   if (S.jo === 'turning' && t - S.joAt > 0.3) {
     S.jo = 'react';
@@ -2079,15 +2281,16 @@ function view() {
   // are the upper floor above and the ground below, stay out of the picture.)
   // (the room scare's push-in toward her, scare3d.js atRoom: on top of it all, about where her head was on the frame)
   const push = S.scarePush ?? 1;
-  const zoom = (1.218 + (0.004 * handNoise(t * 0.05, 5) + 0.0012 * breath) * k + 0.06 * fear + S.nudge * 0.09) * push;
+  const zoom = (1.181 + (0.004 * handNoise(t * 0.05, 5) + 0.0012 * breath) * k + 0.06 * fear + S.nudge * 0.09) * push + (S.doorFocus||0)*.62*k;
   const pivot = (manifest.joDepth - manifest.depth.near) / (manifest.depth.far - manifest.depth.near);
   // (the push-in eases the frame's middle about 30 % of the way toward Jo on the sofa)
-  const pan = [-0.029 + 0.0015 * handNoise(t * 0.05, 6) * k + 0.3 * fear * (JO_FRAME[0] - 0.5) * (1 - 1 / zoom), -0.005 + 0.0008 * handNoise(t * 0.043, 9) * k + 0.3 * fear * (JO_FRAME[1] - 0.5) * (1 - 1 / zoom)];
+  const pan = [.028 + 0.0015 * handNoise(t * 0.05, 6) * k + 0.3 * fear * (JO_FRAME[0] - 0.5) * (1 - 1 / zoom), -0.005 + 0.0008 * handNoise(t * 0.043, 9) * k + 0.3 * fear * (JO_FRAME[1] - 0.5) * (1 - 1 / zoom)];
+  pan[0] += .26*(S.doorFocus||0)*k;
   if (push > 1 && S.scarePushAt) for (const i of [0, 1]) pan[i] += 1.15 * (S.scarePushAt[i] - 0.5) * (1 - 1 / push);
   // There is no hall in this demo. Keep even a scare at the right edge
   // inside the living-room plate, with a little room for camera parallax.
   const half = 0.5 / zoom;
-  pan[0] = Math.max(0.055 + half - 0.5, Math.min(0.888 - half - 0.5, pan[0]));
+  pan[0] = Math.max(0.055 + half - 0.5, Math.min(0.978 - half - 0.5, pan[0]));
   pan[1] = Math.max(0.068 + half - 0.5, Math.min(0.917 - half - 0.5, pan[1]));
   return { shear: [(ax * range) / FW, (ay * range) / FH], pan, zoom, pivot, range };
 }
@@ -2116,7 +2319,7 @@ function draw() {
   // The television's light: the room has it once, as a white light on a plain screen; what is on (S.tvLight) gives
   // it its colour and strength, and it shimmers a little as a picture does.
   // (the TV pad: if a flash of her is due, this frame is it, and the set throws its light: tvflash.js)
-  const flashRec = tvFlash?.begin();
+  const flashRec = scare.three?.ready || scare.three?.failed ? tvFlash?.begin() : null;
   S.tvLight = telly.light();
   const tvL = S.tvLight.map((c) => c * shimmer * S.tvDim);
   const tvLevel = 0.2126 * tvL[0] + 0.7152 * tvL[1] + 0.0722 * tvL[2];
@@ -2238,7 +2441,7 @@ function draw() {
   gl.uniform4f(pr.u.uPool, pl.x, pl.z, pl.r, pl.on);
   gl.uniform3f(pr.u.uPoolTo, 1, 0, KILL.pool[2] / KILL.pool[3]);
   drawQuad();
-  drawGallery(gl,pr.u,gallery);
+  drawGallery(gl,pr.u,gallery,effects.frames);
   // 1b. the lamp kicked over: that part of the room again, from the pictures of it with the lamp gone and with the
   // lamp lying where it fell (the same light, the same shadows; a soft edge)
   if (lamp?.ready) {
@@ -2327,7 +2530,9 @@ function draw() {
     // (The lamp, while it is in the air, is drawn with them: each hides the other point by point.)
     live.draw(v, scene, herLight, showHer, 0.1 * (1 - S.lampLevel), enc, joNow, (vp, layer) => {
       if(flying) lamp.draw(vp, layer, v, scene, herLight, enc);
-      movingProps.draw(vp,tex.props,lampTint,tvL,effects,enc);
+      drawLooseFrames(gl,gallery,effects.frames,vp,live,v,enc,tex,lampTint,tvL,kRoom);
+      movingProps.draw(vp,tex.props,lampTint,tvL,effects,enc,live,v);
+      stage.draw(vp,lampTint,tvL,man,enc,live,v);
     });
     if (joNow) {
       const c = live.jo.centre;
@@ -2390,6 +2595,12 @@ function draw() {
   gl.uniform1f(pr.u.uAspect, canvas.width / canvas.height);
   // (Focus is on the couch and the set: the middle of the room, a little left.)
   gl.uniform1f(pr.u.uStress, effects.stress);
+  const wave=effects.wave;
+  if(wave && !effects.still){
+    const [x,y]=live.onScreen(live.meta.tv.at,v);
+    const [right]=live.onScreen([wave.x+1,wave.y,wave.z],v);
+    gl.uniform4f(pr.u.uTvWave,x,1-y,wave.age*wave.speed,(right-x)*canvas.width/canvas.height);
+  }else gl.uniform4f(pr.u.uTvWave,0,0,0,0);
   gl.uniform2f(pr.u.uFocus, 0.44, 0.52);
   gl.uniform2f(pr.u.uGrain, Math.floor(S.time * 24) * 17.0, Math.floor(S.time * 24) * 29.0);
   gl.uniform4f(pr.u.uFin, FINISH.mid, FINISH.toe[0], FINISH.toe[1], FINISH.vig);
@@ -2466,7 +2677,12 @@ async function main() {
   jobs.push(loaded);
   // Jo, live, and the lamp he can kick over.
   man = new Man(gl, live, {
-    sound: (name, gain, delay = 0, foot) => sound.foley?.resident(sound, man, name, gain, delay, foot),
+    game, line,
+    pulse: (x)=>{if(!sound.muted)sound.foley?.burst('wood',Math.min(.86,(x-2.4)*.36),1160,.27,.078);},
+    sound: (name, gain, delay = 0, foot) => {
+      if (game.fleeing && (speaking || pendingLine)) clearLines();
+      return sound.foley?.resident(sound, man, name, gain, delay, foot);
+    },
     caption,
     // (her voice: he mutes the television, and how frightened he is, as the meter has it)
     tv: (on) => sound.hushTv(on),
@@ -2626,6 +2842,8 @@ window.__proof = {
   press: (id) => press(id, true),
   /** Jo's meter (meter.js): his three numbers, what he is doing, and what the card shows. */
   meter: () => meter.read(),
+  progress: () => ({...game,used:[...game.used],landed:[...game.landed],fear:game.fear,
+    books:effects.books.map(b=>[b.x,b.y,b.z,b.rest,!!b.spent,b.age,b.body?.sleepState,b.landed,b.w,...b.q]),frames:effects.frames.map(f=>[f.age,f.down,...f.pose,f.body?.sleepState,...f.q])}),
   /** Holds Jo's fear level for the camera's push-in (0..1; null lets it go back to the meter's): for the checks. */
   fear: (level) => (S.fearHold = level),
   /** The house (house.js): holds its dread at `x` (null lets it go), fires an event now (`fire`), or reads it. */

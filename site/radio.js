@@ -1,7 +1,8 @@
-// The brown valve set on the middle shelf. Its light, hit target and Jo's
-// reach all use the same coordinates, in metres in the room.
-export const DIAL = [3.595, 1.06, 0.375];
-export const KNOB = [3.425, 1.06, 0.4];
+// The glass spans pixels [1647,1745) × [576,594) in the 2560 × 1440
+// room plate. Its depth is the recessed face, not the shelf's front lip.
+// The light, hit target and Jo's reach all use metres in the room.
+export const DIAL = [3.6042, 1.027, 0.1767];
+export const KNOB = [3.436, 1.028, 0.1838];
 const duration = 11;
 
 export const RADIO_GLSL = `
@@ -12,12 +13,16 @@ vec3 radioLight(vec3 p, vec3 c) {
   if (uDial.w <= 0.0 || abs(d.x) > 0.68 || abs(d.y) > 0.53 || abs(d.z) > 0.4) return c;
   // Warm light reflected in the polished wood, then the backlit glass itself.
   float spill = exp(-8.0 * length(d * vec3(0.78, 1.15, 1.7)));
-  vec2 edge = smoothstep(vec2(0.098, 0.012), vec2(0.113, 0.022), abs(d.xy));
-  float glass = (1.0-edge.x) * (1.0-edge.y);
-  float tick = step(0.75, fract(d.x * 65.0)) * step(0.003, d.y);
-  float line = 1.0 - smoothstep(0.002, 0.007, abs(d.x - uNeedle));
+  // Follow the slight yaw of the set. Keep a dark rim and exclude
+  // neighbouring shelf surfaces that share the same world height.
+  vec2 face = vec2(d.x, d.y - .15838*d.z);
+  vec2 edge = smoothstep(vec2(.101,.013),vec2(.109,.019),abs(face));
+  float glass = (1.-edge.x)*(1.-edge.y)*(1.-smoothstep(.009,.02,abs(d.z)));
+  float mark = abs(fract(face.x * 65.0 + .5)-.5);
+  float tick = (1.-smoothstep(.025,.20,mark))*smoothstep(-.002,.003,face.y);
+  float line = 1.0 - smoothstep(0.002, 0.007, abs(face.x - uNeedle));
   vec3 glow = vec3(1.0, 0.34, 0.05) * spill * (0.045 + 2.5 * c);
-  glow += vec3(1.5, 0.68, 0.12) * glass * (1.0 - 0.6*tick) * (1.0 - 0.96*line);
+  glow += vec3(1.1, 0.44, 0.069) * glass * (1.0 - 0.75*tick) * (1.0 - 0.98*line);
   return c + uDial.w * glow;
 }`;
 

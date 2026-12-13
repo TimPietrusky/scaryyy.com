@@ -158,7 +158,7 @@ export class JoMeter {
     const before = this.distress;
     // The more on edge he already is, the harder the next thing lands.
     const amp = 1 + TUNE.edgeAmp * Math.min(1, before / TUNE.shaken);
-    this.distress = clamp01(this.distress + imp.d * rep * amp);
+    if (!this.progress) this.distress = clamp01(this.distress + imp.d * rep * amp);
     this.suspicion = clamp01(this.suspicion + imp.s * rep);
     this.curiosity = clamp01(this.curiosity + imp.c);
     if (kind in this.saw) this.saw[kind] += 1;
@@ -197,11 +197,14 @@ export class JoMeter {
     const then = st === 'walk' ? man.walk?.then : st === 'settle' ? man.next?.state : null;
     if (st === 'door') return 'door';
     if (man.fright) return then === 'gone' || then === 'door' ? 'leave' : 'startled';
+    if (then === 'watch' || then === 'pickup') return 'notice';
     if (st === 'radio' || then === 'radio' || man.alarm?.way === 'radio') return 'radio';
     switch (st) {
       case 'wonder':
       case 'ponder':
       case 'heard':
+      case 'watch':
+      case 'pickup':
       case 'listen':
         return 'notice';
       case 'rise':
@@ -230,6 +233,7 @@ export class JoMeter {
    * tells it ({ mode: 'room' | 'lens', time, facingJo }), or nothing.
    */
   step(dt, man, world) {
+    if (this.progress) this.distress = this.progress.fear / 100;
     const lampOn = !!world.lampOn;
     const showing = !!world.showing;
     // (a showing is counted whenever it begins, so that one begun before the run is not taken for a new one in it)
@@ -306,7 +310,7 @@ export class JoMeter {
     if (this.activity !== 'out') {
       let rate = man.fright || this.seesGhost ? 0 : TUNE.decay.distress;
       if (!lampOn) rate *= 0.5;
-      this.distress = Math.max(0, this.distress - rate * dt);
+      if (!this.progress) this.distress = Math.max(0, this.distress - rate * dt);
       if (this.activity !== 'investigate' && this.activity !== 'inspect') this.curiosity = Math.max(0, this.curiosity - TUNE.decay.curiosity * dt);
       this.suspicion = Math.max(0, this.suspicion - TUNE.decay.suspicion * dt);
       if (this.wantsOut && !man.fright && this.distress < TUNE.calm) {
@@ -324,6 +328,7 @@ export class JoMeter {
     const a = this.activity;
     if (a === 'out') return { mood: 'gone', word: 'gone', level: 0 };
     if (a === 'dead') return { mood: 'dead', word: 'dead', level: 0 };
+    if (this.progress) return this.progress.mood();
     const level = Math.round(Math.min(1, Math.max(this.distress, this.suspicion * 0.7, this.curiosity * 0.45)) * 20) / 20;
     if (this.distress >= TUNE.panic) return { mood: 'scared', word: 'terrified', level: Math.max(0.9, level) };
     if (this.distress >= JoMeter.scaredAt) return { mood: 'scared', word: 'scared', level: Math.max(0.7, level) };
@@ -342,8 +347,9 @@ export class JoMeter {
       this.shown[key] = value;
       write(value);
     };
-    put('mood', `${m.mood}|${m.word}`, () => {
-      this.moodLabel.textContent = m.word;
+    const score = this.progress && !['gone','dead'].includes(m.mood) ? ' '+this.progress.fear+'%' : '';
+    put('mood', `${m.mood}|${m.word}|${score}`, () => {
+      this.moodLabel.textContent = m.word + score;
       this.el.dataset.mood = m.mood;
     });
     put('about', `${m.word}|${this.activity}`, () => this.el.setAttribute('aria-label',

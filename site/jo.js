@@ -1,3 +1,5 @@
+import {latch,brace,DOOR_SHIFT} from './stage.js';
+import {skinHands,curlHands,PALM,RIM} from './grip.js';
 // Jo, live. He is the game's own figure on the game's own skeleton (scripts/proof/11-live-jo.py), drawn and lit
 // as she is (live.js draws him: this file gives it his bones). What he does is here: he sits with his programme;
 // when the lamp goes out he wonders, and if it stays out he gets up, walks over and switches it on, walks back and
@@ -11,6 +13,8 @@
 // (head first, chest a few frames after, a little past and back), a foot that is down stays where it is (two-bone
 // IK), and an arm reaches for the lamp's switch.
 import { DIAL, KNOB } from './radio.js';
+// Stop on the last walkable row in front of the recessed radio.
+const RADIO_STOP = [3.26,.67];
 import { twoBone } from './live.js';
 
 // ------------------------------------------------------------------ small mathematics
@@ -111,6 +115,11 @@ const WAIT = [4.0, 4.0, 2.0, 0.9];
 const HASTE = [0.82, 0.82, 0.98, 1.2];
 /** The cut at which he has had enough. */
 const ENOUGH = 3;
+// Right armrest in room coordinates. The renderer uses the same point
+// until the prop is in Jo's hand.
+const ARMREST = [2.95,.815,2.84];
+const REST_ANGLE = Math.PI-.54;
+const propOffset = (a,[x,y,z]) => [x*Math.cos(a)-z*Math.sin(a),y,x*Math.sin(a)+z*Math.cos(a)];
 
 // Name, seconds moving and seconds settling back into the programme.
 const FIDGETS = [
@@ -146,6 +155,7 @@ export class Man {
     const D = unpack(JO_DATA, JO.arrays);
     this.meta = JO;
     this.D = D;
+    if (JO.rebuilt?.mesh && JO.parts.includes('jo_body')) this.fingers=skinHands(JO,D);
     // (a Jo with `maps` is one piece in one picture of its own, and no picture of its folds: Meshy's)
     const own = JO.maps ?? null;
     await Promise.all(own ? [live.picture('jo_own_colour', own.colour, true)] : [live.picture('jo_colour', 'jo_colour.webp', true), live.picture('jo_normal', 'jo_normal.webp', true), live.picture('jo_face', 'jo_face.webp', true), JO.hairMap ? live.picture('jo_hair', 'jo_hair.webp', true) : null]);
@@ -262,7 +272,12 @@ export class Man {
     this.anger = 0;             // how many times the lamp has gone out on him
     this.lampWas = true;
     this.radioHeard = false;
-    this.doorOpen = 0;
+    this.doorOpen = this.pull = this.grip = 0;
+    this.defiance = null;
+    this.hasProp = false;
+    this.pendingReveal = null;
+    this.paces = 0;
+    this.watchBeat = 0;
     this.broken = false;        // the lamp, kicked over
     this.gone = false;
     // (Finish it, main.js: `fell`. Start over brings him back.)
@@ -273,6 +288,7 @@ export class Man {
     this.kicking = 0;
     this.kickT = 0;
     this.wait = 0;
+    this.tvShock=null;
     this.from = null;           // the pose a change of what he does started from, and how far the change has got
     this.blend = 1;
     this.blendFor = 0.3;
@@ -288,12 +304,15 @@ export class Man {
     this.ground = 0;
     this.neckYaw = null;
     this.reachSide = null;
+    this.grip = this.pull = 0;
     this.lastReach = 0;
     this.releaseArm = null;
     this.reach = 0;
     this.reachTo = null;
     this.fright = null;
     this.alarm = null;
+    this.alert = false;
+    this.watch = null;
     this.jolt = null;
     // (her voice: the ladder starts again and the television he muted comes back; `voiceN` is never reset, as `heardN`)
     if (this.tvHushed) this.hooks.tv?.(false);
@@ -307,7 +326,7 @@ export class Man {
     this.elapsed = 0;
     this.respiration = { phase:0, stress:0 };
     this.memory = {};
-    this.idle = { action:null, age:0, next:2.6, index:0, check:null, side:-1,
+    this.idle = { action:null, age:0, next:6+Math.random()*9, index:0, check:null, side:-1,
       focus:0, watching:0 };
     this.sounded = {};
     for (const leg of this.legs) Object.assign(leg, { lock: null, w: 0, step: null, down: true, pivot: null });
@@ -330,8 +349,10 @@ export class Man {
       this.releaseArm = { side:this.reachSide, to:this.reachTo, weight:this.lastReach, age:0 };
     }
     this.reachSide = null;
+    this.grip = this.pull = 0;
     this.lastReach = 0;
     this.state = state;
+    this.watch = state === 'watch' ? { next:0, target:null } : null;
     if (state === 'settle') {
       // The switch or dial is behind him as soon as he pivots. Release that
       // target now, before the angle wraps to the other side of his neck.
@@ -358,6 +379,25 @@ export class Man {
   }
   get head() {
     return this.wp[this.B.head];
+  }
+  get propRest() {
+    return ARMREST;
+  }
+  get propAngle() {
+    // Let the wrist rest diagonally across his body as he cradles the
+    // ring. He turns the palm outward as he squares up to her.
+    if(!this.hasProp || this.state==='pickup') return REST_ANGLE;
+    const turn=Math.PI/2-this.root.yaw;
+    const start=this.defiance?.enter;
+    if(start && this.state==='defy' && this.t<.29) return start.angle+angleTo(start.angle,turn)*smooth(this.t,0,.29);
+    return this.defiance ? turn : turn-.54;
+  }
+  get propOrigin() {
+    // Sample the final skinning matrix, including breathing and recoil.
+    // The ring, its light, and the first frame after release all use it.
+    const a=this.drawn.boneData, b=this.B.hand_r*16;
+    const palm=PALM.map((_,i)=>a[b+i]*PALM[0]+a[b+i+4]*PALM[1]+a[b+i+8]*PALM[2]+a[b+i+12]);
+    return sub(palm,propOffset(this.propAngle,RIM));
   }
   /**
    * Finish it (main.js): she has him. He goes down on his back on the floor, over `over` seconds, his feet at
@@ -418,7 +458,7 @@ export class Man {
     return this.state === 'sit' || this.state === 'wonder' || this.state === 'recoil' || this.state === 'heard';
   }
   get standing() {
-    return ['stand', 'ponder', 'reach', 'fume', 'halt', 'listen', 'radio', 'door'].includes(this.state);
+    return ['stand', 'watch', 'pickup', 'ponder', 'reach', 'fume', 'halt', 'listen', 'radio', 'door'].includes(this.state);
   }
 
   /** A way across the floor, as points to walk to; the last is the place itself. */
@@ -545,6 +585,7 @@ export class Man {
     return this.kickAt;
   }
   toCouch() {
+    if (this.alert) return this.go('watch');
     const u = this.up;
     if (Math.hypot(u.x-this.root.x, u.z-this.root.z) < .1) {
       this.next = {state:'sitdown',face:u.yaw};
@@ -608,7 +649,73 @@ export class Man {
     this.look.over = 1;
     this.look.body = 0.22;
 
+    // The TV shock marks him as shaken even on the earliest legal hit.
+    // Two whispers can reach the same point without using the TV. Only
+    // the live game has this persistent fear, never the practice room.
+    const game = this.hooks.game;
+    this.alert = !!(run && game && !this.fright && !game.fleeing && (game.tv || game.fear >= 65 || this.pendingReveal));
+    if (this.alert) {
+      // Interrupt the return wherever he is. Reverse the lowering clip
+      // at its current frame rather than snapping him back to the seat.
+      if (this.state === 'sitdown') {
+        const c = this.clips.rise;
+        const reverse = (c.frames-1)/c.fps - this.clipT;
+        this.sitFrom = null;
+        this.root = {...this.seat};
+        this.go('rise', .17);
+        this.clipT = Math.max(0,reverse);
+      } else if (this.state === 'settle' && this.next?.state === 'sitdown') {
+        this.next.state = 'watch';
+      } else if (this.state === 'walk' && this.walk?.then === 'sitdown') {
+        this.walk.stopping = true;
+        this.walk.then = 'watch';
+      } else if (this.state === 'sit' || (this.state === 'wonder' && this.t >= .4) ||
+                 (this.state === 'heard' && this.alarm?.way !== 'radio' && this.t >= .5)) {
+        this.go('rise', .24);
+        say('couch', .4, .1);
+      }
+    }
+
     switch (this.state) {
+      case 'watch': {
+        if (!this.alert) this.back();
+        else if ((this.pendingReveal || game.lines>=2) && !this.hasProp) {
+          if (this.paces) this.fetchProp();
+          else this.keepWatch(dt);
+        }
+        else if (!lampOn && !this.broken) this.go('ponder', .22);
+        else if (world.radio && !this.radioHeard) {
+          this.radioHeard = true;
+          this.hooks.heardRadio?.();
+          this.remember('radio', DIAL);
+          this.look.to = DIAL;
+          const direction = Math.atan2(RADIO_STOP[0]-this.root.x, RADIO_STOP[1]-this.root.z);
+          this.turnThen(()=>this.walkTo(...RADIO_STOP,'radio',Math.PI),direction);
+        } else this.keepWatch(dt);
+        break;
+      }
+      case 'pickup': {
+        const t = this.t;
+        this.look.to = t<.94 ? ARMREST : this.pendingReveal?.at ?? this.memory.voice?.at ?? DIAL;
+        this.look.much = .78;
+        this.reachSide = 'r';
+        this.reachTo = ARMREST;
+        this.reach = smooth(t,.08,.72)*(1-smooth(t,.87,1.52));
+        this.grip = smooth(t,.65,.82);
+        if (t>=.79 && !this.hasProp) {
+          this.hasProp = true;
+          this.hooks.line?.('jo_challenge');
+        }
+        // Let the challenge and its short room echo finish even if
+        // she appeared before he reached the armrest.
+        if (t>3.22) {
+          const reveal = this.pendingReveal;
+          this.pendingReveal = null;
+          this.go('watch');
+          if (reveal) this.startle(reveal);
+        }
+        break;
+      }
       case 'sit': {
         this.look.to = null;
         if (run && !lampOn && !this.broken && !this.fright) {
@@ -656,7 +763,8 @@ export class Man {
         const c = this.clips.rise;
         const rate = this.fright ? 1.5 : this.alarm ? 1.25 : 1 + 0.18 * Math.max(0, this.anger - 1);
         this.clipT += dt * rate;
-        this.look.to = this.fright ? this.fright.at : this.alarm ? this.alarm.at : this.clipT > 0.5 ? lookLamp : null;
+        this.look.to = this.fright ? this.fright.at : this.alarm ? this.alarm.at :
+          this.alert && lampOn ? this.idle.check?.at ?? this.live.meta.tv.at : this.clipT > 0.5 ? lookLamp : null;
         if (this.alarm && !this.fright) {
           this.look.much = 1;
           this.look.over = 1.6;
@@ -666,9 +774,12 @@ export class Man {
           const u = this.up;
           this.rebase(u.x, u.z, u.yaw);
           if (this.fright) this.flee();
-          else if (this.alarm?.way === 'radio') {
+          else if (this.pendingReveal) {
             this.alarm = null;
-            if (world.radio) this.walkTo(3.24, 0.76, 'radio', Math.PI);
+            this.go('watch');
+          } else if (this.alarm?.way === 'radio') {
+            this.alarm = null;
+            if (world.radio) this.walkTo(...RADIO_STOP, 'radio', Math.PI);
             else this.back();
           } else if (this.alarm) {
             // (up to see where the scream came from)
@@ -676,6 +787,9 @@ export class Man {
             this.alarm.i = 0;
             this.alarm.t = 0;
             this.go('listen', 0.25);
+          } else if (this.alert && (lampOn || this.broken)) {
+            this.restored = false;
+            this.go('watch');
           } else if (lampOn && this.restored) {
             this.restored = false;
             this.go('halt', 0.3);
@@ -689,7 +803,9 @@ export class Man {
           this.go('halt', 0.2);
           break;
         }
-        this.look.to = this.walk.then === 'radio' ? DIAL : this.walk.then === 'reach' || this.walk.then === 'kick' ? lookLamp : null;
+        this.look.to = this.walk.then === 'pickup' ? ARMREST : this.walk.then === 'radio' ? DIAL :
+          this.walk.then === 'reach' || this.walk.then === 'kick' ? lookLamp :
+          this.walk.then === 'watch' ? this.memory.voice?.at ?? DIAL : null;
         this.look.much = 0.5;
         const to = this.walk.then;
         if (!this.fright && run) {
@@ -742,6 +858,10 @@ export class Man {
         }
         break;
       }
+      case 'defy': {
+        this.standOff(dt);
+        break;
+      }
       case 'door': {
         const d = this.live.meta.door;
         const t = this.t;
@@ -750,8 +870,12 @@ export class Man {
         const pull = (at) => smooth(t, at - 0.12, at) * (1 - smooth(t, at, at + 0.24));
         const effort = pull(0.68) + pull(1.38) + pull(4.12);
         const glance = smooth(t, 1.72, 2.12) * (1 - smooth(t, 2.92, 3.32));
-        this.reachTo = [d.ax - 0.09 - 0.085 * effort, 1.03 - 0.085 * effort, z + 0.12];
-        this.reach = smooth(t, 0, 0.46) * (1 - 0.78 * glance) * (1 - smooth(t, 4.2, 4.65));
+        this.pull=effort;
+        this.doorOpen = smooth(t, 4.12, 4.67);
+        this.grip = smooth(t,.28,.5)*(1-.24*glance)*(1-smooth(t,4.13,4.38));
+        this.reachSide='r';
+        this.reachTo = latch(Math.min(.08,this.doorOpen),effort);
+        this.reach = smooth(t, 0, 0.46) * (1 - 0.08 * glance) * (1 - smooth(t, 4.2, 4.65));
         this.look.to = glance > 0.35 ? (this.memory.sight?.at ?? this.fright.at) : this.reachTo;
         this.look.much = 1;
         this.look.body = 0.45;
@@ -760,10 +884,9 @@ export class Man {
           this.hooks.stuck?.();
           this.hooks.caption?.('The door is stuck. Jo pulls at the handle.');
         });
-        this.doorOpen = smooth(t, 4.12, 4.67);
         if (t >= 4.12) once('open', () => say('door_creak_short', 0.64));
         if (this.doorOpen >= 1) {
-          this.walk = { way: [[d.ax + 0.15, z]], speed: 0, dist: 0, then: 'gone', face: null, stopping: false, haste: 1.35 };
+          this.walk = { way: [[d.ax + 0.28 + DOOR_SHIFT, 1.51]], speed: 0, dist: 0, then: 'gone', face: null, stopping: false, haste: 1.35 };
           this.go('walk', 0.22);
         }
         break;
@@ -868,6 +991,10 @@ export class Man {
             A.t = 0;
             this.go('rise', 0.2);
             say('couch', 0.4, 0.1);
+          } else if (this.alert) {
+            this.alarm = null;
+            this.go('rise', .22);
+            say('couch', .4, .1);
           } else {
             this.calmLine(A);
             this.alarm = null;
@@ -886,9 +1013,10 @@ export class Man {
           const off = angleTo(this.root.yaw, A.face);
           if (Math.abs(off) > 0.02) this.root.yaw += clamp(off, -dt * 3.2, dt * 3.2);
         }
-        if (this.alarmLook(dt)) {
+        if (this.pendingReveal || (this.alert && this.t>.98) || this.alarmLook(dt)) {
           this.alarm = null;
-          if (!lampOn && !this.broken && run) this.go('ponder', 0.25);
+          if (this.pendingReveal) this.go('watch');
+          else if (!lampOn && !this.broken && run) this.go('ponder', 0.25);
           else {
             this.calmLine(A);
             this.back();
@@ -917,8 +1045,10 @@ export class Man {
         if (this.clipT < 0.45) this.root.yaw += clamp(angleTo(this.root.yaw, want), -dt * 3, dt * 3);
         if (this.clipT >= Math.min((c.frames - 1) / c.fps, 1.25)) {
           const e = this.clipEnd('scared');
+          const enter=this.hasProp && {origin:this.propOrigin,angle:this.propAngle};
           this.rebase(e.x, e.z, e.yaw);
           this.flee();
+          if (enter && this.defiance) this.defiance.enter=enter;
         }
         break;
       }
@@ -926,13 +1056,20 @@ export class Man {
         break;
     }
     if (this.gone) return;
+    if (this.hasProp && this.defiance?.wind==null) this.grip=1;
     this.life(dt);
     this.pose(dt);
   }
 
   /** She is there, where he can see her. */
   startle(her) {
-    if (this.dead) return;
+    if (this.dead || this.fright) return;
+    // Keep an early reveal through the return to the couch, including a
+    // one-frame scare. Successive sightings do not restart the pickup.
+    if (this.hooks.game && (!this.hasProp || this.state==='pickup')) {
+      this.pendingReveal ??= {x:her.x, z:her.z, at:[her.x,1.45,her.z]};
+      return;
+    }
     if (this.state === 'kick') {
       // The kick travels almost a metre away from its starting mark.
       const hips = this.wp[this.pelvis];
@@ -945,10 +1082,9 @@ export class Man {
     const shrunk = this.state === 'heard' && this.alarm?.way === 'shrink' ? this.clipT : 0;
     this.alarm = null;
     this.hooks.caption?.('Jo has seen her.');
-    // His voice (the cues are sound.js's): seated or half up, the gasp, the scream, and panic all the way out;
-    // on his feet already, the gasp, one sharp shout, and the panic.
-    // (having heard her voice twice or more, "...no. No no no" comes between the scream and the panic)
-    this.voice = this.hooks.sound?.(['sit', 'wonder', 'rise', 'sitdown'].includes(this.state) ? ((this.voiceStep ?? 0) >= 2 ? 'jo_fright_no' : 'jo_fright') : 'jo_shock', 1, 0.04);
+    this.voice?.stop?.();
+    this.voice=this.hooks.sound?.('grunt',.65);
+    this.hooks.line?.('jo_out');
     this.hooks.flinch?.();
     if (this.state === 'sit' || this.state === 'wonder' || this.state === 'heard') {
       this.go('recoil', 0.12);
@@ -984,7 +1120,7 @@ export class Man {
    * looks ('listen'). Counted in `tvN`, not `heardN` (the meter's bump for it is main.js's).
    */
   hear(from, soft = false) {
-    if (!this.ready || this.gone || this.fright || this.dead) return false;
+    if (!this.ready || this.gone || this.fright || this.dead || this.state==='pickup' || this.pendingReveal) return false;
     const at = [from.x, from.y ?? 1.35, from.z];
     const rnd = (a, b) => a + Math.random() * (b - a);
     if (soft) this.tvN = (this.tvN ?? 0) + 1;
@@ -1055,9 +1191,9 @@ export class Man {
    * new step. `from`: { x, z, y }, where she is. Gives back the step he took (1, 2, ...), or 0.
    */
   hearVoice(from) {
-    if (!this.ready || this.gone || this.fright || this.dead || this.state === 'kick') return 0;
+    if (!this.ready || this.gone || this.fright || this.dead || this.state === 'kick' || this.state==='pickup' || this.pendingReveal) return 0;
     const now = performance.now();
-    if (now - (this.voiceAt ?? -1e9) < Man.VOICE_GAP * 1000) return 0;
+    if (!this.hooks.game && now - (this.voiceAt ?? -1e9) < Man.VOICE_GAP * 1000) return 0;
     this.voiceAt = now;
     this.voiceN = (this.voiceN ?? 0) + 1;
     const n = (this.voiceStep = (this.voiceStep ?? 0) + 1);
@@ -1072,13 +1208,13 @@ export class Man {
     this.tvHushed = true;
     this.hooks.tv?.(true);
     // (from the 4th, he may bolt)
-    if (n >= 4 && Math.random() < clamp(0.15 + (0.6 * (distress - 0.35)) / 0.35 + 0.1 * (n - 4), 0, 0.85)) {
+    if (!this.hooks.game && n >= 4 && Math.random() < clamp(0.15 + (0.6 * (distress - 0.35)) / 0.35 + 0.1 * (n - 4), 0, 0.85)) {
       note.bolt = true;
       note.line = 'jo_bolt';
       this.bolt(at);
       return n;
     }
-    note.line = n === 2 ? (Math.random() < 0.5 ? 'jo_hello' : 'jo_hello_b') : n === 3 ? this.shakenLine(['jo_whos']) : n >= 4 ? this.shakenLine() : null;
+    if (!this.hooks.game) note.line = n === 2 ? (Math.random() < 0.5 ? 'jo_hello' : 'jo_hello_b') : n === 3 ? this.shakenLine(['jo_whos']) : n >= 4 ? this.shakenLine() : null;
     if (note.line) this.voice = this.hooks.sound?.(note.line, 0.6, rnd(0.2, 0.45));
     // how he takes it: seated, he stares (1st, 2nd), stands (3rd), either after that; on his feet, he listens
     let way = 'listen';
@@ -1215,19 +1351,109 @@ export class Man {
     this.look.body = b.body;
     return false;
   }
+  // The arcade prop sputters out. He holds his ground until the
+  // player lands three separate books and two separate scares.
+  standOff(dt) {
+    const f=this.defiance, game=this.hooks.game, t=this.t;
+    const at=this.memory.sight.at;
+    const yaw=Math.atan2(at[0]-this.root.x,at[2]-this.root.z);
+    this.root.yaw+=clamp(angleTo(this.root.yaw,yaw),-dt*4,dt*4);
+    this.look.to=at;
+    this.look.much=.88;
+    this.reachSide='r';
+    const deadline=.84+f.pulses*.22+Math.floor(f.pulses/4)*.43;
+    if(f.pulses<16 && t>=deadline) {
+      f.last=this.elapsed;
+      f.pulses++;
+      this.hooks.pulse?.(this.root.x);
+      if(f.pulses===16)this.hooks.line?.('jo_away');
+    }
+    if(f.pulses===16 && game.broken && f.wind===null) f.wind=t;
+    const wind=f.wind===null?0:t-f.wind;
+    const swing=smooth(wind,0,.26)-smooth(wind,.26,.45);
+    const punch=Math.exp(-22*(this.elapsed-f.last));
+    const arm=.7-.12*punch-.57*swing;
+    const h=1.27+.11*punch+.52*swing-.3*smooth(t,5.55,6.35);
+    const x=Math.sin(this.root.yaw),z=Math.cos(this.root.yaw);
+    this.reachTo=[this.root.x+arm*x-.16*z,h,this.root.z+arm*z+.16*x];
+    this.reach=smooth(t,.14,.8)*(1-smooth(wind,.47,.77));
+    this.grip=1-smooth(wind,.35,.45);
+    if(wind>.44 && !f.cast) {
+      f.cast={time:this.elapsed,origin:this.propOrigin,angle:this.propAngle,end:[at[0],.066,at[2]]};
+      this.hooks.sound?.('grunt',.56);
+    }
+    if(wind>1.18) {
+      game.fighting=false;
+      game.fleeing=true;
+      this.hooks.sound?.('crash',.32);
+      this.reach=0;
+      this.flee();
+    }
+  }
+
   /** The outside door is shut. He must stop on the room side and work the latch. */
   flee() {
-    const d = this.live.meta.door;
+    const game=this.hooks.game;
+    if(game && !game.fleeing) {
+      this.go('defy',.29);
+      this.defiance={start:this.elapsed,last:-10,pulses:0,wind:null,cast:null};
+      game.fighting=true;
+      this.hooks.caption?.('Throw Book is ready. Hit Jo three times and scare him twice.');
+      return;
+    }
     this.anger = Math.max(this.anger, 3);
-    this.walkTo(d.ax - 0.53, (d.az + d.bz) / 2 - 0.13, 'door', Math.PI / 2);
+    this.voice=this.hooks.sound?.('jo_fright',1);
+    this.walkTo(4.52+DOOR_SHIFT, 1.26, 'door', Math.PI*.49);
     this.walk.haste = 1.35;
   }
   /** Back to the couch: round on the spot first, if it is behind him. */
   back() {
     const u = this.up;
     this.reach = 0;
+    if (this.alert) return this.go('watch');
     if (Math.hypot(u.x-this.root.x, u.z-this.root.z) < .1) return this.toCouch();
     this.turnThen(() => this.toCouch(), Math.atan2(u.x - this.root.x, u.z - this.root.z));
+  }
+  fetchProp() {
+    if (Math.hypot(this.root.x-3.29,this.root.z-3.01)<.07) {
+      this.next = {state:'pickup',face:-Math.PI/2};
+      this.go('settle',.26);
+    } else this.walkTo(3.29,3.01,'pickup',-Math.PI/2);
+  }
+  // Follow the last disturbance, then check the way out and the space
+  // behind the couch. Eyes lead the shoulders and feet; an unseen ghost
+  // is never a target. New sights and sounds still interrupt this state.
+  keepWatch(dt) {
+    const w = this.watch;
+    if (this.t > (this.paces ? 1.65 : .46)) {
+      // Pace the open aisle beside the couch. Walking uses the same floor
+      // navigation and planted feet as an investigation.
+      const outward = this.root.z > 2.26;
+      this.paces++;
+      this.walkTo(outward ? 3.64 : 3.43, outward ? 1.54 : 2.96, 'watch');
+      return;
+    }
+    if (this.t >= w.next) {
+      const source = this.idle.check?.at ?? this.live.meta.tv.at;
+      const door = [4.52+DOOR_SHIFT,1.35,1.26];
+      const corner = [this.root.x>2.3 ? .65 : 3.95,1.52,3.8];
+      const other = this.memory.voice?.at ?? DIAL;
+      const choices = [source,door,corner,other,this.lamp.bulb,corner,door];
+      do {
+        w.target = choices[this.watchBeat++ % choices.length];
+      } while (w.target === this.look.to || Math.hypot(w.target[0]-this.root.x,w.target[2]-this.root.z)<.35);
+      w.next = this.t + 1.65 + .5*Math.sin(this.watchBeat*2.7);
+      w.turnAt = this.t + .24;
+    }
+    this.look.to = w.target;
+    this.look.much = 1;
+    this.look.body = .38;
+    if (this.t > w.turnAt) {
+      const yaw = Math.atan2(w.target[0]-this.root.x,w.target[2]-this.root.z);
+      const delta = angleTo(this.root.yaw,yaw);
+      const step = Math.sign(delta)*Math.max(0,Math.abs(delta)-.46);
+      this.root.yaw += clamp(step*(1-Math.exp(-dt*4)), -dt*2, dt*2);
+    }
   }
   /** Turns round (the captured turn) if where he is to go is behind him, and then does what follows. */
   turnThen(then, toYaw) {
@@ -1322,7 +1548,7 @@ export class Man {
       return;
     }
     this.walk = null;
-    if (then === 'reach' || then === 'kick' || then === 'radio' || then === 'door' || then === 'sitdown') {
+    if (then === 'reach' || then === 'kick' || then === 'radio' || then === 'door' || then === 'sitdown' || then === 'pickup') {
       this.next = { state: then, face: W.face };
       this.go('settle', 0.3);
       return;
@@ -1383,7 +1609,7 @@ export class Man {
     switch (this.state) {
       case 'sit':
       case 'wonder':
-        this.sitT += dt;
+        this.sitT += dt*.35;
         s = this.sample('sit', this.sitT, true);
         break;
       case 'recoil':
@@ -1393,7 +1619,7 @@ export class Man {
         // (stared or stood up from: seated as ever; pulled back: as far into his start as he has got)
         if (this.alarm?.way === 'shrink') s = this.sample('recoil', this.clipT);
         else {
-          this.sitT += dt;
+          this.sitT += dt*.35;
           s = this.sample('sit', this.sitT, true);
         }
         break;
@@ -1642,9 +1868,20 @@ export class Man {
     else {
       this.looking(dt);
       this.breathing();
+      this.legsUp=0;
       if (this.idle.action) this.fidget();
       this.jolting(dt);
       this.reaching(dt);
+      // Check the last forward arm swing before it crosses the closed
+      // door. Release the shoulder as he squares up to the latch.
+      if (this.walk?.then==='door' || this.next?.state==='door') {
+        const distance=Math.hypot(this.root.x-4.52-DOOR_SHIFT,this.root.z-1.26);
+        const near=1-smooth(distance,.09,.46);
+        const turning=this.state==='settle' ? smooth(this.t,0,.24) : 0;
+        this.turnAt(this.B.upperarm_r,qaxis([0,0,1],-.36*near*(1-turning)));
+      }
+      if(this.state==='door' || (this.state==='settle' && this.next?.state==='door') ||
+         (this.state==='walk' && this.walk?.then==='gone')) this.braceDoor();
       this.feet(dt, T.down);
     }
 
@@ -1667,6 +1904,7 @@ export class Man {
         out[b + c * 4 + 3] = c === 3 ? 1 : 0;
       }
     }
+    if(this.fingers)curlHands(out,this.fingers,this.B.hand_r,this.grip,this.state==='pickup'||(this.hasProp&&!this.defiance?.cast));
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.drawn.bones);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, nb, gl.RGBA, gl.FLOAT, out);
@@ -1908,7 +2146,21 @@ export class Man {
     let to = this.reachTo;
     let w = this.reach;
     let s = this.reachSide;
-    if (this.releaseArm) {
+    const pickup=this.state==='pickup';
+    const carrying=this.hasProp && !this.defiance?.cast;
+    const cradle=pickup || carrying || this.state==='defy';
+    if (carrying) {
+      // Bring the ring up from the armrest, keep it in front of his
+      // body while he turns, and extend the same arm in the standoff.
+      // The old armrest reach must not resume when he opens his palm.
+      this.lastReach=0;
+      this.releaseArm=null;
+      const carry=add([this.root.x,1.12,this.root.z],propOffset(Math.PI/2-this.root.yaw,[.41,0,.18]));
+      to=pickup?mix3(ARMREST,carry,1-w):this.state==='defy'&&to?mix3(carry,to,w):carry;
+      if(this.defiance?.enter && this.t<.29) to=mix3(this.defiance.enter.origin,to,smooth(this.t,0,.29));
+      w=1;
+      s='r';
+    } else if (this.releaseArm) {
       const arm = this.releaseArm;
       arm.age += dt;
       w = arm.weight * (1-smooth(arm.age,0,.24));
@@ -1928,12 +2180,24 @@ export class Man {
     const hand = B[`hand_${s}`];
     // (he leans to it a little from the hips up)
     const lean = unit(cross([0, 1, 0], [to[0] - this.wp[this.pelvis][0], 0, to[2] - this.wp[this.pelvis][2]]));
-    if (B.spine_01 !== undefined) this.turnAt(B.spine_01, qaxis(lean, .21 * w));
+    if (pickup) for (const point of this.wp) point[1]-=.13*this.reach;
+    const bendAtWaist = cradle ? .12+(pickup?.70*this.reach:0) : to === KNOB ? .54 : .21;
+    if (B.spine_01 !== undefined) this.turnAt(B.spine_01, qaxis(lean, bendAtWaist * w));
     const root = this.wp[up];
     const l1 = len(sub(this.wp[low], root));
     const l2 = len(sub(this.wp[hand], this.wp[low]));
     // The target is touched by his fingertips, not the wrist joint.
-    const wrist = add(to, mul(unit(sub(root,to)), .095));
+    let wrist;
+    if(cradle) {
+      // T-pose -X points along the fingers. Local Y points down when
+      // he offers his palm. Solve for the wrist behind the rim.
+      if(!this.palmOffset) {
+        const m=this.D.inv_bind, i=12*hand;
+        const d=PALM.map((v,k)=>v+m[i+k]*m[i+3]+m[i+k+4]*m[i+7]+m[i+k+8]*m[i+11]);
+        this.palmOffset=sub(RIM,[-d[0],-d[1],d[2]]);
+      }
+      wrist=add(to,propOffset(this.propAngle,this.palmOffset));
+    } else wrist=this.state==='door' ? add(to,[-.112,.048,.018]) : add(to,mul(unit(sub(root,to)),.095));
     const aim = mix3(this.wp[hand], wrist, w);
     const reachable = add(root, mul(unit(sub(aim, root)), Math.min(len(sub(aim, root)), (l1 + l2) * 0.985)));
     // (his elbow out and down from the line, as an arm lifts)
@@ -1944,6 +2208,41 @@ export class Man {
     const relax = q => qmix([0,0,0,1],q,blend);
     this.turnAt(up, relax(between(sub(this.wp[low], root), sub(mid, root))));
     this.turnAt(low, relax(between(sub(this.wp[hand], this.wp[low]), sub(end, this.wp[low]))));
+    if(cradle || this.state==='door'){
+      // The mesh uses a T-pose, unlike the captured rest pose. Recover
+      // its actual knuckle axis from the inverse bind transformation.
+      const m=this.D.inv_bind, i=12*hand;
+      const axis=k=>qrot(this.wr[hand],[m[i+k],m[i+4+k],m[i+8+k]]);
+      const direction=cradle ? propOffset(this.propAngle,[1,0,0]) : unit([1,-.12,-.16]);
+      const align=between(mul(axis(0),-1),direction);
+      const up=qrot(align,axis(1));
+      const flat=cradle?[0,-1,0]:unit(cross(direction,cross([0,1,0],direction)));
+      const twist=Math.atan2(dot(direction,cross(up,flat)),dot(up,flat));
+      const handPose=qmul(qaxis(direction,twist),align);
+      this.turnAt(hand,qmix([0,0,0,1],handPose,smooth(w,.25,.96)));
+    }
+  }
+
+  // His free palm stays above the latch, even through the look back.
+  braceDoor(){
+    const t=this.t;
+    const w=this.state==='settle' ? smooth(t,0,.75*this.next.pivot.duration)
+      : this.state==='walk' ? 1-smooth(t,.06,.22) : 1;
+    if(w<=0)return;
+    const {upperarm_l:up,lowerarm_l:lo,hand_l:hand}=this.B;
+    const root=this.wp[up],elbow=this.wp[lo],palm=this.wp[hand];
+    // Draw the palm back before lowering the arm. Blending straight
+    // into the idle swing swept his fingertips through the jamb.
+    const press=this.state==='door' ? smooth(t,0,.49)*(1-smooth(t,4.12,4.49)) : 0;
+    const target=mix3([this.root.x+.024,1.02,this.root.z-.082],add(brace(0),[-.052,-.066,.008]),press);
+    const pole=add(root,[-.09,-.33,-.23]);
+    const {mid,end}=twoBone(root,target,pole,len(sub(elbow,root)),len(sub(palm,elbow)));
+    const aim=(a,b,v)=>this.turnAt(a,qmix([0,0,0,1],between(sub(this.wp[b],this.wp[a]),v),w));
+    aim(up,lo,sub(mid,root));
+    aim(lo,hand,sub(end,mid));
+    const ib=this.D.inv_bind, i=12*hand;
+    const axis=qrot(this.wr[hand],[ib[i],ib[i+4],ib[i+8]]);
+    this.turnAt(hand,qmix([0,0,0,1],between(axis,[.15,.98,.12]),w*press));
   }
 
   /** A foot that is down stays where it came down; one that is left far from where it should be steps there. */
@@ -2020,7 +2319,7 @@ export class Man {
       const knee = this.wp[leg.calf];
       const l1 = len(sub(knee, hip));
       const l2 = len(sub(fk, knee));
-      const want = mix3(fk, leg.lock, leg.w);
+      const want = mix3(fk, leg.lock, leg.w*(1-(this.legsUp||0)));
       const reach = sub(want, hip);
       // (a rebuilt Jo's knee may come nearly straight, as a walking man's does: held to 0.995 of the leg it never
       // came straighter than 11 degrees, a crouch in every step)
@@ -2068,7 +2367,7 @@ export class Man {
         a.release = (a.release ?? 0) + dt;
         if (a.release >= .58) a.action = null;
       }
-      a.next = a.check ? 1.4 : 3.2;
+      a.next = a.check ? 2.8 : 8;
       return;
     }
     // Let his head follow his eyes. The gaze controller eases him into
@@ -2078,7 +2377,7 @@ export class Man {
       if (a.watching <= 0) {
         const [x,y,seconds] = FOCUS[a.focus++ % FOCUS.length];
         a.screen = [tv[0]+x,tv[1]+y,tv[2]];
-        a.watching = seconds;
+        a.watching = seconds*(2+Math.random()*3);
       }
       a.watching -= dt;
       this.look.to = a.screen;
@@ -2094,11 +2393,14 @@ export class Man {
         a.duration = 1.8 + .6*r.stress;
         a.next = 2.8;
       } else {
-        const n = a.index++;
-        const cycle = Math.floor(n/FIDGETS.length);
-        // Change order and handedness without consuming gameplay randomness.
-        [a.action,a.duration,a.next] = FIDGETS[(n+cycle*2)%FIDGETS.length];
-        a.side = ((n+cycle)%2) ? -1 : 1;
+        const options=FIDGETS.filter(([name])=>name!==a.last);
+        const lounge=r.stress<.13 && a.last!=='recline' && (!a.index || Math.random()<.24);
+        [a.action,a.duration]=lounge ? ['recline',24+Math.random()*17] :
+          options[Math.floor(Math.random()*options.length)];
+        a.index++;
+        a.last=a.action;
+        a.next=9+Math.random()*16;
+        a.side=Math.random()<.5?-1:1;
         if (r.stress > .28 && (a.action==='doze' || a.action==='stretch')) a.action='lean';
       }
       a.check = null;
@@ -2143,6 +2445,45 @@ export class Man {
     const across = [forward[2],0,-forward[0]];
     let lean = 0, roll = 0, nod = 0, tilt = 0;
     switch (action) {
+      case 'recline': {
+        // Scoot across the cushion first. Roll his pelvis with his ribs,
+        // draw his feet up, then lower his shoulder onto his bent arm.
+        const settle=(start,end)=>fade*smooth(t,start,end)*(1-smooth(t,duration-end,duration-start));
+        const slide=settle(0,3.55), u=settle(.85,3.9), knees=settle(.34,3.36);
+        this.legsUp=knees;
+        const wp=this.wp;
+        const align=(root,tip,direction,mix)=>{
+          const turn=between(sub(wp[tip],wp[root]),direction);
+          this.turnAt(root,qmix([0,0,0,1],turn,mix));
+        };
+        this.turnAt(this.pelvis,qaxis(forward,1.04*u));
+        this.turnAt(B.spine_01,qaxis(forward,.255*u));
+        this.turnAt(B.spine_02,qaxis(forward,.148*u));
+        this.turnAt(B.neck_01,qaxis(forward,.054*u));
+        this.turnAt(B.head,qyaw(.18*u));
+        for(const point of wp) {
+          point[0]+=.362*slide;
+          point[1]+=.095*u+.042*Math.sin(Math.PI*slide);
+          point[2]-=.21*slide;
+        }
+        for(const leg of this.legs) {
+          const left=leg.s==='l';
+          align(leg.thigh,leg.calf,[-.76,left?.36:.21,left?-.51:-.32],knees);
+          align(leg.calf,leg.foot,[-.90,left?-.46:-.19,left?.25:.12],knees);
+        }
+        // His near elbow folds under his ear. The opposite forearm
+        // settles on his hip instead of sticking through the backrest.
+        // The armrest rises to .75 m at x=2.9. Lead the elbow up
+        // before bringing it across the inner edge. Rest the wrist on top.
+        align(B.upperarm_r,B.lowerarm_r,[.23,.29,-.92],u);
+        align(B.lowerarm_r,B.hand_r,[.70,.19,-.06],u);
+        const ib=this.D.inv_bind, i=12*B.hand_r;
+        const fingers=qrot(this.wr[B.hand_r],[-ib[i],-ib[i+4],-ib[i+8]]);
+        this.turnAt(B.hand_r,qmix([0,0,0,1],between(fingers,[.32,.22,-.92]),u));
+        align(B.upperarm_l,B.lowerarm_l,[-.86,-.03,-.52],u);
+        align(B.lowerarm_l,B.hand_l,[-.76,-.55,-.36],u);
+        break;
+      }
       case 'shift':
         roll = side*.16*w;
         lean = .085*w;

@@ -1,5 +1,6 @@
 import { Foley } from './foley.js';
 import { mixClip } from './clip-mix.js';
+import { replies } from './progression.js';
 /** True under automation (navigator.webdriver): the page plays nothing through the speakers. `?audible=1` overrides. */
 export const SILENT = typeof navigator !== 'undefined' && !!navigator.webdriver && !/[?&]audible=1\b/.test(typeof location !== 'undefined' ? location.search : '');
 // The proof's sound. Every sound is an mp3 held as base64 in one of two modules beside the page
@@ -21,7 +22,7 @@ const VOICE = new Set(['hm', 'sigh', 'grunt', 'rage', 'gasp', 'jo_scream', 'jo_s
  * Jo's spoken lines (assets/audio/voice.js, docs/proof/voice/PLAN.md), by name: each has a take `_room` (in the
  * room, played as it is) and `_dry` (close, given the room's answer here). His one mouth, as the sounds above.
  */
-const JO_LINES = ['jo_hello', 'jo_hello_b', 'jo_whos', 'jo_okay', 'jo_breath', 'jo_no', 'jo_house', 'jo_stop', 'jo_bolt'];
+const JO_LINES = ['jo_hello', 'jo_hello_b', 'jo_whos', 'jo_okay', 'jo_breath', 'jo_no', 'jo_house', 'jo_stop', 'jo_bolt', ...Object.keys(replies)];
 for (const line of JO_LINES) VOICE.add(line);
 /** Her takes (the Voice pad), by name: each `_room` (near, or across the room) and `_far` (the back of it). */
 const HER = ['her_jo', 'her_jo_long', 'her_turn', 'her_never', 'her_sit', 'her_dont', 'her_cold', 'her_shh'];
@@ -316,20 +317,24 @@ export class Sound {
       const parts = CUES[name](this).map(([part, g, after, o]) => this.play(part, { gain: g * gain, delay: delay + after, over: o, pan }));
       return { fade: (seconds, when) => parts.forEach((p) => p?.fade(seconds, when)), stop: (when) => parts.forEach((p) => p?.stop(when)) };
     }
+    // Jo cannot gasp or grunt over his own words. Check scheduled time
+    // too, since the landing of a book can arrive mid-sentence.
+    const voiced = VOICE.has(name);
+    const reply = Object.hasOwn(replies, name);
+    const at = ctx.currentTime + delay;
+    if (voiced && !reply && this.mouth.some(w => w.reply && w.end > at)) return null;
     const take = this.aired(name);
     const buf = this.buffers[take];
     if (!buf) {
       // (The first press is also what lets sound start, so it comes before the one-shots are decoded: it sounds as
       // soon as they are, a few frames late, rather than not at all.)
-      if (this.oneShots && !this.shotsIn && !this.rendering) this.oneShots.then(() => this.play(name, { gain, delay, over, pan, into, quietLog, rate, hz, reflect }));
+      if (!reply && this.oneShots && !this.shotsIn && !this.rendering) this.oneShots.then(() => this.play(name, { gain, delay, over, pan, into, quietLog, rate, hz, reflect }));
       return null;
     }
-    const at = ctx.currentTime + delay;
     const src = ctx.createBufferSource();
     src.buffer = buf;
     const g = ctx.createGain();
     g.gain.value = gain;
-    const voiced = VOICE.has(name);
     // (a take with its room in it goes out as it is; one of Jo's dry lines gets the room's answer: `aired`)
     // (`pan`: -1 hard left to 1 hard right, where the browser can: the scare's one sound in its wait)
     const panner = pan && ctx.createStereoPanner ? ctx.createStereoPanner() : null;
@@ -345,7 +350,7 @@ export class Sound {
     if (reflect && this.foley) out.connect(this.foley.send);
     src.start(at);
     const n = this.log.length;
-    const one = { g, src, gain, end: at + buf.duration / rate };
+    const one = { g, src, gain, reply, end: at + buf.duration / rate };
     if (voiced) {
       let took = false;
       for (const was of this.mouth) {
@@ -376,7 +381,10 @@ export class Sound {
       one.end = t + seconds;
       this.log.push({ call: 'fade', of: n, name, t, seconds });
     };
-    return { fade: (seconds = 1, when) => letGo(seconds, when), stop: (when) => letGo(0.06, when) };
+    return { end: one.end, fade: (seconds = 1, when) => letGo(seconds, when), stop: (when) => {
+      one.reply = false;
+      letGo(0.06, when);
+    }};
   }
 
   /**
@@ -973,5 +981,5 @@ Sound.LEAD_IN = 576 / 44100;    // the mp3 encoder's lead-in, where a decoder le
 Sound.STING = [0.28, 0.42, 0.22];   // the stinger's layers: each of its two cracks, the weight under it, the cluster
 Sound.BUZZ = 0.3;               // the lamp's buzz as the scare is armed
 Sound.SCREAM_VARY = [2, 0.5, 0.3, 0.3];   // her scream: most semitones faster or slower, at least this far from the one before, how often begun at its onset, and at most how far past it when not (seconds)
-Sound.HER_GAIN = 0.85;          // her voice (the Voice pad): -21 LUFS takes, a little over the beds (docs/proof/voice/README.md)
+Sound.HER_GAIN = 1.51;          // her voice (the Voice pad): -21 LUFS takes, a little over the beds (docs/proof/voice/README.md)
 Sound.NEAR = [2.5, 4.5];        // metres from the camera: nearer, her `_room` take at full; to the second, 4 dB down and 6 kHz; past it, `_far`

@@ -556,6 +556,7 @@ uniform vec4 uChest;       // (her hair parted, on her chest: how far out from t
 uniform float uPartShow;   // (for a capture: the inside of her head's shell in a pale colour, to see what her parted hair bares)
 uniform float uFaced;      // 1: her face is drawn on her (scare3d.js): what her model has of a jaw and a throat under her hair is left out
 uniform float uHer;        // 1: she as she is (a dead woman: bloodless skin, filthy hands and feet, a ruined gown); 0: Jo, or her as she was
+uniform float uRoomTone;   // the TV portrait has its own lighting
 uniform float uDirtOn;     // how much of her gown's dirt picture is laid on it
 uniform vec3 uSkin;        // her dead skin
 uniform vec3 uSkinGlow;    // what living skin adds where the light turns away from it (a red), and hers does not
@@ -637,7 +638,9 @@ float hairGrain(vec3 p, float k, float along, float add) {
   return g;
 }
 void main() {
-  float vis = seen(vDepth);
+  // Beyond the bookcase the live door replaces the old side wall.
+  // Its own depth test keeps the handle, fingers and jamb in order.
+  float vis = vWorld.x > 4.81 ? 1.0 : seen(vDepth);
   if (vis * uShow < 0.004) discard;
   // (the check's split, Live.SPLIT: what of Jo is seen above his knee, and below it, and where she covers him)
   if (uSplit > 0.0) {
@@ -781,14 +784,22 @@ void main() {
   float bare = skin * (1.0 - hair) * uHer;
   direct += uNear.rgb * max(0.0, (dot(Nb, nearTo) + 0.4) / 1.4) * mix(1.0, uNearOn, bare);
   direct += rimLight(vWorld, N, lamp, l);
-  // (her skin: the scare's light on her face, the same on all of her that is bare)
+  // Keep the pale response of her bare skin between scares. Neutralise
+  // the lamp's amber cast in the incident light, before applying grime
+  // or stains. Keep the face light, hair and Jo's light separate.
+  vec3 around = vAmbient * mix(0.35, 1.0, vShade) * (0.82 + 0.18 * dot(Nb, N) + 0.25 * (dot(Nb, vec3(0.0, 1.0, 0.0)) - N.y));
+  vec3 lit = around + direct;
+  if (uHer*uRoomTone > 0.0 && hair < 1.) {
+    float intensity = max(0.,dot(lit,vec3(.2126,.7152,.0722)));
+    vec3 pearl = vec3(.89,.99,1.15) * (intensity + .14 * sqrt(intensity));
+    // Let more of the amber bounce fall on her cotton sleeves.
+    lit = mix(lit,pearl,(1.-hair)*mix(.44,.91,skin));
+  }
   if (bare > 0.0) {
     float ne = max(0.0, dot(Nb, uToEye));
-    direct += bare * (uKey * max(0.0, (dot(Nb, uKeyDir) + 0.25) / 1.25) + uBounce + uGlass * mix(0.12 + 0.88 * ne * sqrt(ne), 0.62 + 0.38 * ne, uWide));
+    lit += bare * (uKey * max(0.0, (dot(Nb, uKeyDir) + 0.25) / 1.25) + uBounce + uGlass * mix(0.12 + 0.88 * ne * sqrt(ne), 0.62 + 0.38 * ne, uWide));
   }
-  // The light from everywhere, less what her own body shades of it; the folds turn it a little too.
-  vec3 around = vAmbient * mix(0.35, 1.0, vShade) * (0.82 + 0.18 * dot(Nb, N) + 0.25 * (dot(Nb, vec3(0.0, 1.0, 0.0)) - N.y));
-  vec3 c = base / 3.14159265 * (around + direct);
+  vec3 c = base / 3.14159265 * lit;
   // Grazing light picks out loose fibres and the warmer, translucent edge
   // of ears and hands. Modulate by the real sources so the silhouette still
   // goes dark with the room. Keep the separately keyed lens portrait intact.
@@ -927,7 +938,9 @@ ${LIT}
 void main() {
   if (vHalf.z > 0.02 && max(vHalf.x, vHalf.y) < 0.999) discard;
   float a = texture(uStrands, vUv).a * (1.0 - vFly);
-  float vis = seen(vDepth);
+  // Beyond the bookcase the live door replaces the old side wall.
+  // Its own depth test keeps the handle, fingers and jamb in order.
+  float vis = vWorld.x > 4.81 ? 1.0 : seen(vDepth);
   vec3 N = dot(vNormal, vNormal) > 1e-5 ? normalize(vNormal) : uToEye;
   // (seen from near: a ribbon that lies on a part of her head turned edge-on to the eye is at her outline, and there
   // her hair's shell makes its own strands; of the ribbon no more is drawn than a thread)
@@ -4156,6 +4169,7 @@ export class Live {
       // (`Live.LOOK` 0: her as she was before she was made a dead woman, to set the two side by side in a capture)
       const look = Live.LOOK ? Live : Live.WAS;
       gl.uniform1f(pr.u.uHer, Live.LOOK ? 1 : 0);
+      gl.uniform1f(pr.u.uRoomTone,view.vp ? 0 : 1);
       gl.uniform1f(pr.u.uDirtOn, Live.LOOK && this.dirt ? Live.DIRT : 0);
       gl.uniform1f(pr.u.uPartShow, Live.PART_SHOW);
       gl.uniform4fv(pr.u.uChest, Live.PART_CHEST);

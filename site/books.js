@@ -1,96 +1,78 @@
-// Two gaps in f476_side_1, measured in metres. The spines face +Z.
-// Alternate the direction of the roll so the covers fan out on the boards.
-const volumes = [
-  // spine X, shelf Y, thickness, height, depth, landing X/Z, pitch, roll sign, cloth
-  [3.932,.551,.046,.312,.207,3.46,1.35,2.4,-1,[.32,.049,.025]],
-  [3.989,.551,.052,.283,.193,3.87,1.70,1.18,1,[.065,.122,.099]],
-  [4.044,1.401,.056,.326,.219,3.62,2.59,3.72,1,[.27,.105,.032]],
-];
+import {roomMask,bindRoom} from './stage.js';
+// A volume keeps its identity from shelf to floor. Short books come
+// from the lower shelves; the top row has a range of taller spines.
+const cloths=[[.28,.062,.032],[.038,.106,.075],[.24,.104,.047],[.12,.046,.023],[.056,.054,.064]];
+// Uneven runs of spines leave space on each of the three shelves.
+// Interleave rows to avoid releasing adjacent volumes together.
+const slots=[8,27,41,2,20,45,13,31,34,9,21,40,1,29,46,3,19,35,14,30];
 export function shelvedBooks(){
-  return volumes.map(([home,shelf,w,h,d,endX,endZ,pitch,sign,cloth])=>({
-    home,shelf,w,h,d,endX,endZ,pitch,sign,cloth,
-    x:home,y:shelf+h/2,z:.424-d/2,turn:0,roll:0,age:null,landed:false,rest:false,
-  }));
-}
-const clamp=t=>Math.max(0,Math.min(1,t));
-const ease=t=>1-(1-clamp(t))**2;
+  return slots.map((slot,i)=>{
+    const row=Math.floor(slot/17);
+    const home=3.264+(slot%17)*.085+(row===2?.045:0);
+    const shelf=[.126,.551,1.401][row];
+    const w=.051+((slot*17)%29)*.001, h=.25+(slot*37%83)*.001, d=.198+(slot*13%31)*.001;
 
-// Slide over the lip, then free fall under gravity. The half extent along
-// world Y includes all three rotated axes, even on the first corner strike.
-export function stepBooks(books,dt,foley){
-  for(const b of books){
-    if(b.age===null || b.rest || (b.age+=dt)<=0)continue;
-    const {w,h,d,shelf,home,sign}=b;
-    const slide=.17, t=b.age-slide;
-    const flight=Math.sqrt(2*(shelf+(h-w)/2)/9.81);
-    const air=clamp(t/flight), after=t-flight;
-    const settle=ease(after/.22);
-    const travel=.84*air+.16*settle;
-    b.x=home+(b.endX-home)*travel;
-    b.z=.424-d/2+(.18+d/2)*clamp(b.age/slide)**1.55+(b.endZ-.604)*travel;
-    b.turn=b.pitch*(.91*air+.09*settle);
-    b.roll=sign*(Math.PI*.5*air-.19*Math.sin(Math.PI*clamp(after/.13)));
-    const half=(w*Math.abs(Math.sin(b.roll))+Math.abs(Math.cos(b.roll))*
-      (h*Math.abs(Math.cos(b.turn))+d*Math.abs(Math.sin(b.turn))))*.5;
-    const bounce=Math.max(0,4.905*after*(.13-after));
-    b.y=Math.max(half+bounce,shelf+h/2-4.905*Math.max(0,t)**2);
-    if(!b.landed && b.y<=half+bounce){
-      b.landed=true;
-      foley?.book(b.x,shelf);
-    }
-    b.rest=settle===1;
-  }
+    return {i,home,shelf,w,h,d,q:[0,0,0,1],
+      scatter:Math.random()*2-1,sign:i%2?1:-1,cloth:cloths[slot%5],
+      x:home,y:shelf+h/2,z:.424-d/2,age:null,landed:false,rest:false};
+  });
 }
-
+export function dropBook(books) {
+  const b=books.find(book=>book.age===null);
+  if(!b)return false;
+  b.age=0;
+  return true;
+}
 // Six faces generated from a unit box. Binding, page edges, tooling and
 // shadows use local coordinates so they follow the book through each turn.
 const vertex=`#version 300 es
 precision highp float;
 uniform mat4 uVP;
-uniform vec3 uSize,uCentre;
-uniform vec2 uAngles;
+in vec3 uSize,uCentre,uCloth;
+in vec4 rotation;
 uniform bool uShadow;
-out vec3 local,normal;
+out vec3 local,normal,world,cloth;
+out float height;
 const vec2 corners[6]=vec2[6](vec2(-1,-1),vec2(1,-1),vec2(1,1),
   vec2(-1,-1),vec2(1,1),vec2(-1,1));
-mat2 turn(float t){
-  return mat2(cos(t),sin(t),-sin(t),cos(t));
+vec3 rotateProp(vec3 p) {
+  return p+2.*cross(rotation.xyz,cross(rotation.xyz,p)+rotation.w*p);
 }
 void main(){
+  cloth=uCloth;height=uCentre.y;
   int face=gl_VertexID/6;
   vec2 q=corners[gl_VertexID%6];
   vec3 n=vec3(0.);
   n[face/2]=face%2==0?1.:-1.;
   local=n+abs(n.yzx)*q.x+abs(n.zxy)*q.y;
   vec3 p=local*.5*uSize;
-  mat2 pitch=turn(uAngles.x),roll=turn(uAngles.y);
-  p.yz=pitch*p.yz;
-  p.xy=roll*p.xy;
-  n.yz=pitch*n.yz;
-  n.xy=roll*n.xy;
-  normal=n;
-  p+=uCentre;
+  p=rotateProp(p)+uCentre;
+  normal=rotateProp(n);
   if(uShadow){
     local=vec3(q,0.);
-    vec2 spread=pitch*(q*(uSize.yz*.5+.068));
-    p=vec3(uCentre.x,.002,uCentre.z)+vec3(-sign(uAngles.y)*spread.x,0.,spread.y);
+    p=vec3(uCentre.x,.002,uCentre.z)+vec3(q.x,0.,q.y)*(.066+max(uSize.y,uSize.z)*.5);
   }
+  world=p;
   gl_Position=uVP*vec4(p,1.);
 }`;
 const fragment=`#version 300 es
 precision highp float;
-uniform vec3 uCloth,uLamp,uTv,uCentre;
+uniform vec3 uLamp,uTv;
+in vec3 cloth;
+in float height;
 uniform float uEnc;
 uniform bool uShadow;
-in vec3 local,normal;
+in vec3 local,normal,world;
+${roomMask}
 out vec4 colour;
 void main(){
+  if(world.z>.46)clipRoom(world);
   if(uShadow){
-    float a=(1.-smoothstep(.57,1.,max(abs(local.x),abs(local.y))))*.77*exp(-7.*uCentre.y);
+    float a=(1.-smoothstep(.57,1.,max(abs(local.x),abs(local.y))))*.77*exp(-7.*height);
     colour=vec4(0.,0.,0.,a);
     return;
   }
-  vec3 p=abs(local), leather=uCloth;
+  vec3 p=abs(local), leather=cloth;
   vec3 gilt=vec3(.65,.39,.115);
   if(local.z>.999){
     float rib=min(abs(p.y-.7),abs(p.y-.83));
@@ -105,10 +87,10 @@ void main(){
   }else if(p.x<.83 && local.z<.94){
     leather=vec3(.5,.36,.19)*(.84+.12*sin(local.x*56.));
   }
-  float floorLight=smoothstep(.44,1.1,uCentre.z);
+  float floorLight=smoothstep(.44,1.1,world.z);
   float light=.18+.82*max(0.,dot(normal,normalize(vec3(-.72,.87,.38))));
   vec3 c=leather*(light*(uLamp*vec3(.083,.051,.035)+uTv*.026)+vec3(.0009,.001,.0016));
-  c*=mix(.61,1.,floorLight);
+  c*=mix(.47,1.,floorLight);
   colour=vec4(uEnc>.5?sqrt(min(c/8.,1.)):c,1.);
 }`;
 
@@ -116,34 +98,51 @@ export class BookRenderer {
   constructor(gl,program){
     this.gl=gl;
     this.program=program(vertex,fragment);
+    this.vao=gl.createVertexArray();
+    gl.bindVertexArray(this.vao);
+    this.buffer=gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER,this.buffer);
+    this.data=new Float32Array(slots.length*13);
+    gl.bufferData(gl.ARRAY_BUFFER,this.data.byteLength,gl.DYNAMIC_DRAW);
+    for(const [name,n,offset] of [['uCentre',3,0],['uSize',3,3],['uCloth',3,6],['rotation',4,9]]){
+      const i=gl.getAttribLocation(this.program.p,name);
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i,n,gl.FLOAT,false,52,offset*4);
+      gl.vertexAttribDivisor(i,1);
+    }
+    gl.bindVertexArray(null);
   }
-  draw(vp,lamp,tv,books,enc){
+  draw(vp,lamp,tv,books,enc,live,view){
     const {gl,program:{p,u}}=this;
     gl.useProgram(p);
-    gl.bindVertexArray(null);
+    bindRoom(gl,u,live,view);
+    gl.bindVertexArray(this.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER,this.buffer);
+    let front=0, back=books.length;
+    for(const b of books) {
+      let i=13*(b.age!==null && b.y<.35?front++:--back);
+      const data=this.data;
+      data[i++]=b.x;data[i++]=b.y;data[i++]=b.z;
+      data[i++]=b.w;data[i++]=b.h;data[i++]=b.d;
+      data.set(b.cloth,i);data.set(b.q,i+3);
+    }
+    gl.bufferSubData(gl.ARRAY_BUFFER,0,this.data);
     gl.uniformMatrix4fv(u.uVP,false,vp);
     gl.uniform3fv(u.uLamp,lamp);
     gl.uniform3fv(u.uTv,tv);
     gl.uniform1f(u.uEnc,enc);
-    if(books.some(b=>b.y<.35)){
+    if(front){
       gl.depthMask(false);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
       gl.uniform1i(u.uShadow,1);
-      for(const b of books)if(b.y<.35){
-        gl.uniform3f(u.uCentre,b.x,b.y,b.z);
-        gl.drawArrays(gl.TRIANGLES,0,6);
-      }
+      gl.drawArraysInstanced(gl.TRIANGLES,0,6,front);
       gl.disable(gl.BLEND);
       gl.depthMask(true);
     }
     gl.uniform1i(u.uShadow,0);
-    for(const b of books){
-      gl.uniform3f(u.uCentre,b.x,b.y,b.z);
-      gl.uniform3f(u.uSize,b.w,b.h,b.d);
-      gl.uniform2f(u.uAngles,b.turn,b.roll);
-      gl.uniform3fv(u.uCloth,b.cloth);
-      gl.drawArrays(gl.TRIANGLES,0,36);
-    }
+    gl.drawArraysInstanced(gl.TRIANGLES,0,36,books.length);
+    gl.bindVertexArray(null);
   }
 }
+

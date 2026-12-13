@@ -3,6 +3,18 @@
 // visible surfaces. The material coordinates stay attached as vertices move.
 import {BookRenderer} from './books.js';
 import {mesh,vertices,batches} from './assets/moving.js';
+import {positions,indices} from './assets/table.js';
+
+// The table is already lit in all the room passes. Its matching Blender
+// geometry supplies only depth for the live door and props behind the rim.
+const tableVertex = `#version 300 es
+layout(location=0) in vec3 aPos;
+uniform mat4 uVP;
+void main(){gl_Position=uVP*vec4(aPos/8192.,1.);}`;
+const tableFragment = `#version 300 es
+precision highp float;
+out vec4 colour;
+void main(){colour=vec4(0.);}`;
 
 const vertex = `#version 300 es
 precision highp float;
@@ -88,24 +100,39 @@ void main(){
   colour=vec4((uEnc>.5?sqrt(min(c/8.,1.)):c)*alpha,alpha);
 }`;
 
+function upload(gl,points,triangles) {
+  const vao=gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER,points,gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0,3,gl.UNSIGNED_SHORT,false,0,0);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,triangles,gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+  return vao;
+}
+
 export class MovingProps {
   constructor(gl,program) {
     this.gl=gl;
     this.books=new BookRenderer(gl,program);
     this.program=program(vertex,fragment);
-    this.vao=gl.createVertexArray();
-    gl.bindVertexArray(this.vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER,mesh.subarray(0,vertices*3),gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0,3,gl.UNSIGNED_SHORT,false,0,0);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,mesh.subarray(vertices*3),gl.STATIC_DRAW);
-    gl.bindVertexArray(null);
+    this.vao=upload(gl,mesh.subarray(0,vertices*3),mesh.subarray(vertices*3));
+    this.depth=program(tableVertex,tableFragment);
+    this.table=upload(gl,positions,indices);
   }
-  draw(vp,maps,lamp,tv,fx,enc) {
+  draw(vp,maps,lamp,tv,fx,enc,live,view) {
     const {gl,program:{p,u}}=this;
-    this.books.draw(vp,lamp,tv,fx.books,enc);
+    // Keep the existing multisample depth and any actors in front of it.
+    gl.useProgram(this.depth.p);
+    gl.bindVertexArray(this.table);
+    gl.uniformMatrix4fv(this.depth.u.uVP,false,vp);
+    gl.depthMask(true);
+    gl.colorMask(false,false,false,false);
+    gl.drawElements(gl.TRIANGLES,indices.length,gl.UNSIGNED_SHORT,0);
+    gl.colorMask(true,true,true,true);
+    this.books.draw(vp,lamp,tv,fx.books,enc,live,view);
     gl.useProgram(p);
     gl.bindVertexArray(this.vao);
     gl.activeTexture(gl.TEXTURE0);

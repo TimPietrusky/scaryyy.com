@@ -55,7 +55,7 @@
         <div id="steps" data-complete="false" role="group" aria-label="Goal">
           <span id="goal">Jo has left the house</span>
         </div>
-        <p id="phase"><b id="phase-name">Prepare</b><span id="phase-line">Try every pad and put her where you want her. Nobody reacts yet.</span></p>
+        <p id="phase"><b id="phase-name">Prepare</b><span id="phase-line">Every action is available before Begin. Nobody reacts yet.</span></p>
         <div id="transport">
           <p id="activity"></p>
           <button id="ready" type="button" disabled><span id="ready-name">Begin</span></button>
@@ -99,53 +99,60 @@
             <div class="rate"><strong>68</strong> BPM</div>
           </div>
           <div id="fear-hint" aria-hidden="true" hidden>
-            Jo’s fear level must be
-            <strong>Scared <small>or</small> Terrified</strong>
+            Hit Jo with three books and scare him twice.
           </div>
         </div>
         <div id="keys" class="plate" role="group" aria-label="Disturbances">
-          <div class="bank room" role="group" aria-label="Room">
+          <div class="bank ghost">
             <button disabled class="pad" id="pad-lamp" type="button" aria-pressed="false" data-key="1">
               <span class="pad-glyph">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M8.2 3.4h7.6l3 8.4H5.2z" /><path d="M12 11.8v7M8 20.4h8" /><path class="strike" d="M4.2 4.2l15.6 15.6" /></svg>
               </span>
               <span class="pad-name">Lamp</span>
             </button>
-            <button disabled class="pad" id="pad-tv" type="button" data-key="2" aria-label="TV: his picture breaks up and her face cuts in">
-              <span class="pad-glyph">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.6" width="18" height="12.4" rx="1.8" /><path d="M9 21h6M12 18v3" /><path class="f" d="M12 7.9c-1.7 0-2.8 1.3-2.8 3v4.6h5.6v-4.6c0-1.7-1.1-3-2.8-3z" /></svg>
-              </span>
-              <span class="pad-name">TV</span>
-            </button>
-            <button disabled class="pad" id="pad-radio" type="button" aria-pressed="false" data-key="3" aria-label="Radio on the bookshelf">
+            <button disabled class="pad" id="pad-radio" type="button" aria-pressed="false" data-key="2" aria-label="Radio on the bookshelf">
               <span class="pad-glyph">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8l14-5M4 8h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"/><circle cx="15.7" cy="14" r="2.7"/><path d="M6.5 12h3M6.5 16h3"/></svg>
               </span>
               <span class="pad-name">Radio</span>
             </button>
-          </div>
-          <div class="bank ghost" role="group" aria-label="Ghost">
-            <button disabled class="pad" id="pad-ghost" type="button" aria-pressed="false" data-key="4">
-              <span class="pad-glyph">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c-3.5 0-6 2.7-6 6.4v10.8l2.2-1.8 1.9 1.8 1.9-1.8 1.9 1.8 1.9-1.8 2.2 1.8V9.4C18 5.7 15.5 3 12 3z" /><circle class="f" cx="9.7" cy="10" r="1.2" /><circle class="f" cx="14.3" cy="10" r="1.2" /></svg>
-              </span>
-              <span class="pad-name">Ghost</span>
+            <button disabled class="pad is-locked" aria-disabled="true" id="pad-frame" type="button" data-key="3">
+              <span class="pad-glyph"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM4 17l5-6 4 4 3-3 4 5M15 8h1"/></svg></span>
+              <span class="pad-name">Frame</span>
             </button>
-            <button disabled class="pad" id="pad-voice" type="button" data-key="5">
+            <button disabled class="pad is-locked" aria-disabled="true" id="pad-books" type="button" data-key="4">
+              <span class="pad-glyph"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h4v15H3zM10 4h3v16h-3zM15 6l3-1 4 14-3 1zM4 16h2"/></svg></span>
+              <span class="pad-name">Book</span>
+            </button>
+            <button disabled class="pad is-locked" aria-disabled="true" id="pad-throw" type="button" data-key="5">
+              <span class="pad-glyph throw-glyph"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h6M1 11h5M3 15h2M8 16l5-12 9 4-5 12-9-4 1-3 9 4"/></svg></span>
+              <span class="pad-name">Throw book</span>
+            </button>
+            <button disabled class="pad is-locked" aria-disabled="true" id="pad-voice" type="button" data-key="6">
               <span class="pad-glyph">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 12c2.1-2.6 4.4-3.6 6.6-3.6 1.2 0 1.8.6 2.4.6M3.4 12c2.1 2.4 4.4 3.4 6.6 3.4 1.2 0 1.8-.5 2.4-.5" /><path class="f" d="M5.6 12c1.4-.9 2.9-1.3 4.4-1.3s2.2.5 2.4.5c-.2 0-.9.6-2.4.6S7 11.6 5.6 12z" /><path d="M15 9.2c1.6.6 1.6 2 3 2.4M15.4 13.4c1.8.4 2.2 1.8 4.4 1.6" /></svg>
               </span>
               <span class="pad-name">Voice</span>
             </button>
-          </div>
-          <div class="bank scare" role="group" aria-label="Scare">
-            <button disabled class="pad" id="pad-scare" type="button" data-key="6">
+            <button disabled class="pad" id="pad-tv" type="button" data-key="7" aria-label="TV: his picture breaks up and her face cuts in">
+              <span class="pad-glyph">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.6" width="18" height="12.4" rx="1.8" /><path d="M9 21h6M12 18v3" /><path class="f" d="M12 7.9c-1.7 0-2.8 1.3-2.8 3v4.6h5.6v-4.6c0-1.7-1.1-3-2.8-3z" /></svg>
+              </span>
+              <span class="pad-name">TV</span>
+            </button>
+            <button disabled class="pad is-locked" aria-disabled="true" id="pad-ghost" type="button" aria-pressed="false" data-key="8">
+              <span class="pad-glyph">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c-3.5 0-6 2.7-6 6.4v10.8l2.2-1.8 1.9 1.8 1.9-1.8 1.9 1.8 1.9-1.8 2.2 1.8V9.4C18 5.7 15.5 3 12 3z" /><circle class="f" cx="9.7" cy="10" r="1.2" /><circle class="f" cx="14.3" cy="10" r="1.2" /></svg>
+              </span>
+              <span class="pad-name">Ghost</span>
+            </button>
+            <button disabled class="pad is-locked" aria-disabled="true" id="pad-scare" type="button" data-key="9">
               <span class="pad-glyph">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.9c-4.1 0-6.9 2.9-6.9 6.9 0 2.2.5 3.7 1 5.6.6 2.6 2.3 5.7 5.9 5.7s5.3-3.1 5.9-5.7c.5-1.9 1-3.4 1-5.6 0-4-2.8-6.9-6.9-6.9z" /><path class="f" d="M7.7 8.5l3 1.3c-.2 1.1-.9 1.7-1.8 1.7-1 0-1.6-.8-1.6-1.8 0-.4.1-.8.4-1.2zM16.3 8.5l-3 1.3c.2 1.1.9 1.7 1.8 1.7 1 0 1.6-.8 1.6-1.8 0-.4-.1-.8-.4-1.2z" /><ellipse class="f" cx="12" cy="16.3" rx="2.1" ry="3" /></svg>
               </span>
               <span class="pad-name">Scare</span>
             </button>
-            <button disabled class="pad is-locked" id="pad-finish" type="button" data-key="7" aria-disabled="true" aria-label="Finish It">
+            <button disabled class="pad is-locked" id="pad-finish" type="button" data-key="0" aria-disabled="true" aria-label="Finish It">
               <span class="pad-glyph">
                 <svg class="open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.6 12.4h5.2l1.9-4.6 3.2 9.6 2.1-5h6.4" /></svg>
                 <svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><rect class="f" x="5.4" y="10.6" width="13.2" height="9.6" rx="2" /><path d="M8.4 10.6V8a3.6 3.6 0 0 1 7.2 0v2.6" /></svg>
@@ -154,9 +161,13 @@
               <span id="finish-hint" aria-hidden="true"></span>
             </button>
           </div>
+          <div id="action-help" role="status" aria-live="polite" aria-atomic="true">
+            <span id="action-symbol" aria-hidden="true"></span><span id="action-text"></span>
+          </div>
         </div>
       </div>
 
+      <div id="jo-line" hidden></div>
       <p id="failed" hidden></p>
     </div>
     <script type="module" src="main.js"></script>

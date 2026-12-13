@@ -1450,7 +1450,7 @@ body {
 .monitor {
   grid-column: 1 / -1;
   display: grid;
-  grid-template: minmax(0,1fr) / auto 86px minmax(0,1fr) auto;
+  grid-template: minmax(0,1fr) / auto auto minmax(0,1fr) auto;
   align-items: center;
   position: relative;
   min-height: 0;
@@ -1630,7 +1630,7 @@ body {
   background: radial-gradient(circle at 32% 24%,#ffeecc 4%,#75452c 18%,#271509 56%,#673a21);
   box-shadow: 0 0 0 1px #0e0b07,0 -1px 1px 1px #2417029c,0 1px 0 1.5px #fff8;
 }
-#deck .pad.is-on::after, #deck .pad.targeted::after, #deck #pad-finish:not(.is-locked)::after {
+#deck .pad.is-on::after, #deck .pad.targeted:not(#pad-radio)::after, #deck #pad-finish:not(.is-locked)::after {
   background: radial-gradient(circle at 40% 36%,#fff 13%,#fff6af 42%,#ffa11d 82%);
   box-shadow: 0 0 0 1px #a95b15,0 1px 0 1.5px #ffefbca6,0 0 5px 2px #ffae21,0 0 14px 4px #ff8300b8;
 }
@@ -1879,7 +1879,7 @@ body {
 }
 
 @media (max-height: 669px) and (orientation: portrait), (max-height: 520px) and (orientation: landscape) {
-  .monitor { grid-template-columns: auto 58px minmax(0,1fr) auto; gap: 5px; padding: 4px 6px; }
+  .monitor { grid-template-columns: auto auto minmax(0,1fr) auto; gap: 5px; padding: 4px 6px; }
   .monitor .portrait { width: 25px; height: 25px; }
   .monitor .trace { grid-column: 3; grid-row: 1; }
   .monitor .who b { font-size: 12px; }
@@ -1908,7 +1908,7 @@ body {
 @media (orientation: portrait) and (min-height:670px) {
   #deck { height: calc(var(--bank) - max(12px,env(safe-area-inset-bottom)) - 10px); gap: 10px; }
   #residents { grid-auto-rows: 56px; padding: 11px 13px 13px; }
-  .monitor { grid-template-columns: auto 77px minmax(0,1fr) auto; padding: 7px 10px; gap: 7px; }
+  .monitor { grid-template-columns: auto auto minmax(0,1fr) auto; padding: 7px 10px; gap: 7px; }
   .monitor .portrait { width: 36px; height: 36px; }
   .monitor .mood { font-size: 11px; }
   .rate { min-width: 36px; }
@@ -2132,3 +2132,143 @@ body {
   #room-load use { animation: none; stroke-dasharray: none; }
 }
 #app[data-loading='false'] #room-load, #app[data-failed='true'] #room-load { display: none; }
+
+/* Four columns. The pulse display occupies one row above the keys.
+   The last row starts at the same left stop as the others. */
+#keys {
+  grid-template:minmax(0,1fr) 39px / minmax(0,1fr);
+  row-gap:13px;
+  container-type:size;
+}
+#keys .bank {
+  grid-area:1/1; grid-template:repeat(3,minmax(0,1fr)) / repeat(4,minmax(0,1fr));
+  height:100%;width:100%;gap:clamp(5px,2.7cqmin,9px);
+  border-radius:7px;background:transparent;box-shadow:none;
+}
+#app #deck #keys .pad {
+  --stroke:clamp(2px,1.35cqh,4px);
+  --cap:#e4d9be; --face:#322b20; --skirt:#887b60; --spill:transparent;
+  display:flex;flex-direction:column;justify-content:center;align-items:center;
+  gap:clamp(3px,1.7cqh,6px);padding:clamp(4px,3cqh,10px) 0 0;
+  border-radius:6px; color:var(--face);text-shadow:0 1px #fff9;
+  background:url('ui/key-wear.svg') var(--wear,0 0),url('ui/key.svg') center / 100% 100% no-repeat,
+    linear-gradient(115deg,#ffffed11,transparent 42%,#1308050d),var(--cap);
+}
+#deck #keys #pad-books, #deck #keys #pad-ghost {grid-column:1}
+#deck #keys #pad-finish {grid-column:3}
+#keys .bank::before,#keys .bank::after {
+  content:"";grid-row:1;grid-column:4;align-self:center;justify-self:center;
+  width:64%;height:18px;
+  background:repeating-linear-gradient(#342e26 0 1px,#736c5c 1px 2px,#e6decb 2px 3px,transparent 3px 7px);
+}
+#keys .bank::after {grid-row:3}
+#action-help {
+  display:flex;align-items:center;gap:3cqw;min-width:0;padding:0 3cqw;
+  border-radius:5px;border:1px solid #120f0a;
+  box-shadow:inset 0 3px 9px 2px #050401,0 -1px 1px #4b4438,0 1px 1px 1px #fff3d4a3;
+  color:#ffcb78;text-shadow:0 0 5px #ffae3566;
+  background:repeating-linear-gradient(#0002 0 1px,transparent 1px 3px),radial-gradient(ellipse at 42% 60%,#382814,#17140c 85%);
+  font:700 clamp(10px,3.55cqw,14px)/1.16 Menlo,monospace;
+}
+#action-symbol {flex:none;display:grid;place-items:center;width:5cqw}
+#action-symbol:empty {display:none}
+#action-symbol svg {width:100%;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 3px #ffae3555)}
+#action-symbol svg .f {fill:currentColor;stroke:none}
+#deck #keys #pad-throw .pad-name {font-size:clamp(6px,2.77cqw,11px);letter-spacing:-.02em}
+#keys .bank .pad {box-shadow:0 0 0 2px #191713,0 2px 0 2px #fffaef78}
+#app #label {display:flex;gap:0}
+@media (orientation:portrait) {#keys {grid-template-rows:minmax(0,1fr) 36px}}
+@media (orientation:portrait) and (max-height:669px), (orientation:landscape) and (max-height:520px) {
+  #keys {grid-template-rows:minmax(0,1fr) 26px;row-gap:8px}
+  #action-help {font-size:clamp(8px,3.35cqw,10px)}
+}
+#deck #keys .pad-glyph {margin:0;height:auto}
+#deck #keys .pad-glyph svg {
+  width:clamp(14px,min(8cqw,9.3cqh),32px);height:clamp(14px,min(8cqw,9.3cqh),32px);
+  filter:drop-shadow(0 1px #fff7);
+}
+#deck #keys .pad-name, #deck #keys #pad-finish .pad-name {
+  font:800 clamp(8px,min(3.55cqw,5.3cqh),14px)/1.08 'Helvetica Neue',Arial,sans-serif;
+  white-space:nowrap;letter-spacing:.015em;
+}
+#deck #keys .pad::before {
+  top:clamp(4px,2cqh,7px);left:clamp(5px,1.85cqw,8px);
+  font-size:clamp(9px,4.4cqmin,13px);line-height:1;letter-spacing:0;
+  color:#524a3d;opacity:1;
+}
+#deck #keys .pad::after {right:clamp(5px,2cqw,8px);top:clamp(5px,2.5cqh,9px);width:6px;height:6px}
+#app #deck #keys .pad.is-locked {
+  --cap:#444849; --skirt:#222525; --face:#deded8;
+  filter:none;cursor:help;opacity:1;
+  /* Let the keyboard animation finish behind the lock. Cancelling it
+     would replay the last keypress when a temporary lock clears. */
+  --travel:0px !important;transition:none;
+  text-shadow:0 1px 1px #111a;
+}
+#deck #keys .pad.is-locked .pad-glyph svg {filter:drop-shadow(0 1px 1px #0008)}
+#deck #keys .pad.is-locked::before {color:#ced1cf}
+#deck #keys #pad-finish .pad-name {color:inherit}
+#deck #keys .pad.is-locked::after {
+  content:""; display:block;width:10px;height:12px;top:clamp(4px,2cqh,7px);
+  box-shadow:none;border:0;border-radius:0;background:currentColor;
+  clip-path:polygon(0 100%,0 40%,14% 40%,14% 17%,31% 0,69% 0,86% 17%,86% 40%,66% 40%,66% 21%,34% 21%,34% 40%,100% 40%,100% 100%);
+}
+#deck #keys .pad.spent.is-locked::after {clip-path:polygon(0 50%,15% 34%,40% 58%,85% 5%,100% 20%,40% 90%)}
+#deck #keys #pad-finish .lock {display:none}
+#deck #keys #pad-finish .open {display:block}
+#deck #keys #finish-hint {color:inherit;text-shadow:inherit}
+#app[data-phase=prepare] #deck #keys #pad-finish:not(.is-locked)::after {background:#43352b;box-shadow:inset 1px 1px 2px #000}
+@container (height < 180px) {
+  #deck #keys .pad.is-locked::after {width:6px;height:8px;top:4px;right:4px}
+  #deck #keys .pad::after {width:4px;height:4px}
+  #deck #keys .pad::before {font-size:8px}
+}
+#app[data-phase='run'] #transport #activity {text-align:center;overflow-wrap:anywhere;line-height:1.08}
+#jo-line {
+  position:fixed; z-index:12; left:calc(var(--scr-x) + var(--scr-w) * .5);
+  top:calc(var(--scr-y) + var(--scr-h) * .91);transform:translate(-50%,-50%);
+  pointer-events:none; text-align:center; width:max-content; max-width:calc(var(--scr-w)*.92);
+  background:#100e0cd9;border-radius:3px;padding:.3em .65em;
+  color:#fff1da;font:600 clamp(12px,1.25vw,19px)/1.25 system-ui,sans-serif;
+}
+.monitor .who {white-space:nowrap;min-width:max-content}
+.monitor .mood {letter-spacing:0}
+#app #label {top:auto;bottom:0;transform:translateX(-50%);left:50%}
+@media (orientation:landscape) and (min-height:521px) {
+  :root {--k:clamp(.42,min(tan(atan2(100vw,1360px)),tan(atan2(100vh,645px))),2.4);
+    --stack:calc(607px * var(--k)); --inset-y:calc((100vh - var(--stack))/2)}
+  #stage {top:var(--inset-y);height:132px}
+  #deck {bottom:var(--inset-y);height:461px}
+  #keys {padding:14px 14px 18px}
+  .vents {left:var(--scr-x);right:calc(100vw - var(--scr-x) - var(--scr-w))}
+  #app #label {left:calc(var(--scr-x) + var(--scr-w) / 2);bottom:calc((100vh - var(--rail-b) - var(--rail-h))/2);transform:translate(-50%,50%)}
+  .upper {grid-template-columns:repeat(4,1fr)}
+  .upper i:nth-child(3){grid-column:auto}
+  .lower {grid-template-columns:1fr 1fr clamp(100px,13vw,164px) 1fr 1fr;column-gap:3%}
+  .lower i:nth-child(3){grid-column:4}
+  .lower i:nth-child(2){justify-self:end}
+  .lower i:nth-child(3){justify-self:start}
+  #app #label b {padding-inline:0 .06em}
+}
+@media (orientation:portrait) {
+  #app {--bottom-logo:calc(32px + env(safe-area-inset-bottom))}
+  #app #label {bottom:calc(env(safe-area-inset-bottom) + 5px)}
+  #deck {bottom:var(--bottom-logo)}
+  #app {--pb:calc(var(--bank) + 127px); --bank:calc(min(75vw + 49px,41vh,390px) + 94px + var(--bottom-logo));
+    --scr-h:min(calc(100vh - var(--pb) - 16px - 2 * var(--bezel-w)),75vw);
+    --scr-y:calc(100vh - var(--pb) - var(--bezel-w) - var(--scr-h));padding-top:calc(16px + var(--bezel-w))}
+  #deck {height:calc(var(--bank) - var(--bottom-logo) - 10px)}
+  #stage {bottom:var(--bank)}
+  #keys {padding:12px 12px 16px}
+}
+@media (orientation:portrait) and (max-height:669px) {
+  #app {--bank:calc(39vh + 75px + var(--bottom-logo));--pb:calc(var(--bank) + 110px)}
+  #app #label b {font-size:15px}
+  #deck {height:calc(var(--bank) - var(--bottom-logo) - 7px)}
+  #keys {padding:9px 10px 12px}
+}
+@media (orientation:landscape) and (max-height:520px) {
+  #app #label {left:calc(var(--scr-x) + var(--scr-w) / 2);bottom:2px}
+  #deck {bottom:7px;height:calc(100vh - 119px)}
+  #stage {top:6px}
+}
