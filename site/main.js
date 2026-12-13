@@ -5,6 +5,7 @@
 //
 // No build step, no libraries, nothing fetched but files beside the page: pictures as <img>, her numbers as a
 // module, sound by fetch.
+import { MovingProps } from './props.js';
 import { ROOM_VERT, WALL, galleryMesh, drawGallery } from './gallery.js';
 import { RoomEffects, PROPS } from './room-effects.js';
 import manifest from './assets/manifest.js';
@@ -534,7 +535,7 @@ function program(vs, fs) {
 }
 
 let P = null;
-let gallery, quad = null;
+let movingProps, gallery, quad = null;
 let dustBuf = null;
 let floatTargets = false;
 const targets = {};
@@ -564,6 +565,7 @@ function setup() {
     mix: program(VERT_TARGET, MIX_FRAG),
   };
   gallery = galleryMesh(gl);
+  movingProps = new MovingProps(gl,program);
   quad = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, quad);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -2330,10 +2332,13 @@ function draw() {
   };
   const drawHer = () => {
     const flying = !!lamp && lamp.flying;
-    if (showHer <= 0.003 && !joNow && !flying) return;
+    // The plant, ship and mug are always visible, even after Jo leaves.
     const scene = { f: targets.scene.f, w: targets.scene.w, h: targets.scene.h, depth: tex.depth };
     // (The lamp, while it is in the air, is drawn with them: each hides the other point by point.)
-    live.draw(v, scene, herLight, showHer, 0.1 * (1 - S.lampLevel), enc, joNow, flying ? (vp, layer) => lamp.draw(vp, layer, v, scene, herLight, enc) : null);
+    live.draw(v, scene, herLight, showHer, 0.1 * (1 - S.lampLevel), enc, joNow, (vp, layer) => {
+      if(flying) lamp.draw(vp, layer, v, scene, herLight, enc);
+      movingProps.draw(vp,tex.props,lampTint,tvL,effects,enc);
+    });
     if (joNow) {
       const c = live.jo.centre;
       const top = live.onScreen([c[0], c[1] + 0.8, c[2]], v);
@@ -2462,7 +2467,7 @@ async function main() {
   resize();
   tex.none = texture(null);
   // (The room as it was rendered again: scripts/proof/16-room-pack.mjs.)
-  const jobs = [loadTexture('depth', 'now_room_depth.webp', 'rgb'),loadTexture('wall','gallery_wall.webp','rgb')];
+  const jobs = [loadTexture('depth', 'now_room_depth.webp', 'rgb'),loadTexture('wall','gallery_wall.webp','rgb'),loadTexture('props','moving.webp','rgb')];
   for (const [name, info] of Object.entries(room2.room)) {
     jobs.push(loadTexture(`${name}_lo`, `now_${name}_lo.webp`, 'rgb'));
     if (info.hi) jobs.push(loadTexture(`${name}_hi`, `now_${name}_hi.webp`, 'rgb'));
