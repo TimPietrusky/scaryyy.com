@@ -1992,7 +1992,7 @@ function step(dt) {
   }
   if (lamp) lamp.step(dt);
   sound.foley?.step(man, S.phase==='run' && man?.ready && !man.gone && !man.dead && !kill && !sound.muted);
-  effects.step(dt, man, live, scare, radio, meter.distress, reduced.matches && !params.has('motion'));
+  effects.step(dt, man, live, scare, radio, meter.distress, reduced.matches && !params.has('motion'), sound.muted ? null : sound.foley);
   readPanel(dt);
   // Jo.
   if (S.jo === 'turning' && t - S.joAt > 0.3) {

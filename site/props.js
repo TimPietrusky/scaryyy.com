@@ -1,6 +1,7 @@
 // The actual Blender vertices, in the same depth-tested layer as the actors.
 // During the offline bake each prop saw the room lights but no other camera-
 // visible surfaces. The material coordinates stay attached as vertices move.
+import {BookRenderer} from './books.js';
 import {mesh,vertices,batches} from './assets/moving.js';
 
 const vertex = `#version 300 es
@@ -90,6 +91,7 @@ void main(){
 export class MovingProps {
   constructor(gl,program) {
     this.gl=gl;
+    this.books=new BookRenderer(gl,program);
     this.program=program(vertex,fragment);
     this.vao=gl.createVertexArray();
     gl.bindVertexArray(this.vao);
@@ -103,6 +105,7 @@ export class MovingProps {
   }
   draw(vp,maps,lamp,tv,fx,enc) {
     const {gl,program:{p,u}}=this;
+    this.books.draw(vp,lamp,tv,fx.books,enc);
     gl.useProgram(p);
     gl.bindVertexArray(this.vao);
     gl.activeTexture(gl.TEXTURE0);

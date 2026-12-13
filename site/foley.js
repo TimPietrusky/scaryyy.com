@@ -5,7 +5,7 @@ export class Foley {
   constructor(ctx, master) {
     this.ctx=ctx;
     this.master=master;
-    this.counts={cloth:0,breath:0,wood:0,rug:0};
+    this.counts={book:0,cloth:0,breath:0,wood:0,rug:0};
     this.send=ctx.createGain();
     const low=ctx.createBiquadFilter();
     low.frequency.value=2950;
@@ -48,6 +48,11 @@ export class Foley {
     gain.gain.exponentialRampToValueAtTime(.00005,t+length);
     this.output(src.connect(band).connect(gain),pan);
     src.start(t,.041*(this.counts[kind]++%5),length);
+  }
+  book(x,shelf){
+    const pan=panAt(x);
+    this.burst('book',pan,shelf>1?185:245,.33,.083);
+    this.burst('book',pan,1740,.096,.041);
   }
   step(man,active){
     if(!active || !man?.respiration){

@@ -1,3 +1,4 @@
+import {shelvedBooks,stepBooks} from './books.js';
 // The disturbance follows the actual animation clock, including early strikes.
 // Only explicit inputs and physical contact can disturb objects.
 const decay = (x,k,dt) => x * Math.exp(-k*dt);
@@ -16,6 +17,7 @@ function strength(at, [x,z], radius=1.5) {
 export class RoomEffects {
   constructor() { this.reset(); }
   reset() {
+    this.books=shelvedBooks();
     this.time = this.impacts = this.spill = this.smallTarget = this.target = this.travel = this.ship = this.stain = 0;
     this.small = this.smallV = this.leaf = this.swing = this.rock = this.cushion = this.surge = 0;
     this.leafV = this.swingV = this.rockV = this.cushionV = this.surgeV = 0;
@@ -61,13 +63,29 @@ export class RoomEffects {
     // A weak tremor can rattle the cup without spilling anything.
     if(table>.5) this.stain = Math.min(1,this.stain+.9*(table-.5));
   }
-  step(dt, man, live, scare, radio, fear, still) {
+  step(dt, man, live, scare, radio, fear, still, foley) {
     this.time+=dt;
     const s=scare.three;
     if(s?.running && !s.winding && s.count!==this.hit && s.held===null) {
       this.hit=s.count;
-      if(s.mode==='room' && !live.outside) this.impact(s.ceiling ?? live.at,1);
+      if(s.mode==='room' && !live.outside) {
+        const at=s.ceiling ?? live.at;
+        this.impact(at,1);
+        // Only a nearby room strike can dislodge a volume. The radio,
+        // a fall by Jo and a second press during the hit cannot do it.
+        if(!still){
+          const power=strength(at,[Math.max(3.3,Math.min(4.6,at.x)),.41]);
+          let delay=0;
+          for(const [i,b] of this.books.entries()){
+            if(b.age===null && power>[.18,.48,.74][i]){
+              b.age=-delay;
+              delay+=.145;
+            }
+          }
+        }
+      }
     }
+    stepBooks(this.books,dt,foley);
     if(man?.ready){
       const moving=man.state==='walk' && !man.gone;
       const near=moving && strength(man.root,plant,1.05)>0;
