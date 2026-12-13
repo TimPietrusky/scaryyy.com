@@ -87,8 +87,12 @@ const DOING = {
 /** The words under a resident who has gone (src/ui/hud.ts, the `.gone` line and the card's aria-label). */
 const GONE_LINE = 'left the house';
 // One presentation row per resident, independent of the action switches.
+let monitorTemplate;
 export function addMonitor(id, name, portrait) {
-  const row = document.getElementById('monitor-row').content.firstElementChild.cloneNode(true);
+  // Keep the first row in place. Copy it before adding live IDs and trails.
+  const first = document.getElementById('monitor-row');
+  if (first) monitorTemplate = first.cloneNode(true);
+  const row = first ?? monitorTemplate.cloneNode(true);
   row.id = id + '-meter';
   row.setAttribute('aria-label', name);
   row.querySelector('.portrait img').src = portrait;
@@ -102,7 +106,7 @@ export function addMonitor(id, name, portrait) {
     trail.setAttribute('opacity', offset > 2 ? '.12' : '.25');
     beam.before(trail);
   }
-  document.getElementById('residents').append(row);
+  if (!first) document.getElementById('residents').append(row);
   return row;
 }
 

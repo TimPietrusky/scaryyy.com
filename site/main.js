@@ -64,13 +64,17 @@ if (!gl) fail('no WebGL2', 'This browser cannot draw the room. Try another brows
 
 // ------------------------------------------------------------------ loading
 const loads = { total: 0, done: 0, failed: [] };
+const loader = $('room-load');
 let loadedShown = 0;
 const progress = () => {
-  const part = loads.total ? loads.done / loads.total : 0;
-  $('bar').style.transform = `scaleX(${part})`;
-  // (how far, in words on the card that starts it; never backwards, though more is asked for as it goes)
-  loadedShown = Math.max(loadedShown, Math.min(99, Math.round(part * 100)));
-  if (app.dataset.loading === 'true' && $('begin-go')) $('begin-go').textContent = `Loading the room: ${loadedShown}%`;
+  // The lamp and other dependent assets join the queue during loading.
+  // Never run the display backwards or report completion while work remains.
+  if (!loads.total || app.dataset.loading !== 'true') return;
+  const percent = Math.min(99, Math.round(100 * loads.done / loads.total));
+  if (percent <= loadedShown) return;
+  loadedShown = percent;
+  loader.setAttribute('aria-valuenow', String(percent));
+  $('room-percent').textContent = percent + '%';
 };
 function loadImage(file) {
   loads.total++;
@@ -580,15 +584,6 @@ function setup() {
 // room's canvas is, is kept as its place within #app; the narrow screen's pan (`follow`, which moves it by a
 // transform) is put back on from `pan.px`. Scare effects never move the cabinet.
 const layout = { dirty: true, app: { w: 0, h: 0, left: 0, top: 0 }, canvas: { w: 0, h: 0, x: 0, y: 0 } };
-// Allow room for all three rows and the scope, even on a short laptop.
-// The cabinet and its controls scale together. Phones have their own layout.
-function fitRack() {
-  const scale = Math.min(2.4, innerWidth / 1440, innerHeight / 715);
-  document.documentElement.style.setProperty('--k', String(Math.max(0.42, scale)));
-  layout.dirty = true;
-}
-fitRack();
-addEventListener('resize', fitRack);
 function measure() {
   if (!layout.dirty) return layout;
   layout.dirty = false;
@@ -1729,12 +1724,6 @@ function begin() {
 addEventListener('click', begin, true);
 addEventListener('touchend', begin, true);
 addEventListener('keydown', begin, true);
-$('begin')?.addEventListener('click', begin);
-/** Loaded: the goal card's Begin can be pressed. */
-function door() {
-  $('ready').disabled = false;
-  if ($('begin') && $('begin-go')) $('begin-go').textContent = 'Begin';
-}
 // The pads and the things in the room are the same controls. Project the
 // props through today's view, including the phone's crop and camera sway.
 function propAt(e) {
@@ -2538,14 +2527,15 @@ async function main() {
   // (What is loaded, as measured by the check on the built page: docs/proof/check.json.)
   $('built').textContent = `room and Jo built ${manifest.built} · ${SET} pictures, ${SET === 'full' ? '20.3' : '6.4'} MB · arrows or a tap walk her, J: Jo live`;
   if (loads.failed.length) fail(`Did not load: ${loads.failed.join(', ')}`);
-  app.dataset.loading = 'false';
+  if (app.dataset.failed === 'true') return;
   try {
     if (localStorage.getItem('proof.muted') === '1') toggleSound();
     if (localStorage.getItem('proof.hud') === 'off') toggleHud();
   } catch {
     // (No storage.)
   }
-  door();
+  app.dataset.loading = 'false';
+  for (const button of app.querySelectorAll('#transport button, #keys button')) button.disabled = false;
   S.fadeTo = 1;
   if (params.get('ui') === '0' || params.has('auto')) app.dataset.begun = 'true';
   requestAnimationFrame((now) => {

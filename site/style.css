@@ -28,7 +28,9 @@
   --screen-r: 14px;
   /* (the screen's bezel, outside edge to the room's: heavier on a larger screen; 8px and 10px on a phone, below) */
   --bezel-w: clamp(12px, 3vmin, 72px);
-  --k: 1;
+  /* Compute the rack scale before modules arrive. atan2 and tan give a
+     unitless length ratio on browsers without CSS length division. */
+  --k: clamp(.42, min(tan(atan2(100vw, 1440px)), tan(atan2(100vh, 715px))), 2.4);
 }
 
 /* (a length, so that what reads it, here and in the checks, gets pixels and not the formula) */
@@ -174,20 +176,6 @@ body {
   transition: opacity 0.4s ease-out;
 }
 
-
-/* (While it loads: the goal, how far, and Begin not yet pressable. Then where the page is, and Begin.) */
-#app[data-loading='true'] #phase {
-  display: none;
-}
-
-#ready:disabled {
-  cursor: progress;
-  background-color: var(--paper-lo);
-  background-blend-mode: normal;
-  box-shadow: none;
-  border-color: var(--ink-dim);
-  color: var(--ink-dim);
-}
 
 #phase {
   margin: 0;
@@ -372,9 +360,8 @@ body {
   transition: opacity 0.4s ease-out;
 }
 
-/* (While it loads the pads are seen where they will be, but quiet.) */
-#app[data-loading='true'] #deck {
-  opacity: 0.62;
+#app[data-loading='true'] button {
+  filter: saturate(.55) brightness(.68);
   pointer-events: none;
 }
 
@@ -527,38 +514,6 @@ body {
   box-shadow: inset 0 0 0 2.5px #f6d6cf, 0 0 0 2px #c74a3a, 0 0 18px 3px rgba(199, 74, 58, 0.6);
 }
 
-/* ---- while it loads, on the goal card: how far, in words and a bar (main.js `progress`); gone once loaded */
-.begin-go {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--ink-dim);
-  font-variant-numeric: tabular-nums;
-}
-
-#app[data-loading='false'] .begin-go,
-#app[data-loading='false'] .begin-bar {
-  display: none;
-}
-
-.begin-bar {
-  width: 100%;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--paper-lo);
-  box-shadow: inset 0 0 0 1px var(--ink);
-  overflow: hidden;
-}
-
-.begin-bar i {
-  display: block;
-  width: 100%;
-  height: 100%;
-  background: var(--gold);
-  transform-origin: left;
-  transform: scaleX(0);
-  transition: transform 0.2s ease-out;
-}
-
 #app[data-ui='0'] #label,
 #app[data-ui='0'] #stage,
 #app[data-ui='0'] #spot,
@@ -696,10 +651,8 @@ body {
     text-align: center;
   }
 
-  /* (the goal across the strip's top; while it loads, the bar and how far across it too) */
-  #steps,
-  .begin-bar,
-  .begin-go {
+  /* The goal spans the whole control strip. */
+  #steps {
     grid-column: 1 / -1;
   }
 
@@ -827,7 +780,7 @@ body {
    ring, the count) measures where it is (main.js boxes(), front.js). */
 @media (min-height: 521px) and (orientation: landscape) {
   :root {
-    /* (--k: the column's scale, 1 up to a 4K screen, where it is drawn larger: style.css's end) */
+    /* --k scales both the room margins and the control panel. */
     --edge: calc(22px * var(--k));
     --panel-w: 390px;
     --col: calc(var(--panel-w) * var(--k));
@@ -959,9 +912,7 @@ body {
     align-items: center;
   }
 
-  #steps,
-  .begin-bar,
-  .begin-go {
+  #steps {
     grid-column: 1 / -1;
   }
 
@@ -1084,22 +1035,6 @@ body {
 }
 
 
-.begin-go {
-  color: var(--key-dim);
-}
-
-.begin-bar {
-  height: 8px;
-  border-radius: 2px;
-  background: #0f0b05;
-  box-shadow: inset 0 0 0 1px #6b4a1c;
-}
-
-.begin-bar i {
-  background: repeating-linear-gradient(90deg, var(--amber) 0 8px, rgba(0, 0, 0, 0) 8px 10px);
-  box-shadow: 0 0 6px var(--amber-glow);
-}
-
 /* Begin: a lit amber key. */
 #ready {
   font-family: var(--font);
@@ -1130,8 +1065,9 @@ body {
   box-shadow: inset 0 2px 4px rgba(120, 60, 0, 0.6), 0 0 0 2px #121311;
 }
 
-/* (while it loads: unlit, its words still light on it) */
-#ready:disabled {
+/* The unlit key has exactly the same footprint as Begin. */
+#transport #ready:disabled {
+  text-shadow: none;
   background: linear-gradient(#5e5442, #4b4335) #534a3b;
   color: #f1e6cc;
   border-color: #1a1105;
@@ -1327,19 +1263,6 @@ body {
   }
 }
 
-/* A 4K screen (and a large one): the column drawn larger, so it keeps its share of the page. */
-@media (min-height: 1300px) and (min-width: 2400px) and (orientation: landscape) {
-  :root {
-    --k: 1.5;
-  }
-}
-
-@media (min-height: 1750px) and (min-width: 3200px) and (orientation: landscape) {
-  :root {
-    --k: 2;
-  }
-}
-
 /* A phone on its side: the plates smaller, the name in amber on the rack, no rails (no room for them). */
 @media (max-height: 520px) and (orientation: landscape) {
   :root {
@@ -1445,7 +1368,12 @@ body {
   opacity: 0.92;
 }
 .vents i {
-  background: url('ui/vent.svg') center / 14px min(34px, 100%) round no-repeat;
+  /* Centre an integer number of stamps. With fractional bank widths,
+     even a spaced repeat can lose its final inset in WebKit. */
+  width: 100%;
+  width: round(down, 100%, 14px);
+  justify-self: center;
+  background: url('ui/vent.svg') left center / 14px min(34px, 100%) space no-repeat;
 }
 .upper { top: 0; height: max(0px, var(--rail-t)); }
 .lower { bottom: 0; height: max(0px, 100vh - var(--rail-b) - var(--rail-h)); }
@@ -1768,9 +1696,7 @@ body {
   #deck .pad-name, #deck #pad-finish .pad-name { font-size: 12px; }
 
 }
-@media (orientation: landscape) and (min-height: 521px) and (max-width: 1100px) {
-  :root { --k: 0.8; }
-}
+
 @media (orientation: portrait), (max-height: 520px) {
   .vents, #deck .pad::after { display:none; }
   #label b { font-size: 17px; }
@@ -1812,8 +1738,6 @@ body {
   .trace svg, #deck .pad.is-hit { animation: none; }
 }
 
-#app[data-loading='true'] #ready { display:none; }
-#app[data-loading='true'] #stage { row-gap: 5px; }
 @media (max-height: 520px) and (orientation: landscape) {
   #label b { font-size: 15px; }
   #deck .pad-name { letter-spacing: 0; }
@@ -1840,7 +1764,6 @@ body {
   grid-template-columns: minmax(0,1fr) repeat(3, var(--key-size));
   gap: 9px;
 }
-#app[data-loading='true'] #transport { display:none; }
 #transport #ready, #app[data-phase='run'] #transport #activity {
   grid-column: 1;
   height: var(--key-size);
@@ -2159,3 +2082,46 @@ body {
   font: 700 var(--readout-size)/1.05 var(--font);
   letter-spacing: -.025em;
 }
+
+/* The loader sits inside the visible glass, including on phones where the
+   camera canvas extends under the bezel. It never occupies a grid track. */
+#room-load {
+  position: fixed;
+  inset: var(--scr-y) auto auto var(--scr-x);
+  width: var(--scr-w);
+  height: var(--scr-h);
+  border-radius: calc(var(--bezel-w) * .28);
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: clamp(8px, calc(var(--scr-h) * .035), 24px);
+  pointer-events: none;
+  color: var(--amber-hi);
+  font: 700 clamp(12px, calc(var(--scr-h) * .03), 20px)/1 var(--font);
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  text-shadow: 0 0 10px var(--amber-glow);
+  background: repeating-linear-gradient(#ffca6705 0 1px, transparent 1px 3px),
+    radial-gradient(ellipse at center, #261b0c 0%, #100e09 46%, #040504 86%);
+}
+#room-load svg {
+  width: min(58vw, calc(var(--scr-w) * .56), calc(var(--scr-h) * .86), 430px);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 4px var(--amber-glow));
+}
+#room-load circle { fill: currentColor; stroke: none; }
+#room-load #signal { stroke: var(--amber); stroke-opacity: .38; }
+#room-load use {
+  stroke-dasharray: 105 450;
+  animation: tune-in 1.65s linear infinite;
+}
+@keyframes tune-in { from { stroke-dashoffset: 105; } to { stroke-dashoffset: -450; } }
+#room-load b { display: inline-block; width: 3.5ch; text-align: right; }
+@media (prefers-reduced-motion: reduce) {
+  #room-load use { animation: none; stroke-dasharray: none; }
+}
+#app[data-loading='false'] #room-load, #app[data-failed='true'] #room-load { display: none; }
