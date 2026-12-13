@@ -12,11 +12,22 @@
     <circle r="8.95" fill="url(#dome)" stroke="#141414" stroke-opacity=".44" stroke-width=".58"/>
     <circle r="7.7" fill="none" stroke="#fff9dc" stroke-opacity=".28" stroke-width=".42"/>
     <path d="M-8-3Q-6-9 1-8M-5-5L-2-7" fill="none" stroke="#fff" stroke-opacity=".82" stroke-width=".75"/>
+  </g>
+  <g id="socket">
+    <use href="#drive" transform="translate(.1 .65)" stroke="#e9e4d8" stroke-opacity=".7" stroke-width="1"/>
+    <use href="#drive" fill="url(#well)" stroke="#181714" stroke-width=".65"/>
+    <use href="#drive" transform="scale(.74)" fill="#080704"/>
   </g></defs>
+  <style>
+    .corner { display: none }
+    .corner:target { display: inline }
+    .corner:target ~ #tl { display: none }
+  </style>
   <g transform="translate(14 14)">
     <use href="#head"/>
-    <use href="#drive" transform="translate(.1 .65) rotate(24)" stroke="#e9e4d8" stroke-opacity=".7" stroke-width="1"/>
-    <use href="#drive" transform="rotate(24)" fill="url(#well)" stroke="#181714" stroke-width=".65"/>
-    <use href="#drive" transform="rotate(24) scale(.74)" fill="#080704"/>
+    <use id="tr" class="corner" href="#socket" transform="rotate(68)"/>
+    <use id="bl" class="corner" href="#socket" transform="rotate(45)"/>
+    <use id="br" class="corner" href="#socket" transform="rotate(0)"/>
+    <use id="tl" href="#socket" transform="rotate(23)"/>
   </g>
 </svg>

@@ -1888,10 +1888,10 @@ function readPanel(dt) {
   const rate = absent ? '—' : String(Math.round(bpm));
   if (rateLabel.textContent !== rate) {
     rateLabel.textContent = rate;
+    meter.el.dataset.signal = absent ? 'lost' : bpm > 106 ? 'alarm' : 'on';
     // Change speed without jumping to a different phase of the trace.
     const trace = meter.el.querySelector('.trace svg').getAnimations?.()[0];
     trace?.updatePlaybackRate?.(bpm / 60);
-    meter.el.dataset.signal = absent ? 'lost' : bpm > 106 ? 'alarm' : 'on';
   }
   if (S.phase !== 'run') return;
   const activity = man?.dead && !man.killed ? 'Struggling' : meter.activity === 'routine' && man?.state !== 'sit' ? 'Returning to the couch' : activities[meter.activity];
@@ -1982,7 +1982,6 @@ function step(dt) {
   if (lamp) lamp.step(dt);
   sound.foley?.step(man, S.phase==='run' && man?.ready && !man.gone && !man.dead && !kill && !sound.muted);
   effects.step(dt, man, live, scare, radio, meter.distress, reduced.matches && !params.has('motion'), sound.muted ? null : sound.foley);
-  readPanel(dt);
   // Jo.
   if (S.jo === 'turning' && t - S.joAt > 0.3) {
     S.jo = 'react';
@@ -2026,6 +2025,8 @@ function step(dt) {
     S.again = -1;
     S.fadeTo = 1;
   }
+  // Refresh after either reset so the trace and mood return together.
+  readPanel(dt);
   moveDust(dt);
 }
 

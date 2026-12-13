@@ -988,9 +988,9 @@ body {
   pointer-events: none;
   background:
     url('ui/screw.svg') var(--sx) var(--sy1) / var(--screw) no-repeat,
-    url('ui/screw.svg') calc(100% - var(--sx)) var(--sy1) / var(--screw) no-repeat,
-    url('ui/screw.svg') var(--sx) var(--sy2) / var(--screw) no-repeat,
-    url('ui/screw.svg') calc(100% - var(--sx)) var(--sy2) / var(--screw) no-repeat,
+    url('ui/screw.svg#tr') calc(100% - var(--sx)) var(--sy1) / var(--screw) no-repeat,
+    url('ui/screw.svg#bl') var(--sx) var(--sy2) / var(--screw) no-repeat,
+    url('ui/screw.svg#br') calc(100% - var(--sx)) var(--sy2) / var(--screw) no-repeat,
     linear-gradient(#0d0e0d, #6f716e 16%, #dcdedb 40%, #a3a5a2 60%, #3c3e3b 84%, #111211) 0 var(--rail-t) / 100% var(--rail-h) no-repeat,
     linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0)) 0 calc(var(--rail-t) + var(--rail-h)) / 100% 7px no-repeat,
     linear-gradient(#0d0e0d, #6f716e 16%, #dcdedb 40%, #a3a5a2 60%, #3c3e3b 84%, #111211) 0 var(--rail-b) / 100% var(--rail-h) no-repeat,
@@ -1335,7 +1335,7 @@ body {
    around the screen and banks of punched vents above and below the unit. */
 #app::after {
   background-image:
-    url('ui/screw.svg'), url('ui/screw.svg'), url('ui/screw.svg'), url('ui/screw.svg'),
+    url('ui/screw.svg'), url('ui/screw.svg#tr'), url('ui/screw.svg#bl'), url('ui/screw.svg#br'),
     linear-gradient(#060908,#0a0c0d 25%,#8c8d81 39%,#343e40 56%,#151d20 85%,#060805),
     linear-gradient(#0009,transparent),
     linear-gradient(#060909,#0a0c0d 20%,#656a63 39%,#293335 60%,#151d20 85%,#060805),
@@ -1501,7 +1501,14 @@ body {
     repeating-linear-gradient(transparent 0 2px,#00000017 2px 3px);
   box-shadow: inset 0 1px #fff3da26, inset 0 -1px #ffe3b220, inset 1px 3px 4px #0006;
 }
-.monitor[data-mood='dead'] .mood { display: none; }
+/* Only death drains the amber from the monitor. Losing the signal
+   when Jo escapes keeps the warm tint and the separate Gone label. */
+.monitor[data-mood='dead'] {
+  color: #c5cbcd;
+  text-shadow: 0 0 5px #dce5ed38;
+}
+.monitor[data-mood='dead'] .portrait { opacity: 1; box-shadow: none; }
+.monitor[data-mood='dead'] .portrait img { filter: grayscale(1) contrast(1.15) brightness(1.26); }
 .trace {
   min-width: 0;
   max-height: 48px;
@@ -1547,8 +1554,8 @@ body {
     linear-gradient(#c2b9a5dd,#938a77df), url('ui/rack.webp');
   box-shadow: 0 0 0 2px #090a08, inset 0 2px 1px #f6f1dd, inset 0 -3px 1px #544f43,0 6px 8px #0009;
 }
-#residents { --tooling-y: -48px; }
-#keys { --tooling-y: -92px; }
+#residents { --tooling-y: -48px; border-image-source: url('ui/plate.svg#pulse'); }
+#keys { --tooling-y: -92px; border-image-source: url('ui/plate.svg#keys'); }
 #deck .monitor {
   border-radius: 8px;
   box-shadow: inset 0 3px 8px 2px #000, 0 0 0 2px #181613,0 1px 0 3px #f6edda70;

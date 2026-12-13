@@ -259,7 +259,7 @@ export class JoMeter {
     // (her voice, heard: jo.js counts the ones he took, as it does the screams)
     const voiced = !!man && (man.voiceN ?? 0) !== this.voiceWas && this.voiceWas !== null;
     if (man) this.voiceWas = man.voiceN ?? 0;
-    // Keep his final state until Start over. Only the flat trace remains.
+    // Keep the final reading until Start over.
     if (man?.killed) {
       this.activity = 'dead';
       this.render();
@@ -343,11 +343,11 @@ export class JoMeter {
       write(value);
     };
     put('mood', `${m.mood}|${m.word}`, () => {
-      this.moodLabel.textContent = m.mood === 'dead' ? '' : m.word;
+      this.moodLabel.textContent = m.word;
       this.el.dataset.mood = m.mood;
     });
     put('about', `${m.word}|${this.activity}`, () => this.el.setAttribute('aria-label',
-      m.mood === 'dead' ? 'Jo' : `Jo: ${m.mood === 'gone' ? GONE_LINE : m.word}. ${DOING[this.activity] ?? DOING.routine}.`));
+      m.mood === 'dead' ? 'Jo is dead.' : `Jo: ${m.mood === 'gone' ? GONE_LINE : m.word}. ${DOING[this.activity] ?? DOING.routine}.`));
   }
 
   /** Everything, as numbers: for the check. */

@@ -15,32 +15,42 @@
     <path d="M-8-3Q-6-9 1-8M-5-5L-2-7" fill="none" stroke="#fff" stroke-opacity=".82" stroke-width=".75"/>
   </g>
   <linearGradient id="edge" x2="0" y2="1"><stop offset="0" stop-color="#fff9e6"/><stop offset="0.07" stop-color="#c4baa7"/><stop offset="0.21" stop-color="#a09889"/><stop offset="0.62" stop-color="#8c8373"/><stop offset="0.94" stop-color="#5e584d"/><stop offset="1" stop-color="#342e25"/></linearGradient>
+  <g id="socket">
+    <use href="#drive" transform="translate(.1 .65)" stroke="#e9e4d8" stroke-opacity=".7" stroke-width="1"/>
+    <use href="#drive" fill="url(#well)" stroke="#181714" stroke-width=".65"/>
+    <use href="#drive" transform="scale(.74)" fill="#080704"/>
+  </g>
   </defs>
   <rect x="1" y="1" width="198" height="198" rx="10" fill="none" stroke="#100f0d" stroke-width="2"/>
   <rect x="3.15" y="3.15" width="193.7" height="193.7" rx="8.3" fill="none" stroke="url(#edge)" stroke-width="3.3"/>
   <rect x="5.1" y="5.1" width="189.8" height="189.8" rx="6.4" fill="none" stroke="#665840" stroke-opacity=".42" stroke-width=".7"/>
-  <g transform="translate(16 16)">
-    <use href="#head"/>
-    <use href="#drive" transform="translate(.1 .65) rotate(16)" stroke="#e9e4d8" stroke-opacity=".7" stroke-width="1"/>
-    <use href="#drive" transform="rotate(16)" fill="url(#well)" stroke="#181714" stroke-width=".65"/>
-    <use href="#drive" transform="rotate(16) scale(.74)" fill="#080704"/>
+  <!-- Same fixed domes on all plates. Only the recessed crosses turn.
+       Angles use a quarter turn since a Phillips recess repeats every 90°. -->
+  <style>
+    .set { display: none }
+    .set:target { display: inline }
+    .set:target ~ #transport { display: none }
+  </style>
+  <use href="#head" x="16" y="16"/>
+  <use href="#head" x="184" y="16"/>
+  <use href="#head" x="16" y="184"/>
+  <use href="#head" x="184" y="184"/>
+  <g id="pulse" class="set">
+    <use href="#socket" transform="translate(16 16) rotate(51)"/>
+    <use href="#socket" transform="translate(184 16) rotate(6)"/>
+    <use href="#socket" transform="translate(16 184) rotate(73)"/>
+    <use href="#socket" transform="translate(184 184) rotate(28)"/>
   </g>
-  <g transform="translate(184 16)">
-    <use href="#head"/>
-    <use href="#drive" transform="translate(.1 .65) rotate(64)" stroke="#e9e4d8" stroke-opacity=".7" stroke-width="1"/>
-    <use href="#drive" transform="rotate(64)" fill="url(#well)" stroke="#181714" stroke-width=".65"/>
-    <use href="#drive" transform="rotate(64) scale(.74)" fill="#080704"/>
+  <g id="keys" class="set">
+    <use href="#socket" transform="translate(16 16) rotate(79)"/>
+    <use href="#socket" transform="translate(184 16) rotate(34)"/>
+    <use href="#socket" transform="translate(16 184) rotate(11)"/>
+    <use href="#socket" transform="translate(184 184) rotate(56)"/>
   </g>
-  <g transform="translate(16 184)">
-    <use href="#head"/>
-    <use href="#drive" transform="translate(.1 .65) rotate(39)" stroke="#e9e4d8" stroke-opacity=".7" stroke-width="1"/>
-    <use href="#drive" transform="rotate(39)" fill="url(#well)" stroke="#181714" stroke-width=".65"/>
-    <use href="#drive" transform="rotate(39) scale(.74)" fill="#080704"/>
-  </g>
-  <g transform="translate(184 184)">
-    <use href="#head"/>
-    <use href="#drive" transform="translate(.1 .65) rotate(-6)" stroke="#e9e4d8" stroke-opacity=".7" stroke-width="1"/>
-    <use href="#drive" transform="rotate(-6)" fill="url(#well)" stroke="#181714" stroke-width=".65"/>
-    <use href="#drive" transform="rotate(-6) scale(.74)" fill="#080704"/>
+  <g id="transport">
+    <use href="#socket" transform="translate(16 16) rotate(17)"/>
+    <use href="#socket" transform="translate(184 16) rotate(62)"/>
+    <use href="#socket" transform="translate(16 184) rotate(39)"/>
+    <use href="#socket" transform="translate(184 184) rotate(84)"/>
   </g>
 </svg>
