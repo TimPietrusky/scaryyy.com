@@ -51,8 +51,8 @@ export class Radio {
       this.on = true;
       this.pad.classList.add('is-on');
       this.pad.setAttribute('aria-pressed', 'true');
-      this.stopAudio = tune(this.sound.ctx, this.sound.master, this.sound.foley);
-      this.caption('The old radio tunes itself. Three short notes, three long, three short.');
+      this.stopAudio = tune(this.sound);
+      this.caption('The radio crackles and plays a 1920s foxtrot, “The Crooked Step”.');
     }
     this.sound.play('click', { pan: 0.4, gain: 0.35 });
   }
@@ -70,62 +70,50 @@ export class Radio {
   }
 }
 
-// A shortwave receiver hunting for a signal. Only this bus is stopped by
-// the switch. Audio stays behind the game's master mute, including in tests.
-function tune(ctx, master, foley) {
-  if (!ctx || !master) return null;
+// A short sweep through static gives way to the record's own surface noise.
+// Keep the dial, the music and the room reflection on one cancellable bus.
+function tune(sound) {
+  const { ctx, foley } = sound;
+  if (!ctx || !foley) return null;
   const now = ctx.currentTime;
   const bus = ctx.createGain();
-  const pan = ctx.createStereoPanner?.();
-  if (pan) pan.pan.value = 0.4;
-  const output = pan ? bus.connect(pan) : bus;
-  output.connect(master);
-  if (foley) output.connect(foley.send);
+  foley.output(bus, 0.4);
   bus.gain.setValueAtTime(0, now);
-  bus.gain.linearRampToValueAtTime(1, now + 0.09);
-  const buffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.7), ctx.sampleRate);
-  const data = buffer.getChannelData(0);
-  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  bus.gain.linearRampToValueAtTime(1, now + 0.065);
   const hiss = ctx.createBufferSource();
-  hiss.buffer = buffer;
-  hiss.loop = true;
+  hiss.buffer = foley.noise;
   const filter = ctx.createBiquadFilter();
   filter.type = 'bandpass';
   filter.Q.value = 3;
-  filter.frequency.setValueAtTime(1800, now);
-  filter.frequency.exponentialRampToValueAtTime(410, now + 0.65);
-  filter.frequency.exponentialRampToValueAtTime(1150, now + 1.25);
+  filter.frequency.setValueAtTime(2100, now);
+  filter.frequency.exponentialRampToValueAtTime(480, now + 0.17);
+  filter.frequency.exponentialRampToValueAtTime(1250, now + 0.31);
   const noise = ctx.createGain();
-  noise.gain.setValueAtTime(0.22, now);
-  noise.gain.linearRampToValueAtTime(0.056, now + 1.4);
+  noise.gain.setValueAtTime(0.13, now);
+  noise.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
   hiss.connect(filter).connect(noise).connect(bus);
-  const tone = ctx.createOscillator();
-  const key = ctx.createGain();
-  tone.frequency.setValueAtTime(850, now);
-  tone.frequency.exponentialRampToValueAtTime(220, now + 0.65);
-  tone.frequency.exponentialRampToValueAtTime(525, now + 1.25);
-  key.gain.setValueAtTime(0.021, now);
-  key.gain.linearRampToValueAtTime(0, now + 1.25);
-  for (let t = 1.4; t < duration - 3.2; t += 4.25) {
-    let at = now + t;
-    for (const units of [1, 1, 1, 3, 3, 3, 1, 1, 1]) {
-      key.gain.setValueAtTime(0, at);
-      key.gain.linearRampToValueAtTime(0.047, at + 0.014);
-      at += units * 0.105;
-      key.gain.setValueAtTime(0.047, at);
-      key.gain.linearRampToValueAtTime(0, at + 0.022);
-      at += 0.105;
-    }
+  hiss.start(now, 0, 0.42);
+
+  let song, stopped = false;
+  function play() {
+    // The first tap starts the decoder. Join at the dial's elapsed time,
+    // even if that tap was Radio. A switch-off also cancels a pending decode.
+    const buffer = sound.buffers.radio;
+    const t = ctx.currentTime, elapsed = t - now;
+    if (stopped || !buffer || elapsed >= duration) return;
+    song = ctx.createBufferSource();
+    song.buffer = buffer;
+    song.connect(bus);
+    song.start(t, elapsed + (sound.lag.radio || 0), duration - elapsed);
   }
-  tone.connect(key).connect(bus);
-  for (const node of [tone, hiss]) {
-    node.start(now);
-    node.stop(now + duration);
-  }
+  if (sound.buffers.radio) play();
+  else sound.decoding.radio?.then(play);
   return () => {
+    stopped = true;
     const t = ctx.currentTime;
     bus.gain.cancelScheduledValues(t);
     bus.gain.setTargetAtTime(0, t, 0.009);
-    for (const node of [tone, hiss]) node.stop(t + 0.06);
+    hiss.stop(t + 0.06);
+    song?.stop(t + 0.06);
   };
 }

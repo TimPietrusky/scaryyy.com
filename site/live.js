@@ -14,6 +14,7 @@
 //
 // No library: plain WebGL2. Her numbers come as a module (assets/live/live.js), her pictures as <img>.
 import { LIVE, LIVE_DATA, PROBE_DATA, PROBES } from './assets/live/live.js';
+import {sideTable} from './debris.js';
 // Her hair's ribbons are AnyHair's (step 26, packed into assets/live/live.js). ?hair=old: step 8's instead (the film's
 // own strands, assets/live/hair_old.js), loaded only then: without it nothing more is loaded.
 const HAIR_OLD = typeof location !== 'undefined' && new URLSearchParams(location.search).get('hair') === 'old' ? await import('./assets/live/hair_old.js') : null;
@@ -1150,7 +1151,7 @@ void main() {
   vUv = aPos * 0.5 + 0.5;
   gl_Position = vec4(aPos, 0.0, 1.0);
 }`;
-const OVER_FRAG = `#version 300 es
+const OVER_FRAG = floatLayer=>`#version 300 es
 precision highp float;
 in vec2 vUv;
 out vec4 o;
@@ -1161,6 +1162,14 @@ void main() {
   // drawn smaller than they are; she is drawn at the canvas's own size, and is given the same softness here.)
   vec4 centre = texture(uLayer, vUv);
   vec4 ring = (texture(uLayer, vUv + uPx * vec2(1.15, 0.45)) + texture(uLayer, vUv + uPx * vec2(-0.45, 1.15)) + texture(uLayer, vUv + uPx * vec2(-1.15, -0.45)) + texture(uLayer, vUv + uPx * vec2(0.45, -1.15))) * 0.25;
+  // Photo and book textures already have their own filtering. Keep
+  // their covered interiors crisp, leaving partial MSAA edges alone.
+  // Float layers reserve a value just above one, RGBA8 the adjacent byte.
+  const float paper = ${floatLayer?'1.00390625':'254./255.'};
+  if (abs(centre.a-paper)<.0006 ${floatLayer?'':'&& ring.a>.20'}) {
+    o = vec4(centre.rgb,1.);
+    return;
+  }
   vec4 c = mix(centre, ring, .72);
   // Fill subpixel cracks surrounded by opaque hair. Keep premultiplied
   // colour and leave deliberate fades and the outer silhouette alone.
@@ -1324,6 +1333,37 @@ function clearRug(data, meta) {
   }
   data.occ_index=keep.subarray(0,end);
 }
+// The lighting pack still has the walnut table at the front of the room.
+// Move just its shadow mesh and walk mask, preserving the outer walls.
+function moveSideTable(data,meta) {
+  const {nav,occluders:{lo,hi}}=meta;
+  const {x,z,r}=sideTable,oldX=4.444,oldZ=4.08;
+  const index=Math.floor((oldZ-nav.z0)/nav.cell)*nav.w+Math.floor((oldX-nav.x0)/nav.cell);
+  if(data.nav_floor[index]<255)return; // a newer bake already has the move
+  const bits=data.nav=data.nav.slice(),height=data.nav_floor=data.nav_floor.slice();
+  for(let j=0;j<nav.h;j++)for(let i=0;i<nav.w;i++){
+    const u=nav.x0+(i+.5)*nav.cell,v=nav.z0+(j+.5)*nav.cell;
+    const n=j*nav.w+i,bit=1<<(7-(n&7));
+    if(u< nav.room.x1-nav.radius+nav.cell/2 && v<nav.room.z1-nav.radius &&
+       Math.hypot(u-oldX,v-oldZ)<r+nav.radius+nav.cell){
+      bits[n>>3]&=~bit;
+      height[n]=0;
+    }
+    const d=Math.hypot(u-x,v-z);
+    // Leave room for a planted leg when rounding the tabletop.
+    if(d<r+nav.radius+.15)bits[n>>3]|=bit;
+    if(d<r)height[n]=255; // baked height field saturates at 255 mm
+  }
+  const p=data.occ_pos=data.occ_pos.slice();
+  const scale=lo.map((a,i)=>(hi[i]-a)/65535);
+  const dx=Math.round((x-oldX)/scale[0]),dz=Math.round((z-oldZ)/scale[2]);
+  for(let i=0;i<p.length;i+=3){
+    const u=lo[0]+scale[0]*p[i],v=lo[2]+scale[2]*p[i+2],h=lo[1]+scale[1]*p[i+1];
+    if(h<-.001 || h>.69 || Math.hypot(u-oldX,v-oldZ)>r+.001)continue;
+    p[i]+=dx;
+    p[i+2]+=dz;
+  }
+}
 class Floor {
   constructor(nav, bits, floor, out = 0) {
     this.x0 = nav.x0;
@@ -1348,7 +1388,9 @@ class Floor {
       const more = new Uint8Array(Math.ceil((W * h) / 8)).fill(255);
       more.set(bits);
       const high = new floor.constructor(W * h);
-      high.set(floor);
+      // Extend the floor at ground level. The closed rows in the bake
+      // still contain the old side table's height at the monitor edge.
+      high.set(floor.subarray(0,(last+1)*W));
       for (let i = 0; i < W; i++) {
         if (shutAt(i, last)) continue;
         for (let j = last + 1; j < h; j++) more[(j * W + i) >> 3] &= ~(1 << (7 - ((j * W + i) & 7)));
@@ -1507,6 +1549,7 @@ export class Live {
     /** Each of the television's three shots: its light against the light that was measured (a colour). */
     this.tvShots = PROBES.tvShots ?? [[1, 1, 1], [1, 1, 1], [1, 1, 1]];
     clearRug(D,LIVE);
+    moveSideTable(D,LIVE);
     this.floor = new Floor(LIVE.nav, D.nav, D.nav_floor, options.out ?? Live.REACH);
     this.nb = LIVE.bones.length;
     this.bone = Object.fromEntries(LIVE.bones.map((n, i) => [n, i]));
@@ -1590,7 +1633,7 @@ export class Live {
       cast: compile(gl, SHADOW_VERT, CAST_FRAG, 'a shadow on the room'),
       seenVis: compile(gl, SEEN_VERT, SEEN_VIS_FRAG, 'where the light reaches'),
       seenMix: compile(gl, SEEN_VERT, SEEN_MIX_FRAG, 'how much of the light is straight'),
-      over: compile(gl, OVER_VERT, OVER_FRAG, 'her layer'),
+      over: compile(gl, OVER_VERT, OVER_FRAG(this.float), 'her layer'),
     };
     const buffer = (target, data) => {
       const b = gl.createBuffer();

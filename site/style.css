@@ -2076,11 +2076,13 @@ body {
 
 /* The loader sits inside the visible glass, including on phones where the
    camera canvas extends under the bezel. It never occupies a grid track. */
-#room-load {
+#room-load, #win-card {
   position: fixed;
   inset: var(--scr-y) auto auto var(--scr-x);
   width: var(--scr-w);
   height: var(--scr-h);
+}
+#room-load {
   border-radius: calc(var(--bezel-w) * .28);
   display: grid;
   place-content: center;
@@ -2205,6 +2207,24 @@ body {
 }
 #deck #keys .pad.is-locked .pad-glyph svg {filter:drop-shadow(0 1px 1px #0008)}
 #deck #keys .pad.is-locked::before {color:#ced1cf}
+/* A recessed light pipe on the key face. It sits clear of the skirt,
+   lock and shortcut, and never changes the size of the key. */
+#keys .unlock-trim {
+  display:none; position:absolute; pointer-events:none; overflow:visible;
+  left:4%; top:4%; width:92%; height:86%;
+  fill:none; stroke:#161918af; stroke-width:1.6;
+}
+#keys .pad.is-locked[data-unlock] .unlock-trim {display:block}
+#keys .unlock-trim .lit {
+  stroke:#ffdc75;stroke-width:1.8;
+  stroke-dasharray:var(--unlock) calc(1 - var(--unlock));
+  stroke-dashoffset:calc(var(--unlock) / 2);
+  filter:drop-shadow(0 0 1px #ff9000) drop-shadow(0 0 3px #ff9a16);
+  transition:stroke-dasharray .24s ease-out,stroke-dashoffset .24s ease-out;
+}
+@media (prefers-reduced-motion:reduce) {
+  #keys .unlock-trim .lit {transition:none}
+}
 #deck #keys #pad-finish .pad-name {color:inherit}
 #deck #keys .pad.is-locked::after {
   content:""; display:block;width:10px;height:12px;top:clamp(4px,2cqh,7px);
@@ -2404,11 +2424,68 @@ body {
 
 /* When the door closes behind Jo the same glass and key sockets carry
    the result. Size the lettering against the display, including short phones. */
-#victory, .exit-trace { display:none }
-#app[data-won=true] #goal,
-#app[data-won=true] #transport #activity,
+#victory, #failure, .exit-trace { display:none }
+/* The end card replaces the picture underneath the existing bezel. */
+#app[data-card] :is(#front,#spot,#jo-line) {visibility:hidden}
+#win-card:not([hidden]) {
+  z-index:-1;
+  display:flex;flex-direction:column;justify-content:center;align-items:center;
+  margin:0;padding:0;border:0;border-radius:0;
+  background:#030505;color:#ffdc94;cursor:pointer;white-space:nowrap;
+  font:700 calc(var(--scr-w) * .054)/1.16 var(--font);letter-spacing:-.05em;
+}
+/* Smoked tube behind the type, then the raster across both. The pattern
+   stays fixed to the glass while the room's render loop is paused. */
+#win-card::before, #win-card::after {
+  content:"";position:absolute;inset:0;pointer-events:none;
+}
+#win-card::before {
+  z-index:-1;
+  background:
+    radial-gradient(ellipse 52% 50% at 50% 42%,#9f621620,transparent),
+    radial-gradient(ellipse 70% 76% at 50% 48%,#232c29 5%,#142120 62%,#06090a 95%);
+  box-shadow:inset 0 0 .55em .08em #000a,inset 0 0 2em #02080788;
+}
+#win-card::after {
+  --dot:1px;
+  background:
+    radial-gradient(ellipse 68% 21% at 34% -4%,#dafaff21,transparent 90%),
+    radial-gradient(ellipse 9% 56% at 0% 40%,#defaff0f,transparent),
+    radial-gradient(ellipse 58% 7% at 60% 101%,#bddedb14,transparent),
+    repeating-linear-gradient(transparent 0 var(--dot),#01020452 calc(2 * var(--dot)) calc(3 * var(--dot))),
+    repeating-linear-gradient(90deg,#ff391008 0 var(--dot),#48ff9007 var(--dot) calc(2 * var(--dot)),#308aff08 calc(2 * var(--dot)) calc(3 * var(--dot)));
+  box-shadow:inset 0 1px 1px #e0fffc30,inset 0 -1px 2px #bdefff18;
+}
+#win-card:focus-visible {outline:2px solid var(--amber);outline-offset:-5px}
+#win-card strong {
+  font-weight:inherit;font-size:1.24em;line-height:1.08;text-align:center;white-space:normal;
+  text-shadow:-.023em 0 .012em #ff4d2977,.023em 0 .012em #45e9ff59,
+    0 0 .095em #ffb34697,0 0 .45em #ff9a005e;
+}
+#win-card .card-comment {
+  display:flex;align-items:center;gap:.32em;color:var(--paper);
+  margin:.85em 0 0;font-size:.82em;letter-spacing:-.03em;
+  filter:drop-shadow(0 0 .12em #fff0c568);
+}
+#win-card .card-comment svg {width:1.28em;height:1.28em}
+#win-card .card-play {
+  position:absolute;right:4%;bottom:6%;
+  font-size:max(11px,.46em);letter-spacing:-.025em;
+  color:var(--paper);font-weight:400;opacity:.88;text-shadow:0 0 .14em #ffe5b350;
+}
+#win-card .card-play b {color:var(--amber-hi)}
+@media (min-resolution:1.5dppx) {
+  #win-card::after {--dot:.5px}
+}
+/* On small 1x displays each scanline can span a whole letter stroke. */
+@media (max-width:600px) and (max-resolution:1.49dppx) {
+  #win-card::after {opacity:.55}
+}
+#app:is([data-won=true],[data-lost=true]) #goal,
+#app:is([data-won=true],[data-lost=true]) #transport #activity,
 #app[data-won=true] #jo-meter .trace { display:none }
-#app[data-won=true] #transport #ready { display:grid; white-space:nowrap; letter-spacing:.04em }
+#app:is([data-won=true],[data-lost=true]) #transport #ready { display:grid; white-space:nowrap; letter-spacing:.04em }
+#app[data-lost=true] #failure,
 #app[data-won=true] #victory {
   position:absolute;
   inset:0;
@@ -2420,7 +2497,7 @@ body {
   border-radius:inherit;
   background:radial-gradient(ellipse at 32% 56%,#ffb22620,transparent 71%);
 }
-#victory svg {
+#failure svg, #victory svg {
   width:13cqw;
   height:82cqh;
   fill:#ffda8b;
@@ -2428,33 +2505,27 @@ body {
 }
 #victory .crown {fill:#fff2ba}
 #victory .glint {transform-origin:center;transform-box:fill-box}
-#victory strong {
-  margin-left:2cqw;
+#failure strong, #victory strong {
+  margin-left:3cqw;
   color:#ffe3a2;
-  font-size:min(7.5cqw,58cqh);
+  font-size:min(7.7cqw,58cqh);
+  white-space:nowrap;
   text-transform:uppercase;
   letter-spacing:.035em;
   text-shadow:0 0 3px #ffc65d75,0 0 12px #f9982d80;
 }
-#victory-message {
-  max-width:9.25ch;
-  margin-left:4cqw;
-  padding-left:4cqw;
-  border-left:1px solid #e8ab516b;
-  box-sizing:content-box;
-  color:#ffcb78;
-  font:700 min(4.5cqw,34cqh)/1.07 var(--font);
-  letter-spacing:0;
+#app[data-lost=true] #failure {
+  background:radial-gradient(ellipse at 42% 52%,#ed331c30,transparent 82%),#33080366;
 }
-/* On the shallowest displays a single line leaves room for taller type. */
-@container (height < 32px) {
-  #victory-message {
-    max-width:none;
-    padding-left:3cqw;
-    margin-left:3cqw;
-    font-size:4cqw;
-    white-space:nowrap;
-  }
+#failure svg {
+  width:10cqw;
+  fill:#ff7354;
+  filter:drop-shadow(0 0 4px #ff321d90);
+}
+#failure .eyes {fill:none;stroke:#400e05;stroke-linecap:round;stroke-width:2.4}
+#failure strong {
+  color:#ff8569;
+  text-shadow:0 0 3px #ff886a80,0 0 12px #fb30169c;
 }
 #app[data-won=true] #jo-meter .exit-trace {
   display:flex;
@@ -2478,8 +2549,7 @@ body {
 .exit-trace svg:first-child {flex:1;min-width:0;mask-image:linear-gradient(90deg,transparent,#0006 29%,#fff)}
 .exit-trace svg:last-child {width:24%;margin-inline:2% 4%}
 @media (prefers-reduced-motion:no-preference) {
-  #victory strong, #victory-message { animation:phosphor-on .32s ease-out both }
-  #victory-message { animation-delay:.16s }
+  #failure svg, #failure strong, #victory strong { animation:phosphor-on .32s ease-out both }
   #victory .crown { animation:crown-seat .5s ease-out both }
   #victory .glint { animation:win-glint .48s .22s ease-out backwards }
   #victory .glint:last-child { animation-delay:.36s }

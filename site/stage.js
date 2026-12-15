@@ -1,5 +1,6 @@
 import {FinishSplash} from './finish-splash.js';
 import {Spectral} from './spectral.js';
+import {propTip} from './prop-tip.js';
 // Compare live props against the static room at the same parallax offset.
 export const roomMask=`
 uniform sampler2D depthTex;
@@ -81,6 +82,10 @@ void main(){
   // anchored to the floor and lever as the door swings.
   if(glow<0. || hardware>0)world.y+=max(0.,world.y-1.04)*clamp(world.z-1.28,-.45,1.15)*.29;
   gl_Position=vp*vec4(world,1.);
+  // The garden is a distant backdrop projected into the opening. Keep
+  // its framing, but let Jo cross the sill in front of it. The jamb,
+  // threshold and moving door still use their real depth.
+  if(glow < -2.5)gl_Position.z=gl_Position.w;
 }`;
 const frag=`#version 300 es
 precision highp float;
@@ -294,10 +299,12 @@ export class Stage {
       r=3*Math.PI*t;
       a=f.cast.angle+t*3.3;
     }
-    const age=f?.beam && !f.cast ? now-f.litAt : -1;
-    const tip=point(at,a,.315*Math.cos(r)-.128*Math.sin(r),.128*Math.cos(r)+.315*Math.sin(r),0);
+    // At book contact the light has already reached its endpoint.
+    const book=man.bookBeam;
+    const age=book ? .09 : f?.beam && !f.cast ? now-f.litAt : -1;
+    const tip=propTip(at,a,r);
     this.halo={origin:at,tip,a,r,now,age,charge:f?.cast?0:.43+.12*Math.sin(now*6),
-      goal:age>=0?f.beam:tip};
+      goal:book ?? (age>=0?f.beam:tip)};
   }
   draw(vp,lamp,tv,man,enc,live,view,room,still,effects,pigment) {
     this.count=0;

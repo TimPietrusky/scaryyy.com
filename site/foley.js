@@ -5,7 +5,7 @@ export class Foley {
   constructor(ctx, master) {
     this.ctx=ctx;
     this.master=master;
-    this.counts={book:0,cloth:0,breath:0,wood:0,rug:0};
+    this.counts={book:0,cloth:0,breath:0,wood:0,rug:0,creak:0,hook:0,frame:0};
     this.send=ctx.createGain();
     const low=ctx.createBiquadFilter();
     low.frequency.value=2950;
@@ -35,8 +35,8 @@ export class Foley {
     node.connect(this.master);
     if(wet)node.connect(this.send);
   }
-  burst(kind,pan,freq,amp,length){
-    const c=this.ctx, t=c.currentTime;
+  burst(kind,pan,freq,amp,length,delay=0){
+    const c=this.ctx, t=c.currentTime+delay;
     const src=c.createBufferSource(), gain=c.createGain(), band=c.createBiquadFilter();
     src.buffer=this.noise;
     band.type='bandpass';
@@ -49,10 +49,51 @@ export class Foley {
     this.output(src.connect(band).connect(gain),pan);
     src.start(t,.041*(this.counts[kind]++%5),length);
   }
-  book(x,shelf){
+  book(x,shelf,gain=1){
     const pan=panAt(x);
-    this.burst('book',pan,shelf>1?185:245,.33,.083);
-    this.burst('book',pan,1740,.096,.041);
+    this.burst('book',pan,shelf>1?185:245,.33*gain,.083);
+    this.burst('book',pan,1740,.096*gain,.041);
+  }
+  bookContact(kind,x,speed){
+    const pan=panAt(x),power=Math.min(1,.48+speed*.055);
+    if(kind==='beam'){
+      // Binding tears first, then staggered groups of light pages fan out.
+      this.burst('book',pan,335,.59,.117);
+      this.burst('cloth',pan,3900,.24,.086);
+      for(let i=0;i<7;i++){
+        const side=i%2 ? 1 : -1;
+        this.burst('cloth',pan+side*.15,3200-215*i,.092/(1+.38*i),
+          .12+i*.034,.028+i*i*.016);
+      }
+      return;
+    }
+    const kick=kind==='kick',body=kind==='hit';
+    this.burst('book',pan,kick?166:body?215:310,power*.56,kick?.119:.085);
+    this.burst('cloth',pan,body?920:2580,power*(body?.10:.22),body?.16:.051);
+    if(!body)this.burst('book',pan,1740,power*.09,.064,.03);
+  }
+  frameCreak(x,height){
+    // The hanging wire rubs against a dry pin. Let the moving resonance
+    // hesitate with the frame before the short catch on its return.
+    const c=this.ctx,t=c.currentTime,pan=panAt(x),pitch=570-height*510;
+    const src=c.createBufferSource(), gain=c.createGain(), band=c.createBiquadFilter();
+    src.buffer=this.noise;
+    band.type='bandpass';
+    band.Q.value=15;
+    for(const [offset,note,level] of [[0,1,0],[.03,.96,.33],[.08,1.3,.52],[.11,1.23,.23],[.17,1.56,.5],[.22,1.43,.04],[.29,1.23,.23],[.36,1.12,0]]){
+      band.frequency.linearRampToValueAtTime(pitch*note,t+offset);
+      gain.gain.linearRampToValueAtTime(level,t+offset);
+    }
+    this.output(src.connect(band).connect(gain),pan);
+    src.start(t,.064*(this.counts.creak++%6),.37);
+  }
+  frameCatch(x){
+    this.burst('hook',panAt(x),1540,.125,.043);
+  }
+  frameImpact(x,speed,rug){
+    const pan=panAt(x), level=Math.min(1,Math.sqrt(speed/4.5));
+    this.burst('frame',pan,rug?260:355,level*(rug?.39:.54),.099);
+    this.burst('frame',pan,rug?1250:2880,level*(rug?.066:.29),.032);
   }
   step(man,active){
     if(!active || !man?.respiration){

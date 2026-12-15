@@ -1,4 +1,4 @@
-import {Haunting,basics,replies} from './progression.js';
+import {Haunting,basics,replies,WHISPERS_REQUIRED} from './progression.js';
 import {dropBook,shelfPick} from './books.js';
 import {Stage,DOOR_SHIFT} from './stage.js';
 // The living room, pre-rendered, played back, with a live figure in it. The room and Jo were path-traced offline
@@ -9,7 +9,7 @@ import {Stage,DOOR_SHIFT} from './stage.js';
 // No build step, no libraries, nothing fetched but files beside the page: pictures as <img>, her numbers as a
 // module, sound by fetch.
 import { MovingProps } from './props.js';
-import { ROOM_VERT, WALL, galleryMesh, drawGallery, drawLooseFrames } from './gallery.js';
+import { WALL, galleryMesh, drawGallery, dropFrame } from './gallery.js';
 import { RoomEffects, PROPS } from './room-effects.js';
 import manifest from './assets/manifest.js';
 import room2 from './assets/room2.js';
@@ -154,6 +154,13 @@ void main() {
 
 // The room: the light passes added up, each with its own strength, then the people's shadows laid over.
 // (Stored as the square root of linear light; \`hi\` is what was brighter than the first picture could hold.)
+const ROOM_VERT = `#version 300 es
+in vec2 aPos;
+out vec2 vUv;
+void main(){
+  vUv=vec2(aPos.x*.5+.5,.5-aPos.y*.5);
+  gl_Position=vec4(aPos,0.,1.);
+}`;
 const ROOM_FRAG = `#version 300 es
 precision highp int;
 precision highp float;
@@ -204,14 +211,14 @@ void main() {
   vec2 uv = base + uShear * (d - uPivot);
   d = texture(uDepth, uv).r;
   uv = base + uShear * (d - uPivot);
-  uv = uPrint==0 ? disturbed(uv) : vUv;
+  uv = disturbed(uv);
   // Extend the wood texture only. Keep the actual floor coordinate for
   // lighting, contact shadows and stains on the boards by the door.
   vec2 roomUv=uv;
-  // The tabletop ends at .869 and the baked wall starts at .89.
+  // The baked wall starts at .89, just beyond the strip of floorboards.
   // Ease into the clear strip beyond its rim with a continuous slope,
   // keeping each board and its contact shadow on the same scanline.
-  if(uPrint==0 && uv.x>.873 && uv.y>.739)
+  if(uv.x>.873 && uv.y>.739)
     uv.x=.873+.012*(1.-exp(-83.3333*(uv.x-.873)));
   // The television's picture can slip (a vertical roll): only inside its screen.
   vec2 tuv = uv;
@@ -228,7 +235,7 @@ void main() {
   // programme, also exclude the emitter bleeding from adjacent texels.
   if (screenBounds > onScreen) tvPass = min(tvPass, vec3(.035));
   vec3 rest = light(uRestLo, uRestHi, uv) * uRestW;
-  if(uPrint==0 && uv.y<.71 && uv.x>.19 && uv.x<.87) wall(uv,lamp,tvPass,rest);
+  if(uv.y<.71 && uv.x>.19 && uv.x<.87) wall(uv,lamp,tvPass,rest);
   vec3 tv = tvPass * uTvLight;
   // (Eyes that have opened up for a dark room still see the picture on the screen, not a white rectangle.)
   vec2 soft = smoothstep(vec2(0.0), vec2(0.03), in01) * smoothstep(vec2(0.0), vec2(0.03), 1.0 - in01);
@@ -275,6 +282,7 @@ void main() {
   float shaft = 1.0 - smoothstep(edge, edge + 0.04 + 0.15 * fromDoor, gap);
   rest += vec3(.049,.064,.082) * shaft * exp(-fromDoor) * smoothstep(.08,.95,uDoorOpen) * (1.0 - smoothstep(0.0,0.15,at.y));
   vec3 c = lamp + tv + rest;
+  if(roomUv.y>.67)c*=printShade(at);
   c *= footShade(uFoot0, at, 0.085) * footShade(uFoot1, at, 0.085) * footShade(uUnder, at, 0.27);
   c *= footShade(uJoFoot0, at, 0.1) * footShade(uJoFoot1, at, 0.1) * footShade(uJoUnder, at, 0.3);
   // Colour drains from the objects close to her. The TV glass stays emissive.
@@ -282,7 +290,7 @@ void main() {
   float cold = (1.0 - smoothstep(0.0, 2.7, dot(rel,rel))) * uPresence.z * (1.0 - onScreen);
   c = mix(c, dot(c, vec3(0.21, 0.72, 0.07)) * vec3(0.39, 0.74, 1.0), cold * 0.85);
   c = radioLight(at, c);
-  c = glassAndWood(c,roomUv,in01,onScreen);
+  c = glassAndWood(c,at,in01,onScreen);
   if(uJoUnder.y>0.){
     vec2 d=(at.xz-uJoUnder.xz)*vec2(1.,4.);
     float board=1.-smoothstep(.05,.4,abs(at.y));
@@ -293,10 +301,6 @@ void main() {
   c *= mix(1.0, uCutHold, texture(uDepth, uv).g);
   float jo = mix(shade(uJoShadow, uJoAt0, uJoRect0, uv), shade(uJoShadow, uJoAt1, uJoRect1, uv), uShadow.y);
   c *= mix(1.0, jo, uShadow.x) * mix(1.0, shade(uGhostShadow, uGhostAt, uGhostRect, uv), uShadow.z);
-  if(uPrint!=0) {
-    o = vec4(uEnc > 0.5 ? sqrt(min(c / 8.0, 1.0)) : c, frameCoverage());
-    return;
-  }
   // (A patch is laid over the room with a soft edge.)
   vec2 pin = uv * uSub.zw + uSub.xy;
   vec2 pe = smoothstep(vec2(0.0), uPatch.xy, pin) * smoothstep(vec2(0.0), uPatch.xy, 1.0 - pin);
@@ -717,6 +721,9 @@ const S = {
   fadeTo: 1,
   again: -1,
   won: false,
+  failed: false,
+  pendingThrows: 0,
+  photoRound: 0,
   held: false,
   stir: 0,
   /**
@@ -851,6 +858,7 @@ function joSees() {
 /** Start over: back to Prepare (through black). She keeps her spot. */
 function startOver() {
   if (S.again >= 0) return;
+  if (!winCard.hidden) setWinCard(false);
   sound.stopVictory();
   sound.plasma?.stop(true);
   clearLines();
@@ -871,16 +879,18 @@ const PHASES = {
 function showPhase() {
   const [name, line, button] = PHASES[S.phase];
   app.dataset.phase = S.phase;
-  if (app.dataset.won !== String(S.won)) {
+  const result = S.failed ? 'Mission failed' : S.won ? 'You win' : '';
+  const replay = S.failed ? 'Try again' : winCard.hidden ? 'Continue' : 'Back';
+  if (app.dataset.won !== String(S.won) || app.dataset.lost !== String(S.failed)) {
     app.dataset.won = String(S.won);
+    app.dataset.lost = String(S.failed);
     $('steps').dataset.complete = String(S.won);
-    $('steps').setAttribute('aria-label', S.won ? 'Goal complete' : 'Goal');
-    $('victory-message').textContent = S.won ? 'The house is yours' : '';
+    $('steps').setAttribute('aria-label', result || 'Goal');
   }
-  $('phase-name').textContent = S.won ? 'You win' : name;
-  $('phase-line').textContent = S.won ? 'Play again or restart to prepare.' : line;
-  $('ready-name').textContent = S.won ? 'Play again' : button;
-  $('ready').setAttribute('aria-label', S.won ? 'Play again' : S.phase === 'count' ? 'Cancel the count' : `Begin: a count from ${COUNT}, then it starts`);
+  $('phase-name').textContent = result || name;
+  $('phase-line').textContent = result ? replay+' or restart to prepare.' : line;
+  $('ready-name').textContent = result ? replay : button;
+  $('ready').setAttribute('aria-label', result ? replay : S.phase === 'count' ? 'Cancel the count' : `Begin: a count from ${COUNT}, then it starts`);
 }
 // Only the last step through the door wins. Keep the room live after
 // the exit, with a single cue even if the player stays in it for a while.
@@ -892,15 +902,39 @@ function win() {
   showPhase();
   sound.victory();
 }
-/** Ready starts the count. The same key or Escape cancels it. */
+const winCard = $('win-card');
+let resumeRoomAudio = false;
+winCard.addEventListener('click', () => setWinCard(false));
+function setWinCard(show) {
+  winCard.hidden = !show;
+  app.toggleAttribute('data-card', show);
+  $('keys').inert = show;
+  showPhase();
+  if (show) {
+    walking.clear();
+    steer();
+    caption(winCard.textContent.trim());
+    resumeRoomAudio = sound.ctx?.state === 'running';
+    if (resumeRoomAudio) sound.ctx.suspend();
+  } else {
+    if (resumeRoomAudio) sound.ctx.resume();
+    resumeRoomAudio = false;
+    $('ready').focus({preventScroll:true});
+  }
+}
+/** Ready starts the count, cancels it, or continues from a win. */
 function ready() {
   if (app.dataset.loading === 'true' || S.again >= 0) return;
   begin();
+  if (S.won) {
+    setWinCard(winCard.hidden);
+    return;
+  }
   if (S.phase === 'count') {
     cancelCount();
     return;
   }
-  if (S.phase !== 'prepare' && !S.won) return;
+  if (S.phase !== 'prepare' && !S.won && !S.failed) return;
   scare.release();
   reset('count');
   S.countAt = S.time;
@@ -938,7 +972,11 @@ function countStep() {
   sound.tock(false);
 }
 function reset(to = 'prepare') {
+  // A replay advances the six releases once, never again on countdown zero.
+  if(to==='prepare' || S.won || S.failed)S.photoRound=(S.photoRound+1)%6;
   S.won = false;
+  S.failed = false;
+  S.pendingThrows = 0;
   sound.stopVictory();
   sound.plasma?.stop(true);
   clearLines();
@@ -962,7 +1000,7 @@ function reset(to = 'prepare') {
   $('pad-voice').classList.remove('is-on');
   notice = null;
   house.reset();
-  effects.reset();
+  effects.reset(S.photoRound);
   if (scare.three) scare.three.constructor.lensHits = 0;
   radio.reset();
   S.lampOn = true;
@@ -1255,7 +1293,11 @@ function speak() {
     game.listening = false;
     if (S.phase === 'run' && man?.ready && !man.gone && !man.fright && S.again < 0) {
       man.hearVoice(from);
-      if (game.lines < 2) line(++game.lines === 1 ? 'jo_who' : 'jo_hell');
+      if (game.lines < WHISPERS_REQUIRED) {
+        game.lines++;
+        if (game.lines === 1) line('jo_who');
+        else if (game.lines === WHISPERS_REQUIRED) line('jo_hell');
+      }
     }
   }, (said.seconds + 0.25) * 1000);
 }
@@ -1305,10 +1347,11 @@ function finishPad() {
     $('deck').dataset.ready = String(ready);
   }
   const hint = !open && S.time < explainUntil ? finishHint() : null;
-  const goal = S.won ? 'You win. The house is yours.' : ready ? 'Finish It is ready.' : hint ? hint.message :
+  const goal = S.failed ? 'Mission failed. Jo died inside the house.' : S.won ? 'You win.' : ready ? 'Finish It is ready.' : hint ? hint.message :
     man?.dead ? '' : man?.fright ? 'Jo is trying to flee.' : '';
   if ($('goal-status').textContent !== goal) $('goal-status').textContent = goal;
   const el = $('pad-finish');
+  syncTrim(el, 'finish', !open);
   const disabled = String(!open || busy);
   if (el.getAttribute('aria-disabled') !== disabled || finishOpen !== open) {
     el.setAttribute('aria-disabled', disabled);
@@ -1340,6 +1383,7 @@ function finishIt() {
   }
   sound.plasma?.stop(true);
   clearLines();
+  man.cancelBookResponse?.(true);
   kill = {t:0, opacity:S.ghostOpacity, ghost:createGhostFinish(live), jo:createJoFinish(man)};
   walking.clear();
   steer();
@@ -1364,6 +1408,10 @@ function killStep(dt) {
     K.jo(next);
     if(next>=KILL.hit && !man.impactAt){
       man.finishImpact();
+      S.failed=true;
+      explainUntil=0;
+      notice=null;
+      showPhase();
       caption('Jo is dead.');
     }
     K.ghost.step(next,next-K.t,man);
@@ -1466,33 +1514,68 @@ function lockReason(key) {
     const reason=game.lock(key);
     if(reason) return reason;
   }
-  if(key==='books' && effects.books.every(b=>b.age!==null)) return 'Shelf empty';
+  if(key==='books' && effects.books.every(b=>b.age!==null))
+    return throwBlocked() ? 'Shelf empty' : 'Shelf empty · use Throw Book';
   if(key==='frame' && effects.frames.every(f=>f.age!==null)) return 'Wall empty';
   return '';
 }
 function actionReason(key,lock=lockReason(key)){
-  return lock || (key==='throw' ? effects.debris.throwReason() : '');
+  if(lock || key!=='throw')return lock;
+  if(effects.paperBursts.length || effects.books.some(b=>b.flight))return '';
+  return effects.debris.throwReason();
+}
+// One deliberate press per throw. Choose the next intact book at launch,
+// since a bouncing book may have burst between the tap and the last hit.
+function launchNextBook(){
+  if(!S.pendingThrows)return;
+  if(S.again>=0 || actionReason('throw')){
+    S.pendingThrows=0;
+    return;
+  }
+  if(effects.paperBursts.length && !effects.books.some(b=>b.body || b.flight))effects.recallBook();
+  if(effects.debris.throwBook(throwBlocked))S.pendingThrows--;
 }
 const powerKeys = [...basics,'books','frame','voice','tv','ghost','scare','throw'];
+// A closed path starting halfway down the left edge. Split the lit
+// length evenly around the origin so both ends reach the right together.
+const trimPath = 'M0 50V6Q0 0 6 0H94Q100 0 100 6V94Q100 100 94 100H6Q0 100 0 94Z';
+const trimTemplate = document.createElement('template');
+trimTemplate.innerHTML = `<svg class="unlock-trim" aria-hidden="true" focusable="false"
+  viewBox="0 0 100 100" preserveAspectRatio="none">
+  <path d="${trimPath}"/>
+  <path class="lit" pathLength="1" d="${trimPath}"/>
+</svg>`;
+function syncTrim(pad, key, locked) {
+  const progress = locked && S.phase==='run' && S.again<0 && !kill && !man?.dead && !man?.gone
+    ? game.unlockProgress(key, man) : null;
+  if (progress === null) {
+    if (pad.hasAttribute('data-unlock')) {
+      delete pad.dataset.unlock;
+      pad.style.removeProperty('--unlock');
+    }
+    return;
+  }
+  if (pad.dataset.unlock === String(progress)) return;
+  if (!pad.querySelector('.unlock-trim')) pad.append(trimTemplate.content.cloneNode(true));
+  pad.dataset.unlock = String(progress);
+  pad.style.setProperty('--unlock', String(progress));
+}
 function syncKeys() {
   for (const key of powerKeys) {
     const pad=$('pad-'+key);
     const lock=lockReason(key), reason=actionReason(key,lock);
-    // Ivory means unlocked. The indicator lights when there's an actual
-    // book to lift. A premature press only explains what's missing.
-    const locked=!!reason && (S.phase!=='run' || !!lock || reason==='No books left');
+    const locked=!!reason && (S.phase!=='run' || !!lock);
+    syncTrim(pad, key, locked);
     if(pad.dataset.reason===reason && pad.classList.contains('is-locked')===locked)continue;
-    if(key==='throw'){
-      pad.classList.toggle('is-on',!reason);
-      if($('action-text').dataset.waiting===key){
-        if(notice?.text===pad.dataset.reason)notice=null;
-        describeAction(key,pad,reason);
-      }
+    if(key==='throw')pad.classList.toggle('is-on',!reason);
+    if($('action-text').dataset.waiting===key){
+      if(notice?.text===pad.dataset.reason)notice=null;
+      describeAction(key,pad,reason);
     }
     pad.dataset.reason=reason;
     if(locked)pad.classList.remove('is-hit');
     pad.classList.toggle('is-locked',locked);
-    pad.classList.toggle('spent',reason==='Shelf empty'||reason==='Wall empty'||reason==='No books left');
+    pad.classList.toggle('spent',reason.startsWith('Shelf empty') || reason==='Wall empty');
 
     pad.setAttribute('aria-disabled',String(!!reason));
     pad.setAttribute('aria-label',pad.querySelector('.pad-name').textContent+(reason?'. '+reason:''));
@@ -1505,33 +1588,46 @@ function landed(key, from) {
   caption(key==='books'?'A book hits the floor.':'The photograph hits the floor.');
   line(game.landed.size===1 ? 'jo_cut' : 'jo_off');
 }
-effects.onHit=()=>{
-  if (throwBlocked()) return;
-  if(S.phase==='run') game.hits=Math.min(3,game.hits+1);
-  man.jolt={t:0,size:1.12,side:game.hits%2?1:-1,shudder:34};
+function bookHit(count=true){
+  if(count) game.hits=Math.min(3,game.hits+1);
   sound.play('grunt',{gain:.7});
-  caption(S.phase==='run'?'A book hits Jo. '+game.hits+' of 3.':'A book hits Jo.');
+  caption('A book hits Jo. '+game.hits+' of 3.');
+}
+effects.onHit=(point,incoming)=>{
+  if(S.phase!=='run' || throwBlocked())return;
+  if(!man.bookResponse('hit',point,incoming))
+    man.jolt={t:0,size:1.12,side:game.hits%2?1:-1,shudder:34};
+  bookHit();
+};
+effects.onBookReaction=(kind,point,incoming,book)=>{
+  if(S.phase!=='run' || throwBlocked())return;
+  if(!sound.muted)sound.foley?.bookContact(kind,point[0],Math.hypot(...incoming));
+  if(kind==='hit'){
+    // The same ricochet can startle him repeatedly, but earns only one hit.
+    bookHit(!book.countedHit && !book.spent);
+    book.countedHit=true;
+  }
+  else caption(kind==='beam'?'The book bursts into loose pages.':
+    kind==='kick'?'Jo kicks a book away.':'Jo punches a book away.');
 };
 const ACTIONS = {
   'pad-books':selected=>dropBook(effects.books,selected),
-  'pad-frame':()=>{
-    const frame=effects.frames.find(f=>f.age===null);
-    if(frame) frame.age=0;
-  },
+  'pad-frame':selected=>dropFrame(effects.frames,selected,i=>effects.frameAngle(i)),
   'pad-throw':()=>{
-    effects.debris.throwBook(throwBlocked);
+    S.pendingThrows++;
+    launchNextBook();
   },
   'pad-radio': () => radio.toggle(), 'pad-lamp': () => cutLamp(S.lampOn), 'pad-ghost': () => showGhost(!S.ghost), 'pad-scare': jumpScare, 'pad-voice': speak, 'pad-finish': finishIt, 'pad-tv': flashTv, 'pad-hud': toggleHud, 'pad-again': startOver, 'pad-sound': toggleSound };
 const keyHelp={
   lamp:()=>S.lampOn?'switch the lamp off':'switch the lamp on',
   tv:()=>'flash the ghost on the tv',
-  radio:()=>radio.on?'turn the radio off':'turn the radio on',
+  radio:()=>radio.on?'turn the radio off':'play a 1920s foxtrot',
   books:()=>'drop one book from the shelf',
   frame:()=>'knock one photo off the wall',
   voice:()=>'whisper',
   ghost:()=>S.ghost?'hide the ghost':'reveal the ghost where you placed her',
   scare:()=>'jump scare',
-  throw:()=>'throw a fallen book',
+  throw:()=>'throw a book',
   finish:() => finishable()?'stop the escape':finishHint()===finishHints.fear?'wait for the escape to start':finishHint()?.key.replace(/\s+/g,' '),
 };
 function describeAction(key,pad,reason) {
@@ -1543,6 +1639,7 @@ function describeAction(key,pad,reason) {
 }
 function press(id, byKey, selected) {
   const pad = $(id);
+  if (!winCard.hidden && pad.closest('#keys')) return;
   if (kill && pad.closest('#deck')) return;
   if (S.again>=0 && pad.closest('#keys')) return;
   const key=id.slice(4);
@@ -1636,6 +1733,12 @@ function steer() {
 addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const key = e.key.toLowerCase();
+  if (!winCard.hidden && (key === 'escape' || key === 'enter')) {
+    e.preventDefault();
+    if (!e.repeat) setWinCard(false);
+    return;
+  }
+  if (!winCard.hidden && WALK[key]) return;
   if (WALK[key] && !kill && app.dataset.loading !== 'true') {
     e.preventDefault();
     walking.add(key);
@@ -1648,7 +1751,7 @@ addEventListener('keydown', (e) => {
   // clicked last, which Enter would press again.)
   if (key === 'enter') {
     e.preventDefault();
-    if (S.phase !== 'run' || S.won) sound.play('press', { gain: 0.3 });
+    if (S.phase !== 'run' || S.won || S.failed) sound.play('press', { gain: 0.3 });
     ready();
     return;
   }
@@ -1680,7 +1783,7 @@ addEventListener('touchend', begin, true);
 addEventListener('keydown', begin, true);
 // The pads and the things in the room are the same controls. Project the
 // props through today's view, including any action push-in.
-function propAt(e, selectBook=false) {
+function propAt(e, select=false) {
   if (!live?.ready || live.outside || kill || scare.showing || app.dataset.loading === 'true') return null;
   const { box } = boxes();
   const v = view();
@@ -1692,9 +1795,23 @@ function propAt(e, selectBook=false) {
   };
   if (!S.lampBroken && hit(live.meta.lamp.at, 0.49, 0.39)) return 'pad-lamp';
   if (hit([DIAL[0], DIAL[1] + 0.08, DIAL[2]], 0.52, 0.33)) return 'pad-radio';
-  if (effects.frames.some(f=>f.age===null && hit([f.x/445.82-.2,(2.316-f.y/445.82)/.988,.1],f.width,f.height))) return 'pad-frame';
+  // On phones, nearby prints can share a finger-sized hit area. Prefer
+  // the closest centre and never let this padding spill onto the TV.
+  let photo=null, best=Infinity;
+  for(const f of effects.frames){
+    if(f.age!==null)continue;
+    const [x,y]=live.onScreen(f.pose,v);
+    const dx=e.clientX-box.left-x*box.width, dy=e.clientY-box.top-y*box.height;
+    const scale=box.width*v.zoom*manifest.pxPerMetre/FW;
+    const d=dx*dx+dy*dy;
+    if(d<best && Math.abs(dx)<f.width*scale/2+5 && Math.abs(dy)<f.height*scale/2+5){
+      photo=f;
+      best=d;
+    }
+  }
+  if(photo)return select?photo:'pad-frame';
   const book=shelfPick(effects.books,live,v,box,e.clientX,e.clientY,e.pointerType==='touch'?11:4);
-  if (book) return selectBook?book:'pad-books';
+  if (book) return select?book:'pad-books';
   if (hit(live.meta.tv.at, live.meta.tv.w - .02, live.meta.tv.h - .02)) return 'pad-tv';
   return null;
 }
@@ -1711,13 +1828,13 @@ canvas.addEventListener('pointerleave', () => hoverProp(null));
 canvas.addEventListener('click', (e) => {
   if (app.dataset.loading === 'true' || kill) return;
   const prop = propAt(e,true);
-  if (prop && typeof prop!=='string') return press('pad-books',true,prop);
+  if (prop && typeof prop!=='string') return press(prop.pose?'pad-frame':'pad-books',true,prop);
   if (prop) return press(prop, true);
   sendHer(e.clientX, e.clientY);
 });
 // (and on the page beside the picture, where there is any: below the room is out before it)
 app.addEventListener('click', (e) => {
-  if (e.target === app && !kill && app.dataset.loading !== 'true') sendHer(e.clientX, e.clientY);
+  if (winCard.hidden && e.target === app && !kill && app.dataset.loading !== 'true') sendHer(e.clientX, e.clientY);
 });
 
 // ------------------------------------------------------------------ a narrow screen: part of the room, going with her
@@ -1960,12 +2077,16 @@ function step(dt) {
     if (S.sight > 0.35 && S.phase === 'run') joSees();
   }
   if (lamp) lamp.step(dt);
-  sound.plasma?.update(!document.hidden && !sound.muted && !kill && S.again<0 && S.phase==='run' &&
-    !man?.dead && !man?.gone && man?.defiance?.beam,man?.root.x);
-  sound.foley?.step(man, S.phase==='run' && man?.ready && !man.gone && !man.dead && !kill && !sound.muted);
+  // Practice keeps the same throws and bounces. Only a live round can disturb Jo.
+  effects.debris.blockBookReactions=S.phase!=='run' || !!kill || S.again>=0;
   effects.step(dt, man, live, scare, radio, meter.distress, reduced.matches && !params.has('motion'), sound.muted ? null : sound.foley);
+  launchNextBook();
+  sound.plasma?.update(!document.hidden && !sound.muted && !kill && S.again<0 && S.phase==='run' &&
+    !man?.dead && !man?.gone && (man?.bookBeam || man?.defiance?.beam),man?.root.x);
+  sound.foley?.step(man, S.phase==='run' && man?.ready && !man.gone && !man.dead && !kill && !sound.muted);
   if (S.phase==='run' && man?.ready && !man.gone && !kill) {
-    if(effects.frames.some(f=>f.down)) landed('frame',{x:1,y:.15,z:1.7});
+    const fallen=effects.frames.find(f=>f.down);
+    if(fallen)landed('frame',{x:fallen.pose[0],y:fallen.pose[1],z:fallen.pose[2]});
     if(effects.books.some(b=>b.landed)) landed('books',{x:3.7,y:.15,z:1.7});
     if(!man.fright && S.ghost && S.ghostOpacity>.9 && !live.outside && g>.9)
       man.startle(live.at);
@@ -2203,7 +2324,6 @@ function draw() {
   }
 
   drawQuad();
-  drawGallery(gl,pr.u,gallery,effects.frames);
   // 1b. the lamp kicked over: that part of the room again, from the pictures of it with the lamp gone and with the
   // lamp lying where it fell (the same light, the same shadows; a soft edge)
   if (lamp?.ready) {
@@ -2292,7 +2412,7 @@ function draw() {
     // (The lamp, while it is in the air, is drawn with them: each hides the other point by point.)
     live.draw(v, scene, herLight, showHer, 0.1 * (1 - S.lampLevel), enc, joNow, (vp, layer) => {
       if(flying) lamp.draw(vp, layer, v, scene, herLight, enc);
-      drawLooseFrames(gl,gallery,effects.frames,vp,live,v,enc,tex,lampTint,tvL,kRoom);
+      drawGallery(gl,gallery,effects.frames,vp,live,v,enc,tex,lampTint,tvL,kRoom,CUT,S.lampLevel);
       movingProps.draw(vp,tex.props,lampTint,tvL,effects,enc,live,v);
       stage.draw(vp,lampTint,tvL,man,enc,live,v,targets.scene.t,reduced.matches && !params.has('motion'),effects,tex.pigment);
     });
@@ -2403,6 +2523,10 @@ let worst = 0;
 function tick(now) {
   const dt = Math.min(0.1, (now - last) / 1000 || 0);
   last = now;
+  if (!winCard.hidden) {
+    requestAnimationFrame(tick);
+    return;
+  }
   frames++;
   worst = Math.max(worst, dt);
   if (now - fpsFrom > 1000) {

@@ -1,5 +1,5 @@
 import {Debris} from './debris.js';
-import {wallPrints} from './gallery.js';
+import {wallPrints,swayPrint} from './gallery.js';
 import {shelvedBooks} from './books.js';
 // The disturbance follows the actual animation clock, including early strikes.
 // Only explicit inputs and physical contact can disturb objects.
@@ -7,7 +7,8 @@ const decay = (x,k,dt) => x * Math.exp(-k*dt);
 // Ground-plane positions in metres, from living_room.py and bottle.py. Use
 // the same footprint under an inverted ghost. Perspective and zoom never
 // change which props are nearby. The two prints have separate pivots.
-const plant = [.51,4.08], mug = [4.292,4.124], bottle = [4.25,.258];
+const plant = [.51,4.08], bottle = [4.25,.258];
+export const mug = [3.218,2.994];
 const beach = [1.56,.10], portrait = [2.602,.10];
 function strength(at, [x,z], radius=1.5) {
   const d = Math.hypot(at.x-x,at.z-z);
@@ -18,11 +19,21 @@ function strength(at, [x,z], radius=1.5) {
 
 export class RoomEffects {
   constructor() { this.reset(); }
-  reset() {
+  reset(photoRound=0) {
     this.books=shelvedBooks();
-    this.frames=wallPrints();
+    this.frames=wallPrints(photoRound);
     this.debris=new Debris(this.books,this.frames);
+    this.paperBursts=[];
+    this.debris.onBookReaction=(kind,point,incoming,book)=>{
+      if(kind==='beam'){
+        // The shelf has a finite inventory. Keep each book's paper in the
+        // room until reset, without drawing from the simulation's RNG.
+        this.paperBursts.push({point,incoming,book,age:0,seed:1+book.i});
+      }
+      this.onBookReaction?.(kind,point,incoming,book);
+    };
     this.fall=new Float32Array(24);
+    this.printAxes=new Float32Array(24);
     this.time = this.impacts = this.spill = this.smallTarget = this.target = this.travel = this.ship = this.stain = 0;
     this.small = this.smallV = this.leaf = this.swing = this.rock = this.cushion = this.surge = 0;
     this.leafV = this.swingV = this.rockV = this.cushionV = this.surgeV = 0;
@@ -30,6 +41,19 @@ export class RoomEffects {
     this.wave = null;
     this.last = this.hit = this.pose = null;
     this.nearPlant = this.tuned = false;
+  }
+  // When the last loose book has burst, a throw can pull one volume back
+  // together. Retire its own paper so repeated use never grows the pile
+  // beyond the twenty books in the room. Keep every other cover in place.
+  recallBook(){
+    const burst=this.paperBursts.shift();
+    const b=burst.book;
+    b.burstPages=false;
+    b.x=burst.point[0];
+    b.z=burst.point[2];
+    b.y=Math.max(.08,burst.point[1]-4.905*burst.age*burst.age);
+    b.q=[0,0,Math.SQRT1_2,Math.SQRT1_2];
+    this.debris.release(b,{side:1,up:0,vx:0,vz:0});
   }
   // Response to the player's pace and to who can actually see her. The director
   // has no timers that can fire a scare and never controls her position.
@@ -96,6 +120,7 @@ export class RoomEffects {
 
       }
     }
+    for(const burst of this.paperBursts)burst.age+=dt;
     this.debris.advance(dt,man,foley,this.onHit);
     if(man?.ready){
       const moving=man.state==='walk' && !man.gone;
@@ -132,6 +157,10 @@ export class RoomEffects {
       this.surge+=this.surgeV*t;
     }
     this.still=still;
+    for(let i=0;i<2;i++){
+      const frame=this.frames[i];
+      if(frame.age===null)swayPrint(frame,this.frameAngle(i));
+    }
   }
   frameAngle(i) {
     if(this.still)return 0;
@@ -140,10 +169,21 @@ export class RoomEffects {
   bind(gl,u) {
     const k=this.still?0:1;
     for(let i=0;i<this.frames.length;i++){
-      this.fall.set(this.frames[i].pose,i*4);
+      const frame=this.frames[i];
+      this.fall.set(frame.pose,i*4);
+      this.fall[i*4+3]=frame.roll??this.frameAngle(i);
+      if(frame.body){
+        const [x,y,z,w]=frame.q;
+        const gx=1-2*(y*y+z*z),gz=2*(x*z-w*y);
+        const d=Math.max(.001,Math.hypot(gx,gz));
+        this.printAxes[i*4]=gx/d;
+        this.printAxes[i*4+1]=gz/d;
+        this.printAxes[i*4+2]=-gz/d;
+        this.printAxes[i*4+3]=gx/d;
+      }
     }
     gl.uniform4fv(u['uFall[0]'],this.fall);
-    gl.uniform2f(u.uSwing,this.frameAngle(0),this.frameAngle(1));
+    gl.uniform4fv(u['uPrintAxes[0]'],this.printAxes);
     gl.uniform1f(u.uCushion,this.cushion*k);
     gl.uniform1f(u.uSpill,this.spill);
   }
@@ -165,19 +205,14 @@ vec2 disturbed(vec2 uv){
   if(p.y>306. && p.y<343.) d.y-=uCushion*insideBox(p-vec2(338,324),vec2(48,1),16.);
   return uv+d/plateScale;
 }
-vec3 glassAndWood(vec3 c,vec2 uv,vec2 screen,float glass){
-  vec2 p=plate(uv);
+vec3 glassAndWood(vec3 c,vec3 world,vec2 screen,float glass){
   if(glass>.5){
     float stripe=1.-smoothstep(.0,.19,abs(screen.x+.28*screen.y-.28));
     c+=vec3(.012,.008,.004)*stripe*uLampLevel;
   }
-  if(p.x>330. && p.x<429. && p.y<111.){
-    vec2 f=(p-vec2(379.,60.))/vec2(66.,71.);
-    float matte=insideBox(f,vec2(.46),.04);
-    c+=vec3(.009,.007,.004)*uLampLevel*matte*smoothstep(.04,.5,f.x-f.y);
-  }
-  if(p.x>765. && p.y>405. && uSpill>.001){
-    vec2 v=(p-vec2(811.,422.))/vec2(25.,5.);
+  // Tea spreads over the horizontal walnut surface next to the saucer.
+  if(uSpill>.001 && abs(world.y-.535)<.012){
+    vec2 v=(world.xz-vec2(${mug[0]},${mug[1]}+.078))/vec2(.132,.12);
     float rim=length(v)-.063*sin(v.x*8.)-.06*cos(v.y*7.);
     float wet=1.-smoothstep(uSpill,uSpill+.085,rim);
     c*=mix(vec3(1.),vec3(.42,.27,.15),wet);

@@ -15,6 +15,8 @@ export const replies = {
 // One attempt. Points come from completed events, never from key repeats,
 // the render loop, Jo's own switches or his incidental startle animations.
 export const basics = ['lamp','radio'];
+export const WHISPERS_REQUIRED = 4;
+export const standoff = { timeout:20, surrender:1.18 };
 export class Haunting {
   constructor() { this.reset(); }
   reset() {
@@ -30,19 +32,41 @@ export class Haunting {
     if(this.fleeing)return 100;
     const events=this.hits+this.scares;
     const shock=[0,10,15][this.tv];
-    return this.used.size*5 + (this.used.size===basics.length?5:0) + this.landed.size*15 + this.lines*10 +
+    return this.used.size*5 + (this.used.size===basics.length?5:0) + this.landed.size*15 + this.lines*20/WHISPERS_REQUIRED +
       events*7 + shock*(5-events)/5;
   }
   get broken() { return this.hits === 3 && this.scares === 2; }
+  // Each key shows its own prerequisites. null also covers temporary
+  // pauses (e.g. listening) and spent objects, which can't be charged.
+  unlockProgress(key, man) {
+    let steps;
+    switch (key) {
+      case 'books': case 'frame': case 'throw': steps = this.used.size; break;
+      case 'voice': case 'tv': steps = this.landed.size; break;
+      case 'ghost': case 'scare':
+        return this.lines < WHISPERS_REQUIRED ? this.lines / WHISPERS_REQUIRED : null;
+      case 'finish': {
+        if (this.fleeing) return null;
+        const time = this.fighting ? man.t : 0;
+        const wind = this.fighting ? man.defiance?.wind : null;
+        // Hits and scares can beat the clock. Reserve the last stretch
+        // for his actual surrender so a full key is always usable.
+        const progress = wind != null ? .94 + .06 * (time - wind) / standoff.surrender
+          : .94 * Math.max((this.hits + this.scares) / 5, time / standoff.timeout);
+        return Math.min(.99, Math.round(progress * 100) / 100);
+      }
+      default: return null;
+    }
+    return steps < 2 ? steps / 2 : null;
+  }
   lock(key) {
     if (basics.includes(key)) return '';
     if (this.used.size < basics.length) return this.next();
-    if (key === 'books' || key === 'frame') return '';
-    if (key === 'throw') return this.fleeing ? 'Confrontation over' : '';
+    if (key === 'books' || key === 'frame' || key === 'throw') return '';
     if (this.landed.size < 2) return this.next();
     if (key === 'tv') return '';
     if (key === 'voice') return this.listening ? 'Listen…' : '';
-    if (this.lines < 2) return this.next();
+    if (this.lines < WHISPERS_REQUIRED) return this.next();
     return '';
   }
   next() {
@@ -51,7 +75,7 @@ export class Haunting {
     if (left.length) return left.length===basics.length ? 'Try lamp + radio' : 'Try '+left[0];
     if (!this.landed.size) return 'Drop book + frame';
     if (this.landed.size < 2) return this.landed.has('books') ? 'Drop the frame' : 'Drop a book';
-    if (this.lines < 2) return this.listening ? 'Listening…' : this.lines ? 'Whisper again' : 'Whisper twice';
+    if (this.lines < WHISPERS_REQUIRED) return this.listening ? 'Listening…' : `Whispers ${this.lines}/${WHISPERS_REQUIRED}`;
     if (!this.fighting) return 'Ghost or Scare';
     if (this.broken) return 'Terrified';
     if (this.hits === 3) return 'Scare '+this.scares+'/2';

@@ -26,6 +26,16 @@
       </p>
 
       <canvas id="view" aria-label="The living room at night"></canvas>
+      <button id="win-card" type="button" aria-description="Return to the room" hidden>
+        <strong>which ghost do <br>u want next?</strong>
+        <span class="pad-glyph card-comment">comment
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M10 12.5V20a2 2 0 0 0 4 0v-9l2.4 2.2a2 2 0 0 0 3-2.7L15.2 5A5 5 0 0 0 11 3H8a5 5 0 0 0-5 5v3a1.75 1.75 0 0 0 3.5 0v-1.5"/>
+            <path d="M6.5 11v1.5a1.75 1.75 0 0 0 3.5 0v-2"/>
+          </svg>
+        </span>
+        <span class="card-play">play on <b>scaryyy.com</b></span>
+      </button>
 
       <div id="room-load" role="progressbar" aria-label="Loading the room" aria-valuenow="0">
         <svg viewBox="0 0 304 66" aria-hidden="true">
@@ -54,6 +64,13 @@
         <p id="goal-status" aria-live="polite"></p>
         <div id="steps" data-complete="false" role="group" aria-label="Goal">
           <span id="goal">Jo has left the house</span>
+          <div id="failure">
+            <svg viewBox="0 0 40 40" aria-hidden="true">
+              <path d="M5 36V18a15 15 0 0 1 30 0v18l-7-5-8 5-8-5Z"/>
+              <path class="eyes" d="m11 14 6 6m0-6-6 6m12-6 6 6m0-6-6 6M16 27q4-4 8 0"/>
+            </svg>
+            <strong>Mission failed</strong>
+          </div>
           <div id="victory">
             <svg viewBox="0 0 46 40" aria-hidden="true">
               <path class="crown" d="M13 3l6 3.2L23 1l4 5.2L33 3l-2 7H15Z"/>
@@ -62,7 +79,6 @@
               <path class="glint" d="M41.5 22l1 3.6L46 27l-3.5 1.4-1 3.6-1-3.6L37 27l3.5-1.4Z"/>
             </svg>
             <strong>You win</strong>
-            <small id="victory-message"></small>
           </div>
         </div>
         <p id="phase"><b id="phase-name">Prepare</b><span id="phase-line">Every action is available before Begin. Nobody reacts yet.</span></p>

@@ -2,6 +2,8 @@
 // During the offline bake each prop saw the room lights but no other camera-
 // visible surfaces. The material coordinates stay attached as vertices move.
 import {BookRenderer} from './books.js';
+import {PageRenderer} from './pages.js';
+import {mug} from './room-effects.js';
 import {mesh,vertices,batches} from './assets/moving.js';
 import {positions,indices} from './assets/table.js';
 
@@ -45,7 +47,7 @@ void main(){
     p.zy=vec2(4.08,.425)+tilt(angle*.32)*vec2(depth,p.y-.425);
   } else if(uKind==1){
     // The cup rocks on its foot. The saucer and the books stay put.
-    vec2 foot=vec2(4.292,.543);
+    vec2 foot=vec2(${mug[0]},.543);
     p.xy=foot+tilt(uMotion.y)*(p.xy-foot);
     p.y+=.061*abs(sin(uMotion.y));
   } else {
@@ -117,6 +119,7 @@ export class MovingProps {
   constructor(gl,program) {
     this.gl=gl;
     this.books=new BookRenderer(gl,program);
+    this.pages=new PageRenderer(gl,program);
     this.program=program(vertex,fragment);
     this.vao=upload(gl,mesh.subarray(0,vertices*3),mesh.subarray(vertices*3));
     this.depth=program(tableVertex,tableFragment);
@@ -133,6 +136,7 @@ export class MovingProps {
     gl.drawElements(gl.TRIANGLES,indices.length,gl.UNSIGNED_SHORT,0);
     gl.colorMask(true,true,true,true);
     this.books.draw(vp,lamp,tv,fx.books,enc,live,view);
+    this.pages.draw(vp,lamp,tv,fx,enc,live,view);
     gl.useProgram(p);
     gl.bindVertexArray(this.vao);
     gl.activeTexture(gl.TEXTURE0);

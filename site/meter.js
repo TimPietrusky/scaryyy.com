@@ -355,9 +355,8 @@ export class JoMeter {
       this.shown[key] = value;
       write(value);
     };
-    const score = this.activity !== 'seized' && this.progress && !['gone','dead'].includes(m.mood) ? ' '+this.progress.fear+'%' : '';
-    put('mood', `${m.mood}|${m.word}|${score}`, () => {
-      this.moodLabel.textContent = m.word + score;
+    put('mood', `${m.mood}|${m.word}`, () => {
+      this.moodLabel.textContent = m.word;
       this.el.dataset.mood = m.mood;
     });
     put('about', `${m.word}|${this.activity}`, () => this.el.setAttribute('aria-label',

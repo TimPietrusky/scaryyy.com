@@ -47,7 +47,8 @@ void clipStain(vec3 world){
   if(attached>=0){
     // Leave the wooden back clean as a released frame turns away.
     if(cut[attached].x>1.||dot(rotatePhoto(photoQ[attached],vec3(0.,0.,1.)),eye.xyz)>=0.)discard;
-    clipRoom(world);
+    // Match the gallery's guard against the baked moulding in depth.
+    clipRoom(vec3(world.xy,max(world.z,.15)));
   }else{
     for(int j=0;j<6;j++){
       if(all(lessThanEqual(abs(cut[j].xy),halfPrint[j])))discard;
@@ -77,21 +78,10 @@ export class StainFrames {
       const j=f.i,r=j*4;
       this.limits[j*2]=f.width/2;
       this.limits[j*2+1]=f.height/2;
-      if(f.age===null){
-        // Same hinge and initial tilt as the gallery vertex shader.
-        const a=f.tilt+effects.frameAngle(j), h=f.height/2-.015;
-        this.centres[r]=f.pose[0]+h*(Math.sin(f.tilt)-Math.sin(a));
-        this.centres[r+1]=f.pose[1]+h*(Math.cos(f.tilt)-Math.cos(a));
-        this.centres[r+2]=.102;
-        this.centres[r+3]=1;
-        this.rotations[r]=this.rotations[r+1]=0;
-        this.rotations[r+2]=-Math.sin(a/2);
-        this.rotations[r+3]=Math.cos(a/2);
-      }else{
-        this.centres.set(f.pose,r);
-        this.centres[r+3]=0;
-        this.rotations.set(f.q,r);
-      }
+      // Hanging, swinging and released frames all have a live pose.
+      this.centres.set(f.pose,r);
+      this.centres[r+3]=f.age===null?1:0;
+      this.rotations.set(f.q,r);
       if(this.locked)continue;
       // Project each local frame axis into the original plate. This also
       // handles a frame already partway through its fall at impact.

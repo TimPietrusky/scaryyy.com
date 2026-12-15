@@ -175,7 +175,11 @@ void main(){
   float recess=mix(.88,.57,smoothstep(3.20,4.68,world.x));
   recess*=.61+.39*smoothstep(.20,.41,world.z);
   c*=mix(recess,1.,smoothstep(.46,1.12,world.z));
-  colour=vec4(uEnc>.5?sqrt(min(c/8.,1.)):c,1.);
+  // Use the print coverage tag from gallery.js for every opaque binding
+  // and page. The actor blur skips these pixels, but not a soft shadow
+  // above or a partially covered multisample edge.
+  float coverage=uEnc>.5?254./255.:1.00390625;
+  colour=vec4(uEnc>.5?sqrt(min(c/8.,1.)):c,coverage);
 }`;
 
 export class BookRenderer {
@@ -207,8 +211,11 @@ export class BookRenderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER,this.buffer);
-    let front=0, back=books.length;
+    let front=0, back=0;
+    for(const b of books)if(!b.burstPages)back++;
+    const visible=back;
     for(const b of books) {
+      if(b.burstPages)continue;
       let i=14*(b.age!==null && b.y<.35?front++:--back);
       const data=this.data;
       data[i++]=b.x;data[i++]=b.y;data[i++]=b.z;
@@ -230,7 +237,7 @@ export class BookRenderer {
       gl.depthMask(true);
     }
     gl.uniform1i(u.uShadow,0);
-    gl.drawArraysInstanced(gl.TRIANGLES,0,36,books.length);
+    gl.drawArraysInstanced(gl.TRIANGLES,0,36,visible);
     gl.bindVertexArray(null);
   }
 }

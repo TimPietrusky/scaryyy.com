@@ -4,9 +4,9 @@ import { mixClip } from './clip-mix.js';
 import { replies } from './progression.js';
 /** True under automation (navigator.webdriver): the page plays nothing through the speakers. `?audible=1` overrides. */
 export const SILENT = typeof navigator !== 'undefined' && !!navigator.webdriver && !/[?&]audible=1\b/.test(typeof location !== 'undefined' ? location.search : '');
-// The proof's sound. Every sound is an mp3 held as base64 in one of two modules beside the page
+// The proof's sound. Every sound is an mp3 held as base64 in a module beside the page
 // (scripts/proof/18-sound-pack.mjs): a module arrives wherever the page's own scripts do, also where the page
-// may fetch nothing (connect-src 'none'). assets/audio/fx.js holds every one-shot and is waited for before the
+// may fetch nothing (connect-src 'none'). assets/audio/fx.js and radio.js are waited for before the
 // first tap; assets/audio/beds.js holds the two long beds and is not: they start when they have come.
 // Nothing plays before the first tap. Two beds loop under everything (the room, a sparse music bed that thins
 // out when the lamp is cut; the television brings its own sound, tv.js); everything else is a one-shot on an
@@ -141,7 +141,7 @@ export class Sound {
    */
   async fetchAll(onProgress) {
     onProgress?.(0, 1);
-    await this.take('fx');
+    await Promise.all([this.take('fx'), this.take('radio')]);
     onProgress?.(1, 1);
     this.late = this.take('beds').then(() => (this.ctx ? this.decode(Object.keys(BEDS)).then(() => this.startBeds()) : undefined));
     // (her voice and Jo's lines, after the beds, waited for by nobody: assets/audio/voice.js)
@@ -149,10 +149,10 @@ export class Sound {
     this.housed = this.voiced.then(() => this.take('atmosfx')).then(() => this.ctx && this.decode(ROOM_FX));
   }
 
-  /** One of the two modules: its sounds, as bytes. */
+  /** One sound module, as bytes. */
   async take(which) {
     try {
-      const module = await (which === 'fx'
+      const module = await (which === 'radio' ? import('./assets/audio/radio.js') : which === 'fx'
         ? import('./assets/audio/fx.js')
         : which === 'voice'
           ? import('./assets/audio/voice.js')
@@ -252,7 +252,9 @@ export class Sound {
     this.television?.sound(ctx, this.tvFilter);
     this.lamp(this.lampOn);
     // The one-shots first (a pad may be pressed at once), then the beds, each started when it is there.
-    this.oneShots = this.decode(Object.keys(this.data).filter((name) => !(name in BEDS)));
+    // Radio joins its own dial clock. Its longer decode shouldn't delay the other keys.
+    this.decode(['radio']);
+    this.oneShots = this.decode(Object.keys(this.data).filter((name) => name !== 'radio' && !(name in BEDS)));
     await this.oneShots;
     this.shotsIn = true;
     await this.decode(Object.keys(BEDS));
