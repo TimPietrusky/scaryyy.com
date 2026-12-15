@@ -746,7 +746,15 @@ void main() {
       float mouth = smoothstep(0.03, 0.065, vRest.z) * smoothstep(1.27, 1.31, vRest.y) * smoothstep(1.42, 1.38, vRest.y) * smoothstep(0.05, 0.025, abs(vRest.x + 0.01 * sin(vRest.y * 90.0)));
       float throat = smoothstep(0.0, 0.04, vRest.z) * smoothstep(1.16, 1.2, vRest.y) * smoothstep(1.36, 1.3, vRest.y) * smoothstep(0.022, 0.008, abs(vRest.x - 0.006 + 0.012 * n));
       float wetHair = hair * smoothstep(0.05, 0.1, vRest.z) * smoothstep(1.2, 1.28, vRest.y) * smoothstep(1.42, 1.36, vRest.y) * smoothstep(0.08, 0.03, abs(vRest.x));
-      float b = clamp(max(max(soak, runs) * front * cloth, max(max(mouth, throat) * (1.0 - hair), wetHair * 0.7)), 0.0, 1.0) * uBlood;
+      // Splash from her palms to her cuffs, streaks across one sleeve,
+      // and spots of spray with small, uneven edges in the cotton.
+      float contact = hand * smoothstep(.16,.53,n+.21*grain);
+      float cuff = smoothstep(.129,.177,abs(warp)) * (1.-smoothstep(.76,.97,y-.11*n));
+      float side = smoothstep(-.072,.022,vRest.z) * (1.-smoothstep(.16,.30,abs(warp)));
+      float spray = smoothstep(.67,.81,grain+.24*(n-.5)) * smoothstep(.35,.76,y);
+      float splash = max(max(soak,runs)*front,max(cuff,side*max(.92*spray,
+        smoothstep(.55,.79,n+.08*grain)*smoothstep(.51,.91,y))));
+      float b = clamp(max(max(splash*cloth,contact),max(max(mouth,throat)*(1.-hair),wetHair*.7)),0.,1.) * uBlood;
       // Absorb light in the existing fabric and skin before shading. Thin
       // edges go rusty, leaving the folds, seams and contact shadows intact.
       vec3 pigment = mix(vec3(0.46,0.077,0.041),vec3(0.19,0.012,0.009),smoothstep(0.24,0.90,b));
@@ -1283,6 +1291,39 @@ function compile(gl, vs, fs, name) {
 }
 
 // ------------------------------------------------------------------ where she can walk
+// The reverse shot and the room omit the low table between Jo and the TV.
+// Older room packs still include it in the height grid, the 21cm navigation
+// margin, and the simplified lamp occluders. Retire only that object.
+function clearRug(data, meta) {
+  const {nav, occluders: {lo, hi}} = meta;
+  const row = Math.floor((1.7-nav.z0)/nav.cell);
+  const col = Math.floor((2.1-nav.x0)/nav.cell);
+  if (data.nav_floor[row*nav.w+col] < 75) return;
+  const bits = data.nav = data.nav.slice();
+  const heights = data.nav_floor = data.nav_floor.slice();
+  for (let j=0; j<nav.h; j++) {
+    const z=nav.z0+(j+.5)*nav.cell;
+    if (z<1.35-nav.radius || z>2.05+nav.radius) continue;
+    for (let i=0; i<nav.w; i++) {
+      const x=nav.x0+(i+.5)*nav.cell;
+      if (x<1.60-nav.radius || x>2.50+nav.radius) continue;
+      const n=j*nav.w+i;
+      bits[n>>3]&=~(1<<(7-(n&7)));
+      if (heights[n]>75) heights[n]=26;
+    }
+  }
+  // The simplified meshes are disjoint here. No other vertices share the
+  // table's footprint. Remove whole triangles without touching the pack.
+  const p=data.occ_pos, indices=data.occ_index, keep=indices.slice();
+  let end=0;
+  for(let n=0;n<indices.length;n+=3) {
+    const i=indices[n]*3;
+    const x=lo[0]+(hi[0]-lo[0])*p[i]/65535, z=lo[2]+(hi[2]-lo[2])*p[i+2]/65535;
+    if (x>1.59 && x<2.51 && z>1.34 && z<2.06) continue;
+    keep[end++]=indices[n]; keep[end++]=indices[n+1]; keep[end++]=indices[n+2];
+  }
+  data.occ_index=keep.subarray(0,end);
+}
 class Floor {
   constructor(nav, bits, floor, out = 0) {
     this.x0 = nav.x0;
@@ -1465,6 +1506,7 @@ export class Live {
     this.tvPts = new Float32Array(PROBES.tv.points.flat());
     /** Each of the television's three shots: its light against the light that was measured (a colour). */
     this.tvShots = PROBES.tvShots ?? [[1, 1, 1], [1, 1, 1], [1, 1, 1]];
+    clearRug(D,LIVE);
     this.floor = new Floor(LIVE.nav, D.nav, D.nav_floor, options.out ?? Live.REACH);
     this.nb = LIVE.bones.length;
     this.bone = Object.fromEntries(LIVE.bones.map((n, i) => [n, i]));
@@ -2559,9 +2601,11 @@ export class Live {
     const hu = st > 0 ? 0 : this.hunch ?? 0;
     if (hu) {
       const bend = (name, by) => (extra[name] = qmul(qaxis(1, 0, 0, by * hu), extra[name] ?? [0, 0, 0, 1]));
-      bend('spine_01', 0.3);
-      bend('spine_02', 0.33);
-      bend('spine_03', 0.37);
+      // In flight she extends from the waist instead of folding at the chest.
+      const air=this.finishDive||0;
+      bend('spine_01', 0.3+.68*air);
+      bend('spine_02', 0.33-.15*air);
+      bend('spine_03', 0.37-.53*air);
     }
     if (sp) this.scareTurns(sp, extra);
     // `twist` (the scare's): her head wrenched on her neck past where a neck goes, about her face's own way as
@@ -2750,6 +2794,24 @@ export class Live {
       this.feet[i] = toRoom(world[b3].t);
     });
 
+    // Ease between the crouch and planted shins before skinning the gown.
+    this.finishLegs?.(dt);
+    // In flight release each ankle from its floor constraint. The legs
+    // trail the pelvis at slightly different heights, toes pointed back.
+    if (this.finishDive > 0) {
+      const u=this.finishDive;
+      for (const [i,side] of ['l','r'].entries()) {
+        const [thigh,calf,foot,ball]=[B['thigh_'+side],B['calf_'+side],B['foot_'+side],B['ball_'+side]];
+        const [x,y,z]=world[thigh].t, sign=i?-1:1;
+        const trail=this.finishTrail+.056*sign;
+        const ankle=mix3(world[foot].t,[x+.04*sign,y+trail,z-.63+.15*this.finishTrail+.018*sign],u);
+        const hint=mix3(world[calf].t,[x+.07*sign,y-.35,z-.26],u);
+        const {turn2}=limb(thigh,calf,foot,ankle,null,hint);
+        world[foot].q=qmul(qaxis(1,0,0,1.12*u),qmul(turn2,world[foot].q));
+        from(ball);
+        this.feet[i]=toRoom(world[foot].t);
+      }
+    }
     // (for Finish it's check: her lowest joint and her hips, over the boards, in the room)
     if (kn > 0 || this.hands) {
       let lowest = Infinity;
@@ -2928,6 +2990,16 @@ export class Live {
       for (let j = 0; j < K.bones; j++) {
         const at = o + j * 3;
         const tail = toModel([S.p[at], S.p[at + 1], S.p[at + 2]]);
+        // The airborne train curves around her trailing legs. Keep the
+        // waist fixed and hand the hem back to gravity before contact.
+        if (this.finishDive > 0) {
+          const u=this.finishDive, k=(j+1)/K.bones;
+          const [x,,z]=joints[j+1];
+          const lift=this.finishAir*k;
+          tail[0]+=u*(x*(1+.2*k)-tail[0]);
+          tail[1]+=u*(world[B.pelvis].t[1]-.21*Math.sin(Math.PI*k)-z+.04*lift+this.finishTrail*k-tail[1]);
+          tail[2]+=u*(-.53*k+.14*z-.028*lift-tail[2]);
+        }
         const r0 = joints[j];
         const hung = sub(joints[j + 1], r0);
         const len2 = hung[0] * hung[0] + hung[1] * hung[1] + hung[2] * hung[2];
@@ -4126,7 +4198,13 @@ export class Live {
       gl.uniform3fv(pr.u.uLagHair, who.lagHair);
       gl.uniform3fv(pr.u.uPart, who.part ?? [0, 0, 0]);
       gl.uniform4fv(pr.u.uPartHow, Live.PART);
-      gl.uniform4fv(pr.u.uNear, who.near ?? [0, 0, 0, 0]);
+      // The near boards are in the sofa's shadow. A little reflected
+      // window light keeps both moving silhouettes legible there.
+      if(view.finish && !view.lens){
+        const k=view.finish;
+        if(who.bones===this.bones)gl.uniform4f(pr.u.uNear,.30*k,.39*k,.53*k,.36*k);
+        else gl.uniform4f(pr.u.uNear,.34*k,.30*k,.26*k,0);
+      }else gl.uniform4fv(pr.u.uNear, who.near ?? [0, 0, 0, 0]);
       gl.uniform1f(pr.u.uClose, who.close ?? 0);
       gl.uniform1f(pr.u.uPartBody, Live.PART_BODY);
       gl.uniform1f(pr.u.uPartT, (who.partT ?? 0) % 1000);

@@ -135,7 +135,7 @@ body {
   letter-spacing: 0.01em;
 }
 
-/* (The badge sits in the upper row of vents. The build line is ours: only with ?debug.) */
+/* (The build line appears only with ?debug.) */
 #app:not([data-debug]) #built {
   display: none;
 }
@@ -942,11 +942,10 @@ body {
   --key: #343532;
   --key-ink: #eeede7;
   --key-dim: #cfcdc5;
-  /* (where the rails cross the page: none unless a layout sets them, below) */
+  /* The ventilation banks and their recessed seams are desktop only. */
   --rail-t: -200px;
   --rail-b: calc(100vh + 200px);
   --rail-h: 6px;
-  --screw: 14px;
   /* (px per unit of the steel plates' drawings: their bands and screws as large as the column) */
   --u: 0.5px;
 }
@@ -972,31 +971,14 @@ body {
   border-image: url('ui/bezel.svg') 300 / calc(var(--bezel-w) * 1.5) / var(--bezel-w);
 }
 
-/* The rack itself, over the room's canvas everywhere but the screen (on a phone the canvas is wider than the
-   screen and moves under it): its paint, two steel rails across it over and under the screen, and a screw at each
-   end of the bands outside them (gone where a band is too narrow for one). */
+/* The chassis surrounds the room. Only removable plates have screws. */
 #app::after {
-  --top-band: calc(var(--rail-t));
-  --bot-band: calc(100vh - var(--rail-b) - var(--rail-h));
-  --sy1: min(calc((var(--top-band) - var(--screw)) / 2), calc((var(--top-band) - 26px) * 1000));
-  --sy2: max(calc(var(--rail-b) + var(--rail-h) + (var(--bot-band) - var(--screw)) / 2), calc(100vh + (26px - var(--bot-band)) * 1000));
-  --sx: clamp(10px, 1.4vw, 40px);
   content: '';
   position: fixed;
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background:
-    url('ui/screw.svg') var(--sx) var(--sy1) / var(--screw) no-repeat,
-    url('ui/screw.svg#tr') calc(100% - var(--sx)) var(--sy1) / var(--screw) no-repeat,
-    url('ui/screw.svg#bl') var(--sx) var(--sy2) / var(--screw) no-repeat,
-    url('ui/screw.svg#br') calc(100% - var(--sx)) var(--sy2) / var(--screw) no-repeat,
-    linear-gradient(#0d0e0d, #6f716e 16%, #dcdedb 40%, #a3a5a2 60%, #3c3e3b 84%, #111211) 0 var(--rail-t) / 100% var(--rail-h) no-repeat,
-    linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0)) 0 calc(var(--rail-t) + var(--rail-h)) / 100% 7px no-repeat,
-    linear-gradient(#0d0e0d, #6f716e 16%, #dcdedb 40%, #a3a5a2 60%, #3c3e3b 84%, #111211) 0 var(--rail-b) / 100% var(--rail-h) no-repeat,
-    linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0)) 0 calc(var(--rail-b) + var(--rail-h)) / 100% 7px no-repeat,
-    url('ui/rack.webp') 0 0 / 512px,
-    var(--rack);
+  background-color: var(--rack);
   mask-image: linear-gradient(#000, #000), linear-gradient(#000, #000);
   mask-position: 0 0, var(--scr-x) var(--scr-y);
   mask-size: 100% 100%, var(--scr-w) var(--scr-h);
@@ -1207,7 +1189,6 @@ body {
     --rail-h: max(5px, calc(var(--bezel-w) * 0.26));
     --rail-t: calc(var(--bez-y) - var(--bezel-w) * 0.7 - var(--rail-h));
     --rail-b: calc(100vh - var(--bez-y) + var(--bezel-w) * 0.7);
-    --screw: clamp(16px, calc(var(--bezel-w) * 0.8), 36px);
   }
 
   #label,
@@ -1335,19 +1316,11 @@ body {
    around the screen and banks of punched vents above and below the unit. */
 #app::after {
   background-image:
-    url('ui/screw.svg'), url('ui/screw.svg#tr'), url('ui/screw.svg#bl'), url('ui/screw.svg#br'),
-    linear-gradient(#060908,#0a0c0d 25%,#8c8d81 39%,#343e40 56%,#151d20 85%,#060805),
-    linear-gradient(#0009,transparent),
-    linear-gradient(#060909,#0a0c0d 20%,#656a63 39%,#293335 60%,#151d20 85%,#060805),
-    linear-gradient(#000a,transparent),
     radial-gradient(ellipse at 36% 21%, #303735b5, #131c1edb 88%),
     repeating-linear-gradient(0deg,#fff1 0 1px,#0001 1px 3px),
     url('ui/rack.webp');
-  background-size:
-    var(--screw), var(--screw), var(--screw), var(--screw),
-    100% var(--rail-h), 100% 9px, 100% var(--rail-h), 100% 10px,
-    cover, auto, 410px;
-  background-repeat: no-repeat,no-repeat,no-repeat,no-repeat,no-repeat,no-repeat,no-repeat,no-repeat,no-repeat,repeat,repeat;
+  background-size: cover, auto, 410px;
+  background-repeat: no-repeat,repeat,repeat;
   box-shadow: inset 0 3px 1px -2px #a5a08c, inset 0 -3px 1px -1px #080c0f, inset 0 0 60px #01070a99;
 }
 #app::before {
@@ -1376,7 +1349,24 @@ body {
   background: url('ui/vent.svg') left center / 14px min(34px, 100%) space no-repeat;
 }
 .upper { top: 0; height: max(0px, var(--rail-t)); }
-.lower { bottom: 0; height: max(0px, 100vh - var(--rail-b) - var(--rail-h)); }
+.lower { bottom: 0; height: max(0px, var(--rail-t)); }
+/* Terminate each inset at the bezel. The highlight and shadow taper
+   together, leaving uninterrupted enamel around the controls and logo. */
+@media (orientation:landscape) and (min-height:521px) {
+  .vents::after {
+    content:"";
+    position:fixed;
+    top:var(--rail-t);
+    left:var(--pair-x);
+    width:calc(var(--scr-w) + 2 * var(--bezel-w));
+    height:calc(var(--rail-h) + 9px);
+    background:
+      linear-gradient(#060908,#0a0c0d 25%,#8c8d81 39%,#343e40 56%,#151d20 85%,#060805) top / 100% var(--rail-h) no-repeat,
+      linear-gradient(#0008,transparent) bottom / 100% 9px no-repeat;
+    mask-image:linear-gradient(to right,transparent,#000 5%,#000 95%,transparent);
+  }
+  .lower::after {top:var(--rail-b)}
+}
 #app[data-ui="0"] .vents { display: none; }
 
 /* Silk screen and jewelled key lights. */
@@ -1649,7 +1639,7 @@ body {
 @media (hover: hover) {
   #deck .pad:where(:not(#pad-finish)):hover { filter: brightness(1.13); }
 }
-#deck .pad:not(.is-locked):not(.is-broken):active {
+#deck .pad:not(.is-locked):not(.is-broken):where(:not(#pad-finish[aria-disabled=true])):active {
   --travel: calc(var(--stroke) - 1px);
   transition-duration: 40ms;
 }
@@ -1964,7 +1954,7 @@ body {
   #finish-hint { font-size: 8px; line-height: 1.08; inset: 5px 0 0; letter-spacing: 0; }
 }
 
-/* The badge interrupts the vent slots in the cabinet, behind the glass. */
+/* The metal badge above the controls. */
 #label {
   left: 50%;
   right: auto;
@@ -1985,12 +1975,6 @@ body {
   text-shadow: none;
   filter: drop-shadow(0 1px #665d49) drop-shadow(0 2px 1px #030503);
 }
-.upper {
-  grid-template-columns: repeat(2, 1fr) clamp(70px, 10vw, 155px) repeat(2, 1fr);
-  column-gap: 3%;
-}
-.upper i:nth-child(3) { grid-column: 4; }
-
 /* A single indicator and goal under smoked glass. */
 #stage {
   border: 0 solid transparent;
@@ -2176,7 +2160,21 @@ body {
 #action-symbol svg .f {fill:currentColor;stroke:none}
 #deck #keys #pad-throw .pad-name {font-size:clamp(6px,2.77cqw,11px);letter-spacing:-.02em}
 #keys .bank .pad {box-shadow:0 0 0 2px #191713,0 2px 0 2px #fffaef78}
-#app #label {display:flex;gap:0}
+#app #label {
+  display:flex;
+  justify-content:center;
+  gap:1em;
+  width:var(--col);
+  bottom:auto;
+}
+#label::before,#label::after {
+  content:"";
+  flex:1;
+  height:2px;
+  background:linear-gradient(#070a09 50%, #ffffff24 50%);
+  mask-image:linear-gradient(to right,transparent,#000 70%);
+}
+#label::after {transform:scaleX(-1)}
 @media (orientation:portrait) {#keys {grid-template-rows:minmax(0,1fr) 36px}}
 @media (orientation:portrait) and (max-height:669px), (orientation:landscape) and (max-height:520px) {
   #keys {grid-template-rows:minmax(0,1fr) 26px;row-gap:8px}
@@ -2233,7 +2231,6 @@ body {
 }
 .monitor .who {white-space:nowrap;min-width:max-content}
 .monitor .mood {letter-spacing:0}
-#app #label {top:auto;bottom:0;transform:translateX(-50%);left:50%}
 /* A phone has two uninterrupted rows in shortcut order. The status glass
    keeps its height even when the next tip wraps to a second line. */
 @media (orientation:portrait), (orientation:landscape) and (max-height:520px) {
@@ -2282,20 +2279,45 @@ body {
   }
 }
 @media (orientation:landscape) and (min-height:521px) {
-  :root {--k:clamp(.42,min(tan(atan2(100vw,1360px)),tan(atan2(100vh,645px))),2.4);
-    --stack:calc(607px * var(--k)); --inset-y:calc((100vh - var(--stack))/2)}
-  #stage {top:var(--inset-y);height:132px}
-  #deck {bottom:var(--inset-y);height:461px}
-  #keys {padding:14px 14px 18px}
+  :root {
+    --k:clamp(.42,min(tan(atan2(100vw,1360px)),tan(atan2(100vh,695px))),2.4);
+    /* Reserve matching clearance either side of the 36px badge. The
+       controls retain their minimum height on shallow screens. */
+    --badge-pad:clamp(12px,calc(12px + (100vh / var(--k) - 685px) * .2),22px);
+    --header-h:calc(36px + 2 * var(--badge-pad));
+    --extra:calc((100vh / var(--k) - var(--header-h) - 625px) / 12);
+    --plate-gap:calc(14px + var(--extra) * .5);
+    --goal-height:calc(132px + 3 * var(--extra));
+  }
+  #stage {
+    top:calc(var(--header-h) * var(--k)); height:var(--goal-height);
+    padding-block:calc(13px + var(--extra) * .375) calc(17px + var(--extra) * .375);
+    gap:calc(14px + var(--extra) * .25);
+  }
+  #steps {height:calc(44px + var(--extra))}
+  #transport {--key-size:calc(44px + var(--extra))}
+  #deck {
+    bottom:calc(18px * var(--k));gap:var(--plate-gap);
+    height:calc(100vh / var(--k) - var(--header-h) - 18px - var(--goal-height) - var(--plate-gap));
+  }
+  #residents {
+    grid-auto-rows:calc(64px + 1.5 * var(--extra));
+    padding-block:calc(13px + var(--extra) * .25) calc(15px + var(--extra) * .25);
+  }
+  #keys {
+    padding:calc(14px + var(--extra) * .5) 14px calc(18px + var(--extra) * .5);
+    grid-template-rows:minmax(0,1fr) calc(39px + var(--extra) * .5);
+    row-gap:calc(13px + var(--extra) * .25);
+  }
+  #keys .bank {row-gap:calc(9px + var(--extra) * .25)}
   .vents {left:var(--scr-x);right:calc(100vw - var(--scr-x) - var(--scr-w))}
-  #app #label {left:calc(var(--scr-x) + var(--scr-w) / 2);bottom:calc((100vh - var(--rail-b) - var(--rail-h))/2);transform:translate(-50%,50%)}
-  .upper {grid-template-columns:repeat(4,1fr)}
-  .upper i:nth-child(3){grid-column:auto}
-  .lower {grid-template-columns:1fr 1fr clamp(100px,13vw,164px) 1fr 1fr;column-gap:3%}
-  .lower i:nth-child(3){grid-column:4}
-  .lower i:nth-child(2){justify-self:end}
-  .lower i:nth-child(3){justify-self:start}
-  #app #label b {padding-inline:0 .06em}
+  #app #label {
+    left:auto;right:var(--pair-x);top:calc(var(--badge-pad) * var(--k));
+    width:var(--panel-w);height:36px;
+    transform-origin:right top;transform:scale(var(--k));
+  }
+  /* Centre the lowercase ink and descenders on the engraved lines. */
+  #app #label b {font-size:30px;padding:0 .2em .12em;transform:translateY(-.18em)}
 }
 /* The glass, mask, loader, captions and the actual canvas use the same
    rectangle. Safari's toolbar changes the visible height independently
@@ -2328,21 +2350,23 @@ body {
        times the column width. Reserve their fixed trim first. Grow the
        controls only once the entire room fits, including short Safari
        viewports where the media-query height omits the toolbar. */
-    --col:min(440px,calc(var(--inner-w) - 24px),max(280px,calc((var(--usable) - 234.2px) / .9625)));
+    --col:min(440px,calc(var(--inner-w) - 24px),max(280px,calc((var(--usable) - 250.2px) / .9625)));
     --keys-h:calc((var(--col) - 52px) * .4 + 75px);
     --free:calc(var(--usable) - var(--keys-h) - var(--col) * .5625);
-    --badge-h:clamp(0px,calc(var(--free) - 180px),32px);
+    /* Tall phones can spend spare outer margin on the badge. */
+    --badge-h:clamp(16px,calc(var(--free) - 180px),32px);
+    --badge-slot:calc(var(--badge-h) + clamp(0px,calc(var(--free) - 310px),16px));
     --rise:clamp(0px,calc((var(--free) - 212px) / 9),10px);
     --gap:calc(7px + var(--rise) * .4);
     --bezel-w:calc(7px + var(--rise) * .3);
     --stage-h:calc(78px + var(--gap) + var(--rise) * 3.3);
     --pulse-h:calc(50px + var(--rise) * 3);
-    --controls-h:calc(var(--stage-h) + var(--pulse-h) + var(--keys-h) + 3 * var(--gap) + var(--badge-h));
+    --controls-h:calc(var(--stage-h) + var(--pulse-h) + var(--keys-h) + 3 * var(--gap) + var(--badge-slot));
     --scr-w:min(calc(var(--inner-w) - 24px),max(0px,calc((var(--usable) - var(--controls-h) - 2 * var(--bezel-w) - 10px) * 16 / 9)));
     --scr-h:calc(var(--scr-w) * 9 / 16);
     --scr-x:calc((100vw - var(--scr-w)) / 2);
     --scr-y:calc(var(--safe-t) + max(var(--bezel-w) + 5px,(var(--usable) - var(--controls-h) - var(--scr-h)) / 2));
-    --stage-y:calc(var(--scr-y) + var(--scr-h) + var(--bezel-w) + var(--gap));
+    --stage-y:calc(var(--scr-y) + var(--scr-h) + var(--bezel-w) + var(--gap) + var(--badge-slot));
   }
   #stage {top:var(--stage-y);padding-block:calc(8px + var(--rise) * .4) calc(10px + var(--rise) * .5)}
   #steps {height:calc(26px + var(--rise) * 1.6)}
@@ -2351,28 +2375,118 @@ body {
   .monitor {padding-block:calc(3px + var(--rise) * .4)}
   .monitor .portrait {width:calc(25px + var(--rise) * 1.1);height:calc(25px + var(--rise) * 1.1)}
   #deck {top:calc(var(--stage-y) + var(--stage-h) + var(--gap))}
-  #app #label {top:calc(var(--stage-y) + var(--controls-h) - var(--badge-h));bottom:auto}
-  #app #label b {font-size:clamp(0px,calc((var(--badge-h) - var(--gap)) * .8),17px)}
+  #app #label {top:calc(var(--stage-y) - var(--badge-slot) - var(--gap));height:calc(var(--badge-slot) + var(--gap));transform:translateX(-50%)}
+  #app #label b {font-size:clamp(12px,calc(var(--badge-h) * .63),19px)}
 }
 @media (orientation:landscape) and (max-height:520px) {
   #app {
     --gap:7px;--pulse-h:56px;--stage-h:95px;
     --col:clamp(256px,34vw,300px);
     --keys-h:calc((var(--col) - 38px) * .4 + 59px);
-    --bank-h:calc(var(--stage-h) + var(--pulse-h) + var(--keys-h) + 2 * var(--gap));
+    --bank-h:calc(22px + var(--stage-h) + var(--pulse-h) + var(--keys-h) + 2 * var(--gap));
     --scale:min(1,tan(atan2(var(--usable) - 10px,var(--bank-h))));
-    --stage-y:calc(var(--safe-t) + (var(--usable) - var(--bank-h) * var(--scale)) / 2);
+    --bank-y:calc(var(--safe-t) + (var(--usable) - var(--bank-h) * var(--scale)) / 2);
+    --stage-y:calc(var(--bank-y) + 22px * var(--scale));
     --scr-w:min(calc(var(--inner-w) - var(--col) * var(--scale) - 48px),calc((var(--usable) - 46px) * 16 / 9));
     --scr-h:calc(var(--scr-w) * 9 / 16);
     --scr-x:calc((100vw - var(--scr-w) - var(--col) * var(--scale) - 16px) / 2);
-    --scr-y:calc(var(--safe-t) + (var(--usable) - var(--scr-h) - 16px) / 2);
+    --scr-y:calc(var(--safe-t) + (var(--usable) - var(--scr-h)) / 2);
   }
-  #stage, #deck {
+  #stage, #deck, #app #label {
     left:calc(var(--scr-x) + var(--scr-w) + 24px);right:auto;
     transform-origin:top left;transform:scale(var(--scale));
   }
   #stage {top:var(--stage-y)}
   #deck {top:calc(var(--stage-y) + (var(--stage-h) + var(--gap)) * var(--scale))}
-  #app #label {left:calc(var(--scr-x) + var(--scr-w) / 2);top:calc(var(--scr-y) + var(--scr-h) + 10px);bottom:auto}
-  #app #label b {font-size:12px}
+  #app #label {top:var(--bank-y);height:19px}
+  #app #label b {font-size:14px}
 }
+
+/* When the door closes behind Jo the same glass and key sockets carry
+   the result. Size the lettering against the display, including short phones. */
+#victory, .exit-trace { display:none }
+#app[data-won=true] #goal,
+#app[data-won=true] #transport #activity,
+#app[data-won=true] #jo-meter .trace { display:none }
+#app[data-won=true] #transport #ready { display:grid; white-space:nowrap; letter-spacing:.04em }
+#app[data-won=true] #victory {
+  position:absolute;
+  inset:0;
+  display:flex;
+  container-type:size;
+  align-items:center;
+  justify-content:center;
+  overflow:hidden;
+  border-radius:inherit;
+  background:radial-gradient(ellipse at 32% 56%,#ffb22620,transparent 71%);
+}
+#victory svg {
+  width:13cqw;
+  height:82cqh;
+  fill:#ffda8b;
+  filter:drop-shadow(0 0 3px #ffa72b80);
+}
+#victory .crown {fill:#fff2ba}
+#victory .glint {transform-origin:center;transform-box:fill-box}
+#victory strong {
+  margin-left:2cqw;
+  color:#ffe3a2;
+  font-size:min(7.5cqw,58cqh);
+  text-transform:uppercase;
+  letter-spacing:.035em;
+  text-shadow:0 0 3px #ffc65d75,0 0 12px #f9982d80;
+}
+#victory-message {
+  max-width:9.25ch;
+  margin-left:4cqw;
+  padding-left:4cqw;
+  border-left:1px solid #e8ab516b;
+  box-sizing:content-box;
+  color:#ffcb78;
+  font:700 min(4.5cqw,34cqh)/1.07 var(--font);
+  letter-spacing:0;
+}
+/* On the shallowest displays a single line leaves room for taller type. */
+@container (height < 32px) {
+  #victory-message {
+    max-width:none;
+    padding-left:3cqw;
+    margin-left:3cqw;
+    font-size:4cqw;
+    white-space:nowrap;
+  }
+}
+#app[data-won=true] #jo-meter .exit-trace {
+  display:flex;
+  align-items:center;
+  grid-area:1 / 3;
+  min-width:0;
+  height:100%;
+  max-height:40px;
+  background:linear-gradient(#ffc16212 1px,transparent 1px) center / 100% 10px,
+    linear-gradient(90deg,#ffc16212 1px,transparent 1px) center / 10px 100%;
+}
+.exit-trace svg {
+  fill:none;
+  stroke:currentColor;
+  stroke-width:2;
+  stroke-linejoin:round;
+  stroke-linecap:round;
+  filter:drop-shadow(0 0 2px #ffae32a1);
+  height:86%;
+}
+.exit-trace svg:first-child {flex:1;min-width:0;mask-image:linear-gradient(90deg,transparent,#0006 29%,#fff)}
+.exit-trace svg:last-child {width:24%;margin-inline:2% 4%}
+@media (prefers-reduced-motion:no-preference) {
+  #victory strong, #victory-message { animation:phosphor-on .32s ease-out both }
+  #victory-message { animation-delay:.16s }
+  #victory .crown { animation:crown-seat .5s ease-out both }
+  #victory .glint { animation:win-glint .48s .22s ease-out backwards }
+  #victory .glint:last-child { animation-delay:.36s }
+  .exit-trace [pathLength] {stroke-dasharray:1;animation:draw-exit .55s ease-out both}
+  .exit-trace svg:last-child [pathLength] {animation-duration:.25s;animation-delay:.45s}
+}
+@keyframes phosphor-on { from {opacity:0} }
+@keyframes crown-seat { from {opacity:0;transform:translateY(-8px)} 70% {transform:translateY(1px)} }
+@keyframes win-glint { from {transform:scale(0)} 55% {transform:scale(1.3)} }
+@keyframes draw-exit { from {stroke-dashoffset:1} to {stroke-dashoffset:0} }

@@ -4,9 +4,8 @@
 //     head comes square to the way her body faces, she is thrown forward at it (`live.jolt`), her jaw goes with the
 //     scream's loudness; then her hair falls shut. Nothing of the page dims and she does not come to the lens.
 //   * at the glass ('lens': she has been walked out of the room, all the way to the camera): her head turns square
-//     to the lens, she is brought through it until her face nearly fills the page, and she screams. And she STAYS
-//     there, alive (her breath, her jaw working, a jerk of her head, her hair stirring), until the pad is pressed
-//     again (`release()`); hiding her, Start over, Escape, sending her away and losing the tab let go as well.
+//     to the lens, she is brought through it until her face nearly fills the page, and she screams. The shot
+//     ends by itself. A new press after the exit can interrupt the light fading back to normal.
 //
 // Two things in this file:
 //   * `Face`: draws the head (docs/proof/scare3d/FORMAT.md) for one copy of her. `Live.draw` calls
@@ -1183,12 +1182,20 @@ export class Scare3D {
     return this.back === Infinity ? Infinity : this.back + this.ends()[3];
   }
 
-  /** Begins one, by where she is. False if one runs. */
+  // The scream and the pose end at OUT. The rest of the clip lets the
+  // lamp and hair settle, but shouldn't consume the player's next press.
+  get active() {
+    if (!this.running || !this.clip || this.held !== null) return this.running;
+    return this.phase !== 'gone' && performance.now() < this.t0 + 1000 * (this.lead + this.clip.outEnd / 60);
+  }
+
+  /** Begin one where she is. Only a finished clip's recovery can be interrupted. */
   fire() {
-    if (this.running || !this.ready) return false;
+    if (!this.ready || this.active) return false;
+    if (this.running) this.end();
     this.held = null;
     this.begin();
-    this.count++;
+    const play = ++this.count;
     this.t0 = performance.now();
     this.seed = (this.t0 * 1000) | 0 || 1;
     const h = this.her();
@@ -1202,9 +1209,11 @@ export class Scare3D {
     } else if (cut) h.sound?.drop?.(true);
     this.dropped = cut;
     const frame = (now) => {
-      if (!this.running || this.held !== null) return;
+      // An interrupted recovery may still have a callback on this frame.
+      if (play !== this.count || !this.running || this.held !== null) return;
       const t = (now - this.t0) / 1000;
       if (this.back === Infinity) this.watch();
+      if (!this.running) return;
       if (t >= this.over()) return this.end();
       this.at(t);
       requestAnimationFrame(frame);

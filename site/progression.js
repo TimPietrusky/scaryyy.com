@@ -26,6 +26,8 @@ export class Haunting {
   get fear() {
     // TV shocks advance fear early. The optional boost tapers across
     // the confrontation, so neither route reaches 100 before he breaks.
+    // Giving up is itself the final scare. Keep the actual event counts.
+    if(this.fleeing)return 100;
     const events=this.hits+this.scares;
     const shock=[0,10,15][this.tv];
     return this.used.size*5 + (this.used.size===basics.length?5:0) + this.landed.size*15 + this.lines*10 +
@@ -36,14 +38,15 @@ export class Haunting {
     if (basics.includes(key)) return '';
     if (this.used.size < basics.length) return this.next();
     if (key === 'books' || key === 'frame') return '';
+    if (key === 'throw') return this.fleeing ? 'Confrontation over' : '';
     if (this.landed.size < 2) return this.next();
     if (key === 'tv') return '';
     if (key === 'voice') return this.listening ? 'Listen…' : '';
     if (this.lines < 2) return this.next();
-    if (key === 'throw' && !this.fighting) return this.fleeing ? 'No books left' : 'Confront Jo first';
     return '';
   }
   next() {
+    if(this.fleeing)return 'Heading outside';
     const left = basics.filter(k=>!this.used.has(k));
     if (left.length) return left.length===basics.length ? 'Try lamp + radio' : 'Try '+left[0];
     if (!this.landed.size) return 'Drop book + frame';

@@ -18,7 +18,6 @@ export class JumpScare {
     // play a second time in WebKit).
     this.play = play;
     this.still = still;
-    this.running = false;
     this.preloaded = false;
     this.sound = null;
   }
@@ -75,8 +74,7 @@ export class JumpScare {
         /** Everything as it is `t` seconds into a scare, held there (null: let go). `mode`: 'room' or 'lens'; without it, by where she is. */
         frame(t, mode) {
           if (!self.three) return false;
-          const on = self.three.frame(t, mode) && t !== null && t !== undefined;
-          return (self.running = on);
+          return self.three.frame(t, mode) && t !== null && t !== undefined;
         },
         /** Held at the glass: lets her go (as the second press does). */
         release: () => self.release(),
@@ -117,20 +115,19 @@ export class JumpScare {
     return !!(this.three?.running && this.three.hidden);
   }
 
-  /** True while her face is on the screen. */
+  /** The rig remains in use briefly while her hair and the light settle. */
   get showing() {
-    return this.running;
+    return !!this.three?.running;
+  }
+
+  /** The pad tracks the windup and hit only, through the last visible frame. */
+  get active() {
+    return !!this.three?.active;
   }
 
   /** Is she held at the glass (from the press until she is let go)? */
   get held() {
     return !!this.three?.holding;
-  }
-
-  /** Will the next one wind up before its hit (her face loaded, no `?windup=0`)? Then the tap is answered at once. */
-  get windup() {
-    const S3 = this.three?.ready ? this.three.constructor : null;
-    return !!S3 && !S3.NO_WINDUP && S3.FIX_WIND !== 0;
   }
 
   /** In the windup of one (tapped, its hit not yet come)? */
@@ -140,7 +137,7 @@ export class JumpScare {
 
   /** The ambient pre-tells (scare3d.js `ambient`), every frame of the page: `run`, a run is on. */
   ambient(dt, run) {
-    this.three?.ambient?.(dt, run && !this.running);
+    this.three?.ambient?.(dt, run && !this.showing);
   }
 
   /** Held at the glass: lets her go, her hair falling shut. False if she was not held. */
@@ -173,23 +170,16 @@ export class JumpScare {
       this.release();
       return false;
     }
-    if (this.running) return false;
     this.preload();
     const time = performance.now() / 1000;
     // As her, when her face is there to play it.
     if (this.three?.ready && this.three.fire()) {
       this.at = { mode: this.three.mode, time, facingJo: this.three.mode === 'room' && !this.three.ceiling && this.three.facing(), hitIn: this.three.hitIn };
-      this.running = true;
       // (at the glass the lamp dies first and she is pushed in: the scream is when she lands, not at the tap)
       const wait = this.three.screamIn ?? 0;
       clearTimeout(this.screamLater);
       if (wait > 0) this.screamLater = setTimeout(() => this.three.running && this.shriek(), wait * 1000);
       else this.shriek(this.three.hitIn + (this.three.constructor.SHOWN ?? 0));
-      const watch = () => {
-        if (this.three.running) requestAnimationFrame(watch);
-        else this.running = false;
-      };
-      requestAnimationFrame(watch);
       return true;
     }
     return false;

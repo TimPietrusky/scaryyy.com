@@ -1,3 +1,4 @@
+import {FinishSplash} from './finish-splash.js';
 import {Spectral} from './spectral.js';
 // Compare live props against the static room at the same parallax offset.
 export const roomMask=`
@@ -200,6 +201,7 @@ export class Stage {
     this.program=program(vert,frag);
     this.garden=gardenView(gl);
     this.spectral=new Spectral(gl,program,roomMask);
+    this.splash=new FinishSplash(gl,program,roomMask);
     this.data=new Float32Array(128*12);
     this.vao=gl.createVertexArray();
     gl.bindVertexArray(this.vao);
@@ -280,9 +282,10 @@ export class Stage {
   }
   prop(man) {
     const f=man.defiance, now=man.elapsed, held=man.hasProp;
-    if(!man.hooks.game || (man.dead && !f?.cast)) return;
-    // The ring sits on the same spot on his skin from lift to release.
-    let at=held&&!f?.cast?man.propOrigin:man.propRest, a=man.propAngle, r=0;
+    this.halo=null;
+    // Nothing peeks through the sofa before his hand lifts it.
+    if(!man.hooks.game || ((!held || man.dead) && !f?.cast)) return;
+    let at=held&&!f?.cast?man.propOrigin:null, a=man.propAngle, r=0;
     if(f?.cast) {
       const t=Math.min(1,(now-f.cast.time)/.77);
       const {origin,end}=f.cast;
@@ -291,13 +294,12 @@ export class Stage {
       r=3*Math.PI*t;
       a=f.cast.angle+t*3.3;
     }
-    const age=f&&!f.cast?now-f.last:10;
-    const origin=point(at,a,.072*Math.cos(r)-.115*Math.sin(r),.115*Math.cos(r)+.072*Math.sin(r),0);
-    if(f?.cast)origin[1]=Math.max(.13,origin[1]);
-    this.halo={origin,a,r,now,age,charge:f&&!f.cast?.49+.09*Math.sin(now*6):0,
-      goal:f&&!f.cast?man.memory.sight.at:origin};
+    const age=f?.beam && !f.cast ? now-f.litAt : -1;
+    const tip=point(at,a,.315*Math.cos(r)-.128*Math.sin(r),.128*Math.cos(r)+.315*Math.sin(r),0);
+    this.halo={origin:at,tip,a,r,now,age,charge:f?.cast?0:.43+.12*Math.sin(now*6),
+      goal:age>=0?f.beam:tip};
   }
-  draw(vp,lamp,tv,man,enc,live,view) {
+  draw(vp,lamp,tv,man,enc,live,view,room,still,effects,pigment) {
     this.count=0;
     this.door(man?.doorOpen||0,man?.pull||0);
     this.halo=null;
@@ -314,6 +316,8 @@ export class Stage {
     this.batch(0);
     this.handle();
     gl.bindVertexArray(null);
+    if(man?.impactAt)this.splash.draw(vp,lamp,tv,man,enc,live.floor,room,still,u=>bindRoom(gl,u,live,view),effects,pigment);
+    else if(this.splash.origin)this.splash.reset();
     if(this.halo)this.spectral.draw(vp,lamp,enc,this.halo,u=>bindRoom(gl,u,live,view));
   }
 }

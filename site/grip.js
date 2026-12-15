@@ -35,11 +35,11 @@ export function skinHands(meta,D) {
   return chains;
 }
 
-// The bottom of the ring rests on the padded part of the upturned palm.
+// The padded part of the palm meets the side of the hand-held prop.
 // In mesh bind space the wrist is (-.656, 1.410, -.055). Measure the
 // actual contact point from his skin, independent of the animated wrist.
 export const PALM = [-.7193,1.4016,-.0323];
-export const RIM = [.072,-.015,0];
+export const CONTACT = [.072,.038,.032];
 
 // Compose successive curls about the fitted knuckles in the palm's local
 // space. At zero grip the deformation is exactly the original wrist pose.

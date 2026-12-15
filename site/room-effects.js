@@ -133,13 +133,17 @@ export class RoomEffects {
     }
     this.still=still;
   }
+  frameAngle(i) {
+    if(this.still)return 0;
+    return i===0?.11*Math.tanh(this.small/.11):i===1?.132*Math.tanh(this.swing/.132):0;
+  }
   bind(gl,u) {
     const k=this.still?0:1;
     for(let i=0;i<this.frames.length;i++){
       this.fall.set(this.frames[i].pose,i*4);
     }
     gl.uniform4fv(u['uFall[0]'],this.fall);
-    gl.uniform2f(u.uSwing,k*.11*Math.tanh(this.small/.11),k*.132*Math.tanh(this.swing/.132));
+    gl.uniform2f(u.uSwing,this.frameAngle(0),this.frameAngle(1));
     gl.uniform1f(u.uCushion,this.cushion*k);
     gl.uniform1f(u.uSpill,this.spill);
   }

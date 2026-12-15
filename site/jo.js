@@ -1,5 +1,5 @@
 import {latch,brace,DOOR_SHIFT} from './stage.js';
-import {skinHands,curlHands,PALM,RIM} from './grip.js';
+import {skinHands,curlHands,PALM,CONTACT} from './grip.js';
 // Jo, live. He is the game's own figure on the game's own skeleton (scripts/proof/11-live-jo.py), drawn and lit
 // as she is (live.js draws him: this file gives it his bones). What he does is here: he sits with his programme;
 // when the lamp goes out he wonders, and if it stays out he gets up, walks over and switches it on, walks back and
@@ -115,9 +115,10 @@ const WAIT = [4.0, 4.0, 2.0, 0.9];
 const HASTE = [0.82, 0.82, 0.98, 1.2];
 /** The cut at which he has had enough. */
 const ENOUGH = 3;
-// Right armrest in room coordinates. The renderer uses the same point
-// until the prop is in Jo's hand.
-const ARMREST = [2.95,.815,2.84];
+// Tucked between the right cushion and the arm. The reach clears the
+// arm first, then dips below the back cushion's silhouette.
+const CUSHION = [2.765,.604,2.74];
+const overCushion = t => [CUSHION[0],CUSHION[1]+.29*(1-smooth(t,.46,.72)),CUSHION[2]];
 const REST_ANGLE = Math.PI-.54;
 const propOffset = (a,[x,y,z]) => [x*Math.cos(a)-z*Math.sin(a),y,x*Math.sin(a)+z*Math.cos(a)];
 
@@ -142,6 +143,15 @@ export class Man {
     this.hooks = hooks;
     this.ready = false;
     current = this;
+  }
+
+  finishImpact() {
+    const neck=this.wp[this.B.neck_01];
+    this.impactAt=this.head.map((v,i)=>v+(v-neck[i])*1.44);
+    this.impactAge=0;
+    this.dead=this.killed=true;
+    for(const part of this.drawn.parts)part.count=part.below;
+    this.drawn.hair.count=0;
   }
 
   async load() {
@@ -179,12 +189,24 @@ export class Man {
       attr(3, D[`${name}_joints`], 4, gl.UNSIGNED_BYTE, false);
       attr(4, D[`${name}_weights`], 4, gl.UNSIGNED_BYTE, true);
       attr(5, D[`${name}_shade`], 2, gl.UNSIGNED_BYTE, true);
-      const index = D[`${name}_index`];
+      // Split once in bind space. Leave all actor matrices rigid during
+      // the effect, since dual quaternion skinning discards scale.
+      const source = D[`${name}_index`];
+      const index = new source.constructor(source.length);
+      const positions=D[`${name}_pos`], {lo,hi}=JO.box;
+      const collar=(1.519-lo[1])*65535/(hi[1]-lo[1]);
+      let below=0, above=source.length;
+      for(let i=0;i<source.length;i+=3){
+        const trim=positions[source[i]*3+1]>collar || positions[source[i+1]*3+1]>collar || positions[source[i+2]*3+1]>collar;
+        const at=trim ? (above-=3) : below;
+        if(!trim) below+=3;
+        index[at]=source[i];index[at+1]=source[i+1];index[at+2]=source[i+2];
+      }
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, index, gl.STATIC_DRAW);
       const body = name === 'jo_body';
-      if (own) return { vao, count: index.length, type: index instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, colour: live.pictures.jo_own_colour, normal: flat, bump: 0, hairMap: null };
-      return { vao, count: index.length, type: index instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, colour: body ? live.pictures.jo_colour : live.pictures.jo_face, normal: body ? live.pictures.jo_normal : flat, bump: body ? 1 : 0, hairMap: !body && JO.hairMap ? live.pictures.jo_hair : null };
+      if (own) return { vao, count: index.length, fullCount:index.length, below, type: index instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, colour: live.pictures.jo_own_colour, normal: flat, bump: 0, hairMap: null };
+      return { vao, count: index.length, fullCount:index.length, below, type: index instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, colour: body ? live.pictures.jo_colour : live.pictures.jo_face, normal: body ? live.pictures.jo_normal : flat, bump: body ? 1 : 0, hairMap: !body && JO.hairMap ? live.pictures.jo_hair : null };
     });
     // his hair's tufts: all on his head's bone
     const hairVao = gl.createVertexArray();
@@ -282,6 +304,12 @@ export class Man {
     this.gone = false;
     // (Finish it, main.js: `fell`. Start over brings him back.)
     this.dead = false;
+    if(this.drawn){
+      for(const part of this.drawn.parts)part.count=part.fullCount;
+      this.drawn.hair.count=this.D.hair_index.length;
+    }
+    this.impactAt = null;
+    this.impactAge = 0;
     this.killed = false;  // (Finish it is over: main.js sets it; the meter shows him dead)
     this.downSpot = null;
     this.thrown = false;
@@ -381,11 +409,10 @@ export class Man {
     return this.wp[this.B.head];
   }
   get propRest() {
-    return ARMREST;
+    return CUSHION;
   }
   get propAngle() {
-    // Let the wrist rest diagonally across his body as he cradles the
-    // ring. He turns the palm outward as he squares up to her.
+    // Let the wrist rest diagonally across his body as he lifts it. He turns the palm outward as he squares up to her.
     if(!this.hasProp || this.state==='pickup') return REST_ANGLE;
     const turn=Math.PI/2-this.root.yaw;
     const start=this.defiance?.enter;
@@ -394,10 +421,10 @@ export class Man {
   }
   get propOrigin() {
     // Sample the final skinning matrix, including breathing and recoil.
-    // The ring, its light, and the first frame after release all use it.
+    // The prop, its light, and the first frame after release all use it.
     const a=this.drawn.boneData, b=this.B.hand_r*16;
     const palm=PALM.map((_,i)=>a[b+i]*PALM[0]+a[b+i+4]*PALM[1]+a[b+i+8]*PALM[2]+a[b+i+12]);
-    return sub(palm,propOffset(this.propAngle,RIM));
+    return sub(palm,propOffset(this.propAngle,CONTACT));
   }
   /**
    * Finish it (main.js): she has him. He goes down on his back on the floor, over `over` seconds, his feet at
@@ -696,10 +723,10 @@ export class Man {
       }
       case 'pickup': {
         const t = this.t;
-        this.look.to = t<.94 ? ARMREST : this.pendingReveal?.at ?? this.memory.voice?.at ?? DIAL;
+        this.look.to = t<.94 ? CUSHION : this.pendingReveal?.at ?? this.memory.voice?.at ?? DIAL;
         this.look.much = .78;
         this.reachSide = 'r';
-        this.reachTo = ARMREST;
+        this.reachTo = overCushion(t);
         this.reach = smooth(t,.08,.72)*(1-smooth(t,.87,1.52));
         this.grip = smooth(t,.65,.82);
         if (t>=.79 && !this.hasProp) {
@@ -707,7 +734,7 @@ export class Man {
           this.hooks.line?.('jo_challenge');
         }
         // Let the challenge and its short room echo finish even if
-        // she appeared before he reached the armrest.
+        // she appeared before he reached the cushion.
         if (t>3.22) {
           const reveal = this.pendingReveal;
           this.pendingReveal = null;
@@ -803,7 +830,7 @@ export class Man {
           this.go('halt', 0.2);
           break;
         }
-        this.look.to = this.walk.then === 'pickup' ? ARMREST : this.walk.then === 'radio' ? DIAL :
+        this.look.to = this.walk.then === 'pickup' ? CUSHION : this.walk.then === 'radio' ? DIAL :
           this.walk.then === 'reach' || this.walk.then === 'kick' ? lookLamp :
           this.walk.then === 'watch' ? this.memory.voice?.at ?? DIAL : null;
         this.look.much = 0.5;
@@ -859,7 +886,7 @@ export class Man {
         break;
       }
       case 'defy': {
-        this.standOff(dt);
+        this.standOff(dt, world.her);
         break;
       }
       case 'door': {
@@ -1351,35 +1378,57 @@ export class Man {
     this.look.body = b.body;
     return false;
   }
-  // The arcade prop sputters out. He holds his ground until the
-  // player lands three separate books and two separate scares.
-  standOff(dt) {
+  // The confrontation clock keeps running while he searches. A new
+  // appearance gives him a direction, but the light waits for the turn.
+  standOff(dt, her) {
     const f=this.defiance, game=this.hooks.game, t=this.t;
-    const at=this.memory.sight.at;
+    const visible=!!her?.shown && her.present!==false;
+    if(t>=5 && !f.pleaded) {
+      f.pleaded=true;
+      this.hooks.line?.('jo_away');
+    }
+    if(f.wind===null && (t>=20 || (t>=6 && game.broken))) {
+      f.wind=t;
+      this.hooks.caption?.('Jo gives up. He’s heading for the door.');
+    }
+    const winding=f.wind!==null;
+    const wind=winding?t-f.wind:0;
+    let at;
+    if(visible && !winding) {
+      at=[her.x,her.y??1.32,her.z];
+      f.search=null;
+    } else {
+      // The scan starts from his last facing, independent of any hidden
+      // movement. Lead with the eyes, then lower the empty beam hand.
+      f.search??={yaw:this.root.yaw,since:t};
+      const u=t-f.search.since;
+      const sweep=f.search.yaw+Math.sin(u*2.7)*1.44*smooth(u,.12,.75);
+      at=[this.root.x+2*Math.sin(sweep),1.26+.2*Math.sin(3*u),this.root.z+2*Math.cos(sweep)];
+    }
     const yaw=Math.atan2(at[0]-this.root.x,at[2]-this.root.z);
-    this.root.yaw+=clamp(angleTo(this.root.yaw,yaw),-dt*4,dt*4);
+    const turn=angleTo(this.root.yaw,yaw);
+    const speed=visible?4.4:1.75;
+    if(!winding)this.root.yaw+=clamp(turn*(1-Math.exp(-dt*12)),-dt*speed,dt*speed);
+    const aligned=visible && !winding && Math.abs(angleTo(this.root.yaw,yaw))<(f.beam ? .45 : .16);
+    f.focus=aligned?f.focus+dt:0;
+    if(t>=.8 && aligned && f.focus>=.10) {
+      if(!f.beam)f.litAt=this.elapsed;
+      f.beam=at;
+    } else f.beam=null;
     this.look.to=at;
     this.look.much=.88;
     this.reachSide='r';
-    const deadline=.84+f.pulses*.22+Math.floor(f.pulses/4)*.43;
-    if(f.pulses<16 && t>=deadline) {
-      f.last=this.elapsed;
-      f.pulses++;
-      this.hooks.pulse?.(this.root.x);
-      if(f.pulses===16)this.hooks.line?.('jo_away');
-    }
-    if(f.pulses===16 && game.broken && f.wind===null) f.wind=t;
-    const wind=f.wind===null?0:t-f.wind;
     const swing=smooth(wind,0,.26)-smooth(wind,.26,.45);
-    const punch=Math.exp(-22*(this.elapsed-f.last));
-    const arm=.7-.12*punch-.57*swing;
-    const h=1.27+.11*punch+.52*swing-.3*smooth(t,5.55,6.35);
+    f.lower+=((visible?0:1)-f.lower)*(1-Math.exp(-dt*9));
+    const arm=.7-.17*f.lower-.57*swing;
+    const h=1.27+.014*Math.sin(t*7)-.29*f.lower+.52*swing;
     const x=Math.sin(this.root.yaw),z=Math.cos(this.root.yaw);
     this.reachTo=[this.root.x+arm*x-.16*z,h,this.root.z+arm*z+.16*x];
     this.reach=smooth(t,.14,.8)*(1-smooth(wind,.47,.77));
     this.grip=1-smooth(wind,.35,.45);
     if(wind>.44 && !f.cast) {
-      f.cast={time:this.elapsed,origin:this.propOrigin,angle:this.propAngle,end:[at[0],.066,at[2]]};
+      const last=this.memory.sight.at;
+      f.cast={time:this.elapsed,origin:this.propOrigin,angle:this.propAngle,end:[last[0],.066,last[2]]};
       this.hooks.sound?.('grunt',.56);
     }
     if(wind>1.18) {
@@ -1396,9 +1445,9 @@ export class Man {
     const game=this.hooks.game;
     if(game && !game.fleeing) {
       this.go('defy',.29);
-      this.defiance={start:this.elapsed,last:-10,pulses:0,wind:null,cast:null};
+      this.defiance={start:this.elapsed,beam:null,focus:0,lower:0,search:null,wind:null,cast:null};
       game.fighting=true;
-      this.hooks.caption?.('Throw Book is ready. Hit Jo three times and scare him twice.');
+      this.hooks.caption?.('Jo gives up in 20 seconds. Three book hits and two scares speed it up.');
       return;
     }
     this.anger = Math.max(this.anger, 3);
@@ -1544,7 +1593,7 @@ export class Man {
       // that anything that still asks for his pose finds one)
       this.gone = true;
       this.voice?.fade?.(1.6); // (his voice recedes outside)
-      this.hooks.caption?.('Jo is outside.');
+      this.hooks.escaped?.();
       return;
     }
     this.walk = null;
@@ -1868,7 +1917,7 @@ export class Man {
     else {
       this.looking(dt);
       this.breathing();
-      this.legsUp=0;
+      for(const leg of this.legs)leg.cushion=0;
       if (this.idle.action) this.fidget();
       this.jolting(dt);
       this.reaching(dt);
@@ -2150,13 +2199,17 @@ export class Man {
     const carrying=this.hasProp && !this.defiance?.cast;
     const cradle=pickup || carrying || this.state==='defy';
     if (carrying) {
-      // Bring the ring up from the armrest, keep it in front of his
+      // Lift out of the cushion, keep it in front of his
       // body while he turns, and extend the same arm in the standoff.
-      // The old armrest reach must not resume when he opens his palm.
+      // The old cushion reach must not resume when he opens his palm.
       this.lastReach=0;
       this.releaseArm=null;
       const carry=add([this.root.x,1.12,this.root.z],propOffset(Math.PI/2-this.root.yaw,[.41,0,.18]));
-      to=pickup?mix3(ARMREST,carry,1-w):this.state==='defy'&&to?mix3(carry,to,w):carry;
+      if(pickup) {
+        // Lift vertically out of the gap before pulling back to his chest.
+        to=mix3(CUSHION,carry,smooth(this.t,1.08,1.52));
+        to[1]=CUSHION[1]+(carry[1]-CUSHION[1])*(1-w);
+      } else to=this.state==='defy'&&to?mix3(carry,to,w):carry;
       if(this.defiance?.enter && this.t<.29) to=mix3(this.defiance.enter.origin,to,smooth(this.t,0,.29));
       w=1;
       s='r';
@@ -2180,21 +2233,30 @@ export class Man {
     const hand = B[`hand_${s}`];
     // (he leans to it a little from the hips up)
     const lean = unit(cross([0, 1, 0], [to[0] - this.wp[this.pelvis][0], 0, to[2] - this.wp[this.pelvis][2]]));
-    if (pickup) for (const point of this.wp) point[1]-=.13*this.reach;
-    const bendAtWaist = cradle ? .12+(pickup?.70*this.reach:0) : to === KNOB ? .54 : .21;
+    if (pickup) for (const point of this.wp) {
+      point[0]-=.085*this.reach;
+      point[1]-=.225*this.reach;
+    }
+    const bendAtWaist = cradle ? .12+(pickup?.83*this.reach:0) : to === KNOB ? .54 : .21;
     if (B.spine_01 !== undefined) this.turnAt(B.spine_01, qaxis(lean, bendAtWaist * w));
+    if (pickup) {
+      // The torso is already looking down into the cushion. Ease the
+      // anatomical gaze back up so his face stays clear of the fabric.
+      this.turnAt(B.neck_01,qaxis(lean,-.45*this.reach));
+      this.turnAt(B.head,qaxis(lean,-.14*this.reach));
+    }
     const root = this.wp[up];
     const l1 = len(sub(this.wp[low], root));
     const l2 = len(sub(this.wp[hand], this.wp[low]));
     // The target is touched by his fingertips, not the wrist joint.
     let wrist;
     if(cradle) {
-      // T-pose -X points along the fingers. Local Y points down when
-      // he offers his palm. Solve for the wrist behind the rim.
+      // T-pose -X follows his fingers, +Z follows the thumb. Bring the
+      // palm to the side of the prop and keep the thumb uppermost.
       if(!this.palmOffset) {
         const m=this.D.inv_bind, i=12*hand;
         const d=PALM.map((v,k)=>v+m[i+k]*m[i+3]+m[i+k+4]*m[i+7]+m[i+k+8]*m[i+11]);
-        this.palmOffset=sub(RIM,[-d[0],-d[1],d[2]]);
+        this.palmOffset=sub(CONTACT,[-d[0],d[2],d[1]]);
       }
       wrist=add(to,propOffset(this.propAngle,this.palmOffset));
     } else wrist=this.state==='door' ? add(to,[-.112,.048,.018]) : add(to,mul(unit(sub(root,to)),.095));
@@ -2203,6 +2265,7 @@ export class Man {
     // (his elbow out and down from the line, as an arm lifts)
     const out = s === 'l' ? 1 : -1;
     const bend = add(this.wp[low], [out * .16 * Math.cos(this.root.yaw), -.25, -out * .16 * Math.sin(this.root.yaw)]);
+    if (pickup) bend[0]+=.23*this.reach;
     const { mid, end } = twoBone(root, reachable, bend, l1, l2);
     const blend = smooth(w,0,.36);
     const relax = q => qmix([0,0,0,1],q,blend);
@@ -2216,7 +2279,7 @@ export class Man {
       const direction=cradle ? propOffset(this.propAngle,[1,0,0]) : unit([1,-.12,-.16]);
       const align=between(mul(axis(0),-1),direction);
       const up=qrot(align,axis(1));
-      const flat=cradle?[0,-1,0]:unit(cross(direction,cross([0,1,0],direction)));
+      const flat=cradle?propOffset(this.propAngle,[0,0,1]):unit(cross(direction,cross([0,1,0],direction)));
       const twist=Math.atan2(dot(direction,cross(up,flat)),dot(up,flat));
       const handPose=qmul(qaxis(direction,twist),align);
       this.turnAt(hand,qmix([0,0,0,1],handPose,smooth(w,.25,.96)));
@@ -2292,7 +2355,7 @@ export class Man {
         // (left behind by more than a short step while he stands: it steps to where it should be)
         const off = Math.hypot(fk[0] - leg.lock[0], fk[2] - leg.lock[2]);
         const other = this.legs[1 - i];
-        if (!leg.step && !other.step && off > (this.state === 'walk' ? 0.3 : 0.11) && dt > 0) {
+        if (!leg.cushion && !leg.step && !other.step && off > (this.state === 'walk' ? 0.3 : 0.11) && dt > 0) {
           leg.step = { from: [...leg.lock], t: 0, over: 0.26 };
           leg.pivot = null;
         }
@@ -2319,7 +2382,14 @@ export class Man {
       const knee = this.wp[leg.calf];
       const l1 = len(sub(knee, hip));
       const l2 = len(sub(fk, knee));
-      const want = mix3(fk, leg.lock, leg.w*(1-(this.legsUp||0)));
+      const want = mix3(fk, leg.lock, leg.w*(1-leg.cushion));
+      if (leg.cushion) {
+        // Draw in each heel while it travels over the seat edge. The far
+        // foot has to clear the rounded arm before the legs can stack.
+        const far=leg.s==='l';
+        want[0]+=far ? .11*leg.clearance+.044*leg.cushion : .035*leg.clearance;
+        want[1]+=(far?.155:.115)*leg.clearance+(far?.015:.048)*leg.cushion;
+      }
       const reach = sub(want, hip);
       // (a rebuilt Jo's knee may come nearly straight, as a walking man's does: held to 0.995 of the leg it never
       // came straighter than 11 degrees, a crouch in every step)
@@ -2328,7 +2398,7 @@ export class Man {
       // hip-to-ankle line. Use its anatomical hinge as the bend reference.
       const hinge = leg.hinge ??= this.axisOf(leg.thigh,[1,0,0]);
       const forward = unit(cross(unit(reach),qrot(this.wr[leg.thigh],hinge)));
-      const pole = add(hip,forward);
+      const pole = add(hip,mix3(forward,[0,.15,-1],leg.cushion**3));
       const { mid, end } = twoBone(hip, aim, pole, l1, l2);
       this.turnAt(leg.thigh, between(sub(knee, hip), sub(mid, hip)));
       this.turnAt(leg.calf, between(sub(this.wp[leg.foot], this.wp[leg.calf]), sub(end, this.wp[leg.calf])));
@@ -2446,42 +2516,63 @@ export class Man {
     let lean = 0, roll = 0, nod = 0, tilt = 0;
     switch (action) {
       case 'recline': {
-        // Scoot across the cushion first. Roll his pelvis with his ribs,
-        // draw his feet up, then lower his shoulder onto his bent arm.
-        const settle=(start,end)=>fade*smooth(t,start,end)*(1-smooth(t,duration-end,duration-start));
-        const slide=settle(0,3.55), u=settle(.85,3.9), knees=settle(.34,3.36);
-        this.legsUp=knees;
+        // Lead with his right hand. While the hand braces him, shift his
+        // weight along the seat, tuck one leg after the other, then settle
+        // his shoulder. On waking his elbow pushes him upright first.
+        const settle=(a,b)=>fade*smooth(t,a,b)*(1-smooth(t,duration-b,duration-a));
+        const slide=settle(.32,2.38), u=settle(1.05,3.8);
         const wp=this.wp;
         const align=(root,tip,direction,mix)=>{
           const turn=between(sub(wp[tip],wp[root]),direction);
           this.turnAt(root,qmix([0,0,0,1],turn,mix));
         };
-        this.turnAt(this.pelvis,qaxis(forward,1.04*u));
+        const axis=(bone,direction,mix)=>{
+          const i=bone*12, inv=this.D.inv_bind;
+          const sign=bone===B.hand_r?-1:1;
+          const fingers=qrot(this.wr[bone],[sign*inv[i],sign*inv[i+4],sign*inv[i+8]]);
+          this.turnAt(bone,qmix([0,0,0,1],between(fingers,direction),mix));
+        };
+        this.turnAt(this.pelvis,qaxis(forward,1.10*u));
         this.turnAt(B.spine_01,qaxis(forward,.255*u));
-        this.turnAt(B.spine_02,qaxis(forward,.148*u));
-        this.turnAt(B.neck_01,qaxis(forward,.054*u));
-        this.turnAt(B.head,qyaw(.18*u));
+        this.turnAt(B.spine_02,qaxis(forward,.139*u));
+        this.turnAt(B.neck_01,qaxis(forward,-.055*u));
+        this.turnAt(B.head,qyaw(.15*u));
         for(const point of wp) {
-          point[0]+=.362*slide;
-          point[1]+=.095*u+.042*Math.sin(Math.PI*slide);
-          point[2]-=.21*slide;
+          point[0]+=.355*slide;
+          point[1]+=.086*u+.033*Math.sin(Math.PI*slide);
+          point[2]-=.017*slide;
         }
         for(const leg of this.legs) {
-          const left=leg.s==='l';
-          align(leg.thigh,leg.calf,[-.76,left?.36:.21,left?-.51:-.32],knees);
-          align(leg.calf,leg.foot,[-.90,left?-.46:-.19,left?.25:.12],knees);
+          const left=leg.s==='l', lag=left?0:.35;
+          const lift=settle(.97+lag,2.15+lag), fold=settle(1.55+lag,3.08+lag);
+          leg.cushion=lift;
+          leg.clearance=settle(1.38+lag,2.1+lag)*(1-settle(2.42+lag,3.8));
+          // Knees come forward as the feet clear the front lip, then
+          // shins sweep back onto the seat, one resting above the other.
+          align(leg.thigh,leg.calf,[-.29,.68,-.82],lift);
+          align(leg.calf,leg.foot,[-.72,-.48,-.38],lift);
+          align(leg.thigh,leg.calf,[-.84,left?-.08:.13,left?-.65:-.53],fold);
+          align(leg.calf,leg.foot,[-.71,left?-.1:.02,left?.94:.87],fold);
+          // Both socks turn with the shins, rather than holding the
+          // planted pose once the ankles have cleared the lip.
+          const i=leg.foot*12, inv=this.D.inv_bind;
+          const local=k=>qrot(this.wr[leg.foot],[inv[i+k],inv[i+k+4],inv[i+k+8]]);
+          const toes=unit([left?-.31:-.28,-.03,-1]);
+          const facing=between(local(2),toes);
+          const up=qrot(facing,local(1));
+          const roll=Math.atan2(dot(toes,cross(up,[1,0,0])),up[0]);
+          this.turnAt(leg.foot,qmix([0,0,0,1],qmul(qaxis(toes,roll),facing),fold));
         }
-        // His near elbow folds under his ear. The opposite forearm
-        // settles on his hip instead of sticking through the backrest.
-        // The armrest rises to .75 m at x=2.9. Lead the elbow up
-        // before bringing it across the inner edge. Rest the wrist on top.
-        align(B.upperarm_r,B.lowerarm_r,[.23,.29,-.92],u);
-        align(B.lowerarm_r,B.hand_r,[.70,.19,-.06],u);
-        const ib=this.D.inv_bind, i=12*B.hand_r;
-        const fingers=qrot(this.wr[B.hand_r],[-ib[i],-ib[i+4],-ib[i+8]]);
-        this.turnAt(B.hand_r,qmix([0,0,0,1],between(fingers,[.32,.22,-.92]),u));
-        align(B.upperarm_l,B.lowerarm_l,[-.86,-.03,-.52],u);
-        align(B.lowerarm_l,B.hand_l,[-.76,-.55,-.36],u);
+        const brace=settle(0,1.14), rest=settle(1.52,3.6);
+        align(B.upperarm_r,B.lowerarm_r,[.7,-.65,-.25],brace);
+        align(B.lowerarm_r,B.hand_r,[.42,-.45,-.66],brace);
+        axis(B.hand_r,[.87,-.2,-.25],brace);
+        align(B.upperarm_r,B.lowerarm_r,[.08,-.08,-.96],rest);
+        align(B.lowerarm_r,B.hand_r,[.61,.48,.62],rest);
+        axis(B.hand_r,[.54,.48,.65],rest);
+        align(B.upperarm_l,B.lowerarm_l,[-.54,-.27,-.88],u);
+        align(B.lowerarm_l,B.hand_l,[.24,-.91,-.36],u);
+        axis(B.hand_l,[.38,-.6,-.32],u);
         break;
       }
       case 'shift':

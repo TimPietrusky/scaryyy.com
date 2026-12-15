@@ -74,6 +74,7 @@ const TV_RECENT = 10;
 
 /** What the card says he is doing, for a screen reader (the simulation's `doing` lines for the same activities). */
 const DOING = {
+  seized:'Lifted off the ground',
   routine: 'On the couch, watching a film with the sound low',
   notice: 'Looking up',
   investigate: 'Going to check the lamp',
@@ -269,6 +270,12 @@ export class JoMeter {
       this.render();
       return;
     }
+    if (man?.state === 'seized') {
+      this.activity = 'seized';
+      this.distress = 1;
+      this.render();
+      return;
+    }
     if (!man || !world.run) {
       this.frightWas = !!man?.fright;
       return;
@@ -328,6 +335,7 @@ export class JoMeter {
     const a = this.activity;
     if (a === 'out') return { mood: 'gone', word: 'gone', level: 0 };
     if (a === 'dead') return { mood: 'dead', word: 'dead', level: 0 };
+    if (a === 'seized') return {mood:'scared',word:'terrified',level:1};
     if (this.progress) return this.progress.mood();
     const level = Math.round(Math.min(1, Math.max(this.distress, this.suspicion * 0.7, this.curiosity * 0.45)) * 20) / 20;
     if (this.distress >= TUNE.panic) return { mood: 'scared', word: 'terrified', level: Math.max(0.9, level) };
@@ -347,7 +355,7 @@ export class JoMeter {
       this.shown[key] = value;
       write(value);
     };
-    const score = this.progress && !['gone','dead'].includes(m.mood) ? ' '+this.progress.fear+'%' : '';
+    const score = this.activity !== 'seized' && this.progress && !['gone','dead'].includes(m.mood) ? ' '+this.progress.fear+'%' : '';
     put('mood', `${m.mood}|${m.word}|${score}`, () => {
       this.moodLabel.textContent = m.word + score;
       this.el.dataset.mood = m.mood;

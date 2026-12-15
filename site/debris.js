@@ -5,6 +5,7 @@ import {World,Body,Box,Vec3,SAPBroadphase} from './vendor/cannon-es.js';
 const step=1/120;
 const clamp=t=>Math.max(0,Math.min(1,t));
 const box=(x,y,z)=>new Box(new Vec3(x*.5,y*.5,z*.5));
+const liftable=p=>!p.spent && p.landed && (p.rest || p.flat);
 
 export class Debris {
   constructor(books,frames){
@@ -82,22 +83,36 @@ export class Debris {
     this.world.addBody(b);
   }
   pull(p){
+    // A rapid series of presses can request a support before the book
+    // resting on it has cleared the lip. Keep that request queued here.
+    if(!p.pose && p.above!=null){
+      const top=this.books.find(b=>b.edition===p.above);
+      if(top && !top.body && !top.flight && !top.spent)return;
+    }
     p.age+=step;
     const t=clamp(p.age/.19);
     if(p.pose){
       p.pose[2]=.102+.59*t*t;
     }else{
-      p.z=.424-p.d*.5+(.21+p.d*.5)*t*t;
-      p.y=p.shelf+p.h/2+.065*t*t;
+      // Pull straight out in the actual shelving orientation. A flat
+      // atlas and a tilted spine have different base heights. Keep the
+      // cover below the board above until the trailing edge is clear.
+      p.z=p.rear+(.64-p.rear)*t*t;
+      p.y=p.base+.026*t*t;
     }
     if(t===1)this.release(p);
   }
+  throwReason(){
+    if(this.books.some(b=>b.flight))return 'Book in flight';
+    if(this.books.some(liftable))return '';
+    if(this.books.every(b=>b.spent))return 'No books left';
+    return this.books.some(b=>!b.spent && b.age!==null) ? 'Let the book settle' : 'Drop a book first';
+  }
   throwBook(blocked){
-    if(blocked?.() || this.books.some(b=>b.flight))return false;
-    // A book under another object can't be pulled through it. Prefer
-    // exposed covers in drop order, then lift the highest resting volume.
-    const ready=this.books.filter(p=>p.rest && p.landed && !p.spent);
-    if(!ready.length)return false;
+    if(blocked?.() || this.throwReason())return false;
+    // Take an exposed cover first, preferring fully settled books over
+    // ones still sliding. Preserve drop order within each group.
+    const ready=this.books.filter(liftable).sort((a,b)=>Number(b.rest)-Number(a.rest));
     const p=ready.find(b=>!ready.some(o=>o.y>b.y+.018 && Math.hypot(o.x-b.x,o.z-b.z)<.24)) ??
       ready.reduce((a,b)=>a.y>b.y?a:b);
     p.flight={t:0,x:p.x,y:p.y,z:p.z,q:p.q.slice(),blocked};
@@ -199,6 +214,14 @@ export class Debris {
         p.quiet=!p.landed || drift>.04 ? 0 : drift<.005 ? Math.min(.25,quiet+step) : Math.max(0,quiet-step*2);
         if(p.quiet>.24 && b.sleepState!==Body.SLEEPING)b.sleep();
         p.rest=p.landed && (b.sleepState===Body.SLEEPING || p.quiet>.075);
+        // A flat cover can still slide. Let it lift on floor contact
+        // without waiting for sleep. Leave a few mm of solver tolerance
+        // after that first contact. On piles use the usual rest check.
+        if(!p.pose && !p.spent && p.landed){
+          p.flat=y<=p.w*.5+(p.flat ? .008 : .003) && (p.flat ? drift<.5 : drift<.18 &&
+            this.world.contacts.some(c=>c.enabled &&
+              (c.bi===b && c.bj===this.floor || c.bj===b && c.bi===this.floor)));
+        }
       }
     }
   }

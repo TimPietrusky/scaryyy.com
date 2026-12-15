@@ -1,4 +1,5 @@
 import { Foley } from './foley.js';
+import { Plasma } from './plasma.js';
 import { mixClip } from './clip-mix.js';
 import { replies } from './progression.js';
 /** True under automation (navigator.webdriver): the page plays nothing through the speakers. `?audible=1` overrides. */
@@ -211,6 +212,7 @@ export class Sound {
     this.speaker.connect(ctx.destination);
     this.master.connect(this.speaker);
     this.foley = new Foley(ctx, this.master);
+    this.plasma = new Plasma(ctx,this.master,this.foley.noise);
     // The beds and the television's sound go through one more gain of their own: the scare's drop-out (`drop`)
     // and the ambient pre-tells' dips (`duck`) take them down, and nothing else (Jo's voice, the one-shots).
     this.amb = ctx.createGain();
@@ -898,6 +900,35 @@ export class Sound {
     }
   }
 
+  // Two overlapping bell strikes in the console, over the undisturbed room.
+  victory() {
+    const ctx = this.ctx;
+    if (!ctx || this.muted) return;
+    const t = ctx.currentTime;
+    this.log.push({call:'victory',t});
+    const bus = this.victoryBus = ctx.createGain();
+    bus.connect(this.master);
+    for (const [offset,note] of [[0,392],[.15,587.33]]) {
+      for (const [ratio,peak,tail] of [[1,.098,.84],[2.015,.026,.29],[3.86,.009,.14]]) {
+        const start = t + offset;
+        const bell = ctx.createOscillator(), envelope = ctx.createGain();
+        bell.frequency.value = note * ratio;
+        envelope.gain.setValueAtTime(0,start);
+        envelope.gain.linearRampToValueAtTime(peak,start+.005);
+        envelope.gain.exponentialRampToValueAtTime(.0001,start+tail);
+        bell.connect(envelope).connect(bus);
+        bell.start(start);
+        bell.stop(start+tail+.01);
+      }
+    }
+  }
+
+  stopVictory() {
+    if (!this.victoryBus) return;
+    this.victoryBus.gain.setTargetAtTime(0,this.ctx.currentTime,.008);
+    this.victoryBus = null;
+  }
+
   /**
    * The count's tick, made here (no file, so it sounds where nothing may be fetched): one soft knock a second,
    * and a lower, longer one when the count runs out.
@@ -970,6 +1001,8 @@ export class Sound {
   mute(on) {
     this.muted = on;
     if (!this.ctx) return;
+    if (on) this.stopVictory();
+    if (on) this.plasma.stop(true);
     this.session(!on);
     this.master.gain.setTargetAtTime(on ? 0 : 0.8, this.ctx.currentTime, 0.04);
     this.loud.gain.setTargetAtTime(on ? 0 : 1, this.ctx.currentTime, 0.04);
