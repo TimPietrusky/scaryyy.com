@@ -3,3 +3,19 @@
 node_modules
 *.tmp
 .DS_Store
+
+# Local development notes, working assets and release tooling
+.claude/
+.codex/
+.t3/
+CLAUDE.md
+AGENTS.md
+/docs/GAME.md
+/docs/PERF-BUDGET.md
+/docs/PLAN.md
+/docs/QUEUE.md
+/docs/proof/
+/scripts/publish/
+/assets-src/
+/proof-checked/
+*.log

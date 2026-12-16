@@ -20,20 +20,27 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import plib  # noqa: E402  (the same module 04-render.py and 27-intro.py import after this)
 
-MAC_ROOT = "/Users/nerddisco/.t3/projects/scaryscarygame"
-MAC_MPFB = "/Users/nerddisco/Library/Application Support/Blender/5.2/extensions/.user/blender_org/mpfb/data"
 ROOT = plib.ROOT
+
+
+def bundled_path(path):
+    # Match the directories copied by 27-intro-bundle.sh on any workstation.
+    if not os.path.isabs(path) or path.startswith("//"):
+        return path
+    for folder, target in (("/mpfb/data/", "ext/mpfb"), ("/assets-src/", "assets-src"),
+                           ("/public/people/", "public/people")):
+        _, found, relative = path.rpartition(folder)
+        if found:
+            return os.path.join(ROOT, target, relative)
+    return path
+
 
 moved, missing = 0, []
 for img in bpy.data.images:
     if img.packed_file or img.source not in ("FILE", "SEQUENCE", "TILED"):
         continue
     p = img.filepath
-    new = p
-    if p.startswith(MAC_ROOT):
-        new = ROOT + p[len(MAC_ROOT):]
-    elif p.startswith(MAC_MPFB):
-        new = os.path.join(ROOT, "ext", "mpfb") + p[len(MAC_MPFB):]
+    new = bundled_path(p)
     if new != p:
         img.filepath = new
         moved += 1

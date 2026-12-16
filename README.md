@@ -1,37 +1,31 @@
 # scaryyy
 
-A small browser horror game. You sit in a house at night; something moves through it, live, and
-you never know where it will be.
+Jo just wants to watch TV. You’re the ghost. Can you scare him out of the house?
 
-**Play:** https://scaryyy.com (contains jump scares and sudden loud sounds)
+**[Play scaryyy](https://scaryyy.com/)**
 
-## How it is built
+Contains jump scares, sudden loud sounds and graphic horror.
 
-- **Path-traced rooms.** Every room is rendered offline in Blender (Cycles) and shipped as
-  pictures, so the light is film-quality without a GPU budget in the browser.
-- **Live characters.** The ghost and the residents are real meshes drawn live in WebGL2 on top,
-  lit to match the baked rooms. The ghost moves freely, never on fixed spots.
-- **Strict CSP.** The page runs under `default-src 'none'` with only `'self'` scripts, so it
-  works inside locked-down hosts. No external requests at runtime.
+## Run locally
 
-## Layout
-
-- `site/`: the checked, published build. This is exactly what is served.
-- `scripts/proof/`: the tools that make the game's assets and check it (Blender scripts,
-  packers, headless browser checks).
-- `scripts/publish/`: the publish checks.
-- `docs/`: design, plan, queue, perf budget, and the agent and skill notes used to build it.
-
-## Run it locally
-
-Serve `site/` with any static server, for example:
+From the repository root, start a static server with Python 3.
 
 ```sh
-npx serve site
-# or
-python3 -m http.server -d site 8080
+python3 -m http.server 8080 --bind 127.0.0.1 --directory site
 ```
 
-## Third-party notices
+Open [localhost:8080](http://localhost:8080/). The playable build includes all
+runtime assets and needs no API keys.
 
-Third-party parts and generated media: see `THIRD_PARTY.md`.
+## How it works
+
+Blender Cycles renders the living room offline. WebGL2 draws the characters and
+moving objects in real time, using the room’s depth and lighting data.
+
+The [site directory](site/) contains the playable build. The [production scripts](scripts/proof/)
+document parts of the asset pipeline. Some require external tools, source files
+or paid services. Running them is optional.
+
+## Rights
+
+See [rights and permissions](LICENSE.md) and [third-party notices](THIRD_PARTY.md).

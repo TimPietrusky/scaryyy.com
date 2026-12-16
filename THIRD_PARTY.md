@@ -1,21 +1,33 @@
 # Third-party notices
 
-scaryyy ships with, or was made with, the following.
+## Code included in the game
 
-## Shipped in `site/`
+| Component | Use | License |
+| --- | --- | --- |
+| [meshoptimizer](https://github.com/zeux/meshoptimizer) by Arseny Kapoulkine, reference decoder by Jasper St. Pierre | [Mesh decoding](site/meshopt_decode.js) | [MIT](site/vendor/meshoptimizer.LICENSE.txt) |
+| [cannon-es 0.20.0](https://github.com/pmndrs/cannon-es) | [Physics](site/vendor/cannon-es.js) | [MIT](site/vendor/cannon-es.LICENSE.txt) |
+| [Expanding Capillary Wave Packet](https://github.com/gokayfem/glsl-studies/blob/main/liquids/lib/02_expanding_capillary_wave_packet.glsl) by Gökay Aydoğan | Adapted for the TV effect in [the renderer](site/main.js) | [MIT](site/vendor/glsl-studies-LICENSE.txt) |
 
-- **meshoptimizer decoder** (`site/meshopt_decode.js`) by Arseny Kapoulkine, MIT License.
-  The original copyright header is kept in the file. https://github.com/zeux/meshoptimizer
+## Motion and character assets
 
-## Used offline only (not shipped)
+Motion capture comes from the [Carnegie Mellon University Graphics Lab Motion Capture Database](https://mocap.cs.cmu.edu/).
+The database was created with funding from NSF EIA-0196217.
+The project used Bruce Hahne’s cgspeed BVH conversions via [cmu-mocap](https://github.com/una-dinosauria/cmu-mocap)
+and retargeted the motion to the characters. Character work also used the CC0
+MakeHuman system assets for MPFB.
 
-- **AnyHair**, Apache License 2.0. Used offline to make hair strands; no AnyHair code ships in `site/`.
-- **Blender**, GNU GPL. Used offline to build, light and path-trace the rooms and characters
-  (`scripts/proof/*.py` run inside it). Blender itself is not shipped or bundled.
+## Generated media
 
-## Generated pictures and sounds
+The project used [fal](https://fal.ai/) for image, model and audio generation.
+Tools included FLUX.2 and Nano Banana for images, Meshy and Tripo for 3D assets,
+and ElevenLabs for stock voices, sound effects and music. The radio plays an
+excerpt of “The Crooked Step”, generated using ElevenLabs Music v2.5.
 
-Some pictures, textures, voices and sounds in `site/assets/` were generated through
-[fal.ai](https://fal.ai), using models including FLUX.2 (images), ElevenLabs v4 TTS (voices) and
-sound-effect models. Those outputs are subject to the terms of the respective model providers and
-of fal.ai. Check those terms before reusing them.
+The game includes these assets for playback. This repository offers no separate
+license to extract or redistribute them. Check the [fal terms](https://fal.ai/legal/terms-of-service)
+and applicable provider terms before reuse.
+
+## Offline tools
+
+Blender and Cycles were used to model, light and render the room. AnyHair was
+used to generate hair strands. The browser build contains no Blender or AnyHair code.

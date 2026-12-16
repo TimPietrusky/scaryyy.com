@@ -387,7 +387,7 @@ function lines(r) {
   return L;
 }
 
-// ---- one heavy job at a time (CLAUDE.md): before each case, wait until no other proof script, render or
+// ---- one heavy job at a time: before each case, wait until no other proof script, render or
 // capture is running on this machine (at most --wait minutes), and note the load it started under
 const WAIT_MIN = Number(arg('wait', '3'));
 // (2026-12-10: a paused Blender, and shell wrappers whose command line merely mentioned "blender", counted as busy,
